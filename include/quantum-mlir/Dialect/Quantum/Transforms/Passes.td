@@ -42,6 +42,20 @@ def PhasePolynomialMerge : Pass<"quantum-phase-poly-merge", "mlir::ModuleOp"> {
   ];
 }
 
+def AffinePhaseMerge : Pass<"quantum-affine-phase-merge", "mlir::ModuleOp"> {
+  let summary = "Rotation gate merging based on phase polynomial analysis.";
+
+  let description = [{
+  }];
+
+  let constructor = "mlir::quantum::createAffinePhaseMergePass()";
+
+  let dependentDialects = [
+    "mlir::arith::ArithDialect",
+    "mlir::quantum::QuantumDialect"
+  ];
+}
+
 def VerifyLinearity : Pass<"quantum-verify-linearity", "mlir::ModuleOp"> {
   let summary = "Check linearity of qubit-consuming operations.";
 

@@ -42,6 +42,9 @@ std::unique_ptr<Pass> createScfToRVSDGPass();
 
 std::unique_ptr<Pass> createPhasePolynomialMergePass();
 
+/// Constructs the pass that merges rotations using phase polynomial analysis.
+std::unique_ptr<Pass> createAffinePhaseMergePass();
+
 std::unique_ptr<Pass> createVerifyLinearityPass();
 
 std::unique_ptr<Pass> createDecomposeGatesPass();

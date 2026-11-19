@@ -1,4 +1,5 @@
 add_mlir_dialect_library(QuantumTransforms
+        AffinePhaseMerge.cpp
         Hermitian.cpp
         EliminatePhaseBeforeMeasurement.cpp
         PhasePolynomialMerge.cpp
