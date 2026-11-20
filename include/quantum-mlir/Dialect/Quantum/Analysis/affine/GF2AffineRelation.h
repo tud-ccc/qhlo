@@ -87,6 +87,8 @@ private:
 /// Unreachable is distinct from a reachable proof, including for constants.
 enum class PredicateProof { Proven, NotProven, Unreachable };
 
+struct AffineRelationApplication;
+
 /// Affine KS relation with canonical constraints. Public predicates are affine
 /// expressions interpreted as equal to zero; no packed rows are exposed.
 /// Every instance is initialized, including top and unreachable bottom.
@@ -149,6 +151,18 @@ public:
     llvm::FailureOr<GF2AffineRelation> compose(
         const GF2AffineRelation &next,
         const RelationSignature &resultSignature) const;
+    /// Apply R(X,Y) to X=incoming(C) under callerContext(C). All caller
+    /// coordinates, including history, are retained in their signature order
+    /// (inputs then outputs). Incoming predicates must use that context's
+    /// environment and listed symbols. The explicit result signature maps C
+    /// to its input slots and Y to its output slots, with matching arities.
+    /// Returns exactly callerContext(C) AND R(incoming(C),Y), including input
+    /// restrictions or bottom. Invalid arguments fail even for bottom.
+    /// No supplied environment is extended or otherwise mutated.
+    llvm::FailureOr<AffineRelationApplication> apply(
+        llvm::ArrayRef<AffineExpr> incoming,
+        const GF2AffineRelation &callerContext,
+        const RelationSignature &resultSignature) const;
     llvm::FailureOr<GF2AffineRelation> restrict(
         llvm::ArrayRef<AffineExpr> equations) const;
 
@@ -184,6 +198,28 @@ private:
     RelationSignature signature;
     Matrix constraints;
     bool unreachable;
+};
+
+/// Conditional output expressions in one fresh scope per application. The
+/// callerSymbols map result-relation input slots to coordinates here, retaining
+/// their original values rather than reparameterizing them. localSymbols are
+/// fresh independent choices shared across every output expression. These
+/// expressions describe outputs only for caller tuples admitted by the joint
+/// relation; they must not be used to discard its caller constraints.
+struct AffineOutputParameterization {
+    SymbolEnvironment environment;
+    llvm::SmallVector<size_t> callerSymbols;
+    llvm::SmallVector<size_t> localSymbols;
+    llvm::SmallVector<AffineExpr> outputs;
+};
+
+struct AffineRelationApplication {
+    /// Inputs retain all caller coordinates; outputs name the applied tuple.
+    /// Projecting to all input slots and no outputs gives the path's exact
+    /// caller constraints, in the result signature's environment.
+    GF2AffineRelation relation;
+    /// Absent exactly for bottom, including when the output arity is zero.
+    std::optional<AffineOutputParameterization> parameterization;
 };
 
 } // namespace mlir::quantum::gf2

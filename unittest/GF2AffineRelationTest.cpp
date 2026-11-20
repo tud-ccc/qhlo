@@ -15,6 +15,7 @@ namespace {
 
 using mlir::quantum::gf2::AffineExpr;
 using mlir::quantum::gf2::AffineGeneratorForm;
+using mlir::quantum::gf2::AffineRelationApplication;
 using mlir::quantum::gf2::GF2AffineRelation;
 using mlir::quantum::gf2::PredicateProof;
 using mlir::quantum::gf2::RelationSignature;
@@ -248,6 +249,109 @@ std::set<unsigned> composePoints(
                     (first & inputMask)
                     | ((second >> numIntermediate) << numInputs));
     return result;
+}
+
+// Evaluate expression bits directly; no relation queries or algebra are used.
+bool evaluateExpression(const AffineExpr &expression, unsigned assignment)
+{
+    REQUIRE(expression.getEnvironment().getNumSymbols() <= 8);
+    bool value = expression.getConstant();
+    for (size_t bit = 0; bit < expression.getCoefficients().getSize(); ++bit)
+        value ^= takeValue(expression.getCoefficients().getBit(bit))
+                 && ((assignment >> bit) & 1);
+    return value;
+}
+
+std::set<unsigned> applyPoints(
+    const std::set<unsigned> &callerPoints,
+    const std::set<unsigned> &relationPoints,
+    size_t callerCoordinates,
+    llvm::ArrayRef<unsigned> incomingMasks)
+{
+    std::set<unsigned> result;
+    for (unsigned caller : callerPoints) {
+        unsigned incoming = 0;
+        for (size_t i = 0; i < incomingMasks.size(); ++i)
+            incoming |=
+                unsigned(
+                    !satisfies({incomingMasks[i]}, callerCoordinates, caller))
+                << i;
+        for (unsigned point : relationPoints)
+            if ((point & ((1u << incomingMasks.size()) - 1)) == incoming)
+                result.insert(
+                    caller
+                    | ((point >> incomingMasks.size()) << callerCoordinates));
+    }
+    return result;
+}
+
+// Check both the joint relation and the conditional output parameterization.
+// Admitted callers come from the independent expected points, not from a
+// production projection that could hide a missing input restriction.
+void checkApplication(
+    const AffineRelationApplication &application,
+    const std::set<unsigned> &expected)
+{
+    const auto &signature = application.relation.getSignature();
+    size_t callerCoordinates = signature.getNumInputs();
+    REQUIRE(signature.getNumCoordinates() <= 4);
+    for (unsigned point = 0; point < (1u << signature.getNumCoordinates());
+         ++point)
+        CHECK(
+            containsMask(application.relation, point)
+            == expected.contains(point));
+    CHECK(application.parameterization.has_value() == !expected.empty());
+    llvm::SmallVector<size_t> callerSlots;
+    for (size_t i = 0; i < callerCoordinates; ++i) callerSlots.push_back(i);
+    auto callerConstraints =
+        takeValue(application.relation.project(callerSlots, {}));
+    std::set<unsigned> admitted;
+    for (unsigned point : expected)
+        admitted.insert(point & ((1u << callerCoordinates) - 1));
+    for (unsigned caller = 0; caller < (1u << callerCoordinates); ++caller)
+        CHECK(
+            containsMask(callerConstraints, caller)
+            == admitted.contains(caller));
+    if (!application.parameterization) return;
+    const auto &parameterization = *application.parameterization;
+    REQUIRE(parameterization.callerSymbols.size() == callerCoordinates);
+    REQUIRE(parameterization.outputs.size() == signature.getNumOutputs());
+    REQUIRE(parameterization.localSymbols.size() <= 4);
+    std::set<size_t> symbols(
+        parameterization.callerSymbols.begin(),
+        parameterization.callerSymbols.end());
+    symbols.insert(
+        parameterization.localSymbols.begin(),
+        parameterization.localSymbols.end());
+    CHECK(
+        symbols.size()
+        == callerCoordinates + parameterization.localSymbols.size());
+    CHECK(symbols.size() == parameterization.environment.getNumSymbols());
+    std::set<unsigned> generated;
+    for (unsigned caller : admitted)
+        for (unsigned locals = 0;
+             locals < (1u << parameterization.localSymbols.size());
+             ++locals) {
+            unsigned assignment = 0;
+            for (size_t i = 0; i < callerCoordinates; ++i)
+                assignment |= ((caller >> i) & 1)
+                              << parameterization.callerSymbols[i];
+            for (size_t i = 0; i < parameterization.localSymbols.size(); ++i)
+                assignment |= ((locals >> i) & 1)
+                              << parameterization.localSymbols[i];
+            unsigned point = caller;
+            for (size_t i = 0; i < parameterization.outputs.size(); ++i) {
+                CHECK(
+                    parameterization.outputs[i].getEnvironment()
+                    == parameterization.environment);
+                point |= unsigned(evaluateExpression(
+                             parameterization.outputs[i],
+                             assignment))
+                         << (callerCoordinates + i);
+            }
+            generated.insert(point);
+        }
+    CHECK(generated == expected);
 }
 
 } // namespace
@@ -1391,4 +1495,268 @@ TEST_CASE("GF2 predicate normalization spans packed word boundaries")
             takeValue(relation.proveEqual(input, complemented))
             == PredicateProof::NotProven);
     }
+}
+
+TEST_CASE("GF2 application matches enumerated caller and relation pairs")
+{
+    // Exhaust all affine incoming tuples over at most one caller coordinate,
+    // all caller contexts, and relations with at most three total coordinates.
+    for (size_t callerCoordinates = 0; callerCoordinates <= 1;
+         ++callerCoordinates)
+        for (size_t inputs = 0; inputs <= 2; ++inputs)
+            for (size_t outputs = 0; outputs <= 2; ++outputs) {
+                if (inputs + outputs > 3) continue;
+                auto callerSignature = makeSignature(callerCoordinates, 0);
+                auto formalSignature = makeSignature(inputs, outputs);
+                auto resultSignature =
+                    makeSignature(callerCoordinates, outputs);
+                auto callers = smallRelations(callerSignature);
+                auto relations = smallRelations(formalSignature);
+                for (unsigned encoding = 0;
+                     encoding < (1u << ((callerCoordinates + 1) * inputs));
+                     ++encoding) {
+                    llvm::SmallVector<unsigned> masks;
+                    llvm::SmallVector<AffineExpr> incoming;
+                    for (size_t i = 0; i < inputs; ++i) {
+                        unsigned mask =
+                            (encoding >> ((callerCoordinates + 1) * i))
+                            & ((1u << (callerCoordinates + 1)) - 1);
+                        masks.push_back(mask);
+                        incoming.push_back(equation(callerSignature, mask));
+                    }
+                    for (const auto &caller : callers)
+                        for (const auto &relation : relations) {
+                            auto expected = applyPoints(
+                                caller.points,
+                                relation.points,
+                                callerCoordinates,
+                                masks);
+                            auto result = takeValue(relation.relation.apply(
+                                incoming,
+                                caller.relation,
+                                resultSignature));
+                            CHECK(
+                                result.relation.getSignature()
+                                == resultSignature);
+                            checkApplication(result, expected);
+                        }
+                }
+            }
+}
+
+TEST_CASE("GF2 application substitutes equal inputs into functional relations")
+{
+    auto callerSignature = makeSignature(1, 0);
+    auto caller = GF2AffineRelation::top(callerSignature);
+    auto a = equation(callerSignature, 0b01);
+    auto formalSignature = makeSignature(2, 2);
+    auto identity = takeValue(GF2AffineRelation::identity(formalSignature));
+    auto resultSignature = makeSignature(1, 2);
+    auto result = takeValue(identity.apply({a, a}, caller, resultSignature));
+    checkApplication(result, {0b000, 0b111});
+    REQUIRE(result.parameterization.has_value());
+    CHECK(result.parameterization->localSymbols.empty());
+    CHECK(
+        result.parameterization->outputs[0]
+        == result.parameterization->outputs[1]);
+    auto cnot = fromMasks(formalSignature, {0b0101, 0b1011});
+    auto cancelled = takeValue(cnot.apply({a, a}, caller, resultSignature));
+    checkApplication(cancelled, {0b000, 0b011});
+    REQUIRE(cancelled.parameterization.has_value());
+    CHECK(
+        cancelled.parameterization->outputs[1]
+        == AffineExpr::zero(cancelled.parameterization->environment));
+    CHECK(callerSignature.getEnvironment().getNumSymbols() == 1);
+}
+
+TEST_CASE("GF2 application supports total parameterized affine relations")
+{
+    auto formalSignature = makeSignature(2, 2);
+    // Y0=X0 XOR X1 XOR Z XOR 1; Y1=X1 XOR Z. Columns correspond
+    // jointly to X0, X1, and the shared local Z. This relation is total
+    // and non-functional, rather than two independent output choices.
+    auto formal = GF2AffineRelation::fromGenerators(takeValue(
+        AffineGeneratorForm::create(
+            formalSignature,
+            vectorFromMask(4, 4),
+            {vectorFromMask(4, 5),
+             vectorFromMask(4, 14),
+             vectorFromMask(4, 12)})));
+    auto callerSignature = makeSignature(2, 0);
+    auto caller = GF2AffineRelation::top(callerSignature);
+    // Substitute X0=a XOR b XOR 1, X1=b directly in the documented formula.
+    auto result = takeValue(formal.apply(
+        {equation(callerSignature, 0b111), equation(callerSignature, 0b010)},
+        caller,
+        makeSignature(2, 2)));
+    std::set<unsigned> expected;
+    for (unsigned a = 0; a < 2; ++a)
+        for (unsigned b = 0; b < 2; ++b)
+            for (unsigned z = 0; z < 2; ++z)
+                expected.insert(a | (b << 1) | ((a ^ z) << 2) | ((b ^ z) << 3));
+    checkApplication(result, expected);
+    REQUIRE(result.parameterization.has_value());
+    CHECK(result.parameterization->localSymbols.size() == 1);
+    CHECK(
+        takeValue(result.relation.proveZero(
+            equation(result.relation.getSignature(), 0b1111)))
+        == PredicateProof::Proven);
+}
+
+TEST_CASE("GF2 application returns path restrictions and infeasibility")
+{
+    auto callerSignature = makeSignature(1, 1);
+    auto caller = GF2AffineRelation::top(callerSignature);
+    auto a = equation(callerSignature, 0b001);
+    auto b = equation(callerSignature, 0b010);
+    // R requires X0=X1 and returns Y=X0.
+    auto formal = fromMasks(makeSignature(2, 1), {0b011, 0b101});
+    auto resultSignature = makeSignature(2, 1);
+    auto result = takeValue(formal.apply({a, b}, caller, resultSignature));
+    checkApplication(result, {0b000, 0b111});
+    auto path = takeValue(result.relation.project({0, 1}, {}));
+    CHECK(path == fromMasks(path.getSignature(), {0b011}));
+    CHECK(caller.isTop());
+    auto unequal = fromMasks(callerSignature, {0b111});
+    checkApplication(
+        takeValue(formal.apply({a, b}, unequal, resultSignature)),
+        {});
+    checkApplication(
+        takeValue(formal.apply(
+            {AffineExpr::zero(callerSignature.getEnvironment()),
+             AffineExpr::one(callerSignature.getEnvironment())},
+            caller,
+            resultSignature)),
+        {});
+    checkApplication(
+        takeValue(formal.apply(
+            {a, b},
+            GF2AffineRelation::bottom(callerSignature),
+            resultSignature)),
+        {});
+    checkApplication(
+        takeValue(
+            GF2AffineRelation::bottom(formal.getSignature())
+                .apply({a, b}, caller, resultSignature)),
+        {});
+}
+
+TEST_CASE("GF2 application retains history and maps permuted coordinates")
+{
+    auto callerEnvironment = makeEnvironment(6);
+    auto callerSignature =
+        takeValue(RelationSignature::create(callerEnvironment, {4, 1}, {0}));
+    // Caller coordinates are (a,b,p), with historical p=a and current a XOR b.
+    auto caller = fromMasks(callerSignature, {0b0101});
+    auto current = equation(callerSignature, 0b0011);
+    auto formal = takeValue(GF2AffineRelation::identity(makeSignature(1, 1)));
+    auto resultEnvironment = makeEnvironment(8);
+    auto resultSignature =
+        takeValue(RelationSignature::create(resultEnvironment, {7, 2, 5}, {0}));
+    auto result = takeValue(formal.apply({current}, caller, resultSignature));
+    std::set<unsigned> expected;
+    for (unsigned a = 0; a < 2; ++a)
+        for (unsigned b = 0; b < 2; ++b)
+            expected.insert(a | (b << 1) | (a << 2) | ((a ^ b) << 3));
+    checkApplication(result, expected);
+    auto retained = takeValue(result.relation.project({1, 2}, {0}));
+    CHECK(
+        takeValue(retained.proveZero(equation(retained.getSignature(), 0b111)))
+        == PredicateProof::Proven);
+    CHECK(callerEnvironment.getNumSymbols() == 6);
+    CHECK(resultEnvironment.getNumSymbols() == 8);
+    CHECK(current == equation(callerSignature, 0b0011));
+}
+
+TEST_CASE("GF2 application freshens choices across repeated applications")
+{
+    auto emptyCallerSignature = makeSignature(0, 0);
+    auto emptyCaller = GF2AffineRelation::top(emptyCallerSignature);
+    auto shared = fromMasks(makeSignature(0, 2), {0b11});
+    auto first = takeValue(shared.apply({}, emptyCaller, makeSignature(0, 2)));
+    auto again =
+        takeValue(shared.apply({}, emptyCaller, first.relation.getSignature()));
+    checkApplication(first, {0b00, 0b11});
+    checkApplication(again, {0b00, 0b11});
+    REQUIRE(first.parameterization.has_value());
+    REQUIRE(again.parameterization.has_value());
+    CHECK_FALSE(
+        first.parameterization->environment
+        == again.parameterization->environment);
+    CHECK_FALSE(
+        first.parameterization->outputs[0]
+        == again.parameterization->outputs[0]);
+    // Retain the first invocation's pair as caller history. The second pair
+    // shares its own choice, independently of the first invocation's choice.
+    auto second =
+        takeValue(shared.apply({}, first.relation, makeSignature(2, 2)));
+    checkApplication(second, {0b0000, 0b0011, 0b1100, 0b1111});
+    REQUIRE(second.parameterization.has_value());
+    auto caller = AffineExpr::variable(
+        second.parameterization->environment,
+        second.parameterization->callerSymbols[0]);
+    CHECK_FALSE(takeValue(caller) == second.parameterization->outputs[0]);
+}
+
+TEST_CASE("GF2 application validates scopes and arities even for bottom")
+{
+    auto callerEnvironment = makeEnvironment(3);
+    auto callerSignature =
+        takeValue(RelationSignature::create(callerEnvironment, {2}, {0}));
+    auto formalSignature = makeSignature(1, 1);
+    auto resultSignature = makeSignature(2, 1);
+    auto valid = equation(callerSignature, 0b001);
+    auto unlisted = takeValue(AffineExpr::variable(callerEnvironment, 1));
+    auto foreign = AffineExpr::zero(makeEnvironment(3));
+    for (const auto &caller :
+         {GF2AffineRelation::top(callerSignature),
+          GF2AffineRelation::bottom(callerSignature)})
+        for (const auto &formal :
+             {GF2AffineRelation::top(formalSignature),
+              GF2AffineRelation::bottom(formalSignature)}) {
+            CHECK(llvm::failed(formal.apply({}, caller, resultSignature)));
+            CHECK(
+                llvm::failed(
+                    formal.apply({valid, valid}, caller, resultSignature)));
+            CHECK(
+                llvm::failed(
+                    formal.apply({unlisted}, caller, resultSignature)));
+            CHECK(
+                llvm::failed(formal.apply({foreign}, caller, resultSignature)));
+            CHECK(
+                llvm::failed(
+                    formal.apply({valid}, caller, makeSignature(1, 1))));
+            CHECK(
+                llvm::failed(
+                    formal.apply({valid}, caller, makeSignature(2, 0))));
+        }
+    CHECK(callerEnvironment.getNumSymbols() == 3);
+}
+
+TEST_CASE("GF2 application preserves caller coordinates across packed words")
+{
+    auto callerSignature = makeSignature(65, 0);
+    auto caller = GF2AffineRelation::top(callerSignature);
+    auto formal = takeValue(GF2AffineRelation::identity(makeSignature(1, 1)));
+    auto incoming =
+        takeValue(AffineExpr::variable(callerSignature.getEnvironment(), 64));
+    auto resultSignature = makeSignature(65, 1);
+    auto result = takeValue(formal.apply({incoming}, caller, resultSignature));
+    auto output =
+        takeValue(AffineExpr::variable(resultSignature.getEnvironment(), 65));
+    auto retained =
+        takeValue(AffineExpr::variable(resultSignature.getEnvironment(), 64));
+    CHECK(
+        takeValue(result.relation.proveEqual(retained, output))
+        == PredicateProof::Proven);
+    REQUIRE(result.parameterization.has_value());
+    CHECK(result.parameterization->localSymbols.empty());
+    CHECK(result.parameterization->callerSymbols.size() == 65);
+    CHECK(
+        result.parameterization->outputs[0]
+        == takeValue(
+            AffineExpr::variable(
+                result.parameterization->environment,
+                result.parameterization->callerSymbols[64])));
+    CHECK(callerSignature.getEnvironment().getNumSymbols() == 65);
 }
