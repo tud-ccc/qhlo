@@ -8,6 +8,7 @@ find_package(doctest REQUIRED CONFIG)
 include(doctest)
 
 add_executable(quantum-mlir-tests
+  GF2BackendTest.cpp
   QuantumOpsTest.cpp
   RegisterRangesTest.cpp
   main.cpp
@@ -19,6 +20,7 @@ target_link_libraries(quantum-mlir-tests
     MLIRIR
     MLIRSupport
     QuantumIR
+    QuantumAnalysis
 )
 
 doctest_discover_tests(quantum-mlir-tests)

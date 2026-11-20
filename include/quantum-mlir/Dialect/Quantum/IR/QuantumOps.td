@@ -241,6 +241,7 @@ def Quantum_AllocOp : Memory_Op<
   let summary = "Allocate n qubits into a quantum register.";
   let description = [{
     Allocates a fixed number of N qubits into a single quantum register.
+    Each qubit is initialized in the computational basis state |0>.
 
     Example:
 
