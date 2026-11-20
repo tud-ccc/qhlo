@@ -10,6 +10,7 @@
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/LogicalResult.h>
+#include <optional>
 
 namespace mlir::quantum::gf2 {
 
@@ -47,6 +48,40 @@ private:
     llvm::SmallVector<size_t> symbols;
 };
 
+/// Joint generator form x = b XOR Gη in signature slot order (inputs, outputs).
+/// directions[j] is column j of G, shared by every coordinate of x. Parameters
+/// η are independent Boolean choices local to this form, not environment symbol
+/// IDs. Creation permits redundant directions;
+/// conversion from canonical constraints produces an independent basis.
+/// Bottom has no base point. A base point with no directions is a singleton,
+/// including the unique empty tuple in zero dimensions.
+class AffineGeneratorForm {
+public:
+    static AffineGeneratorForm bottom(const RelationSignature &signature);
+    static llvm::FailureOr<AffineGeneratorForm> create(
+        const RelationSignature &signature,
+        Vector basePoint,
+        llvm::ArrayRef<Vector> directions);
+
+    const RelationSignature &getSignature() const { return signature; }
+    bool isBottom() const { return !basePoint.has_value(); }
+    /// Null only for bottom; a zero-dimensional singleton has a valid point.
+    const Vector* getBasePoint() const
+    { return basePoint ? &*basePoint : nullptr; }
+    llvm::ArrayRef<Vector> getDirections() const { return directions; }
+    size_t getNumParameters() const { return directions.size(); }
+
+private:
+    AffineGeneratorForm(
+        const RelationSignature &signature,
+        std::optional<Vector> basePoint,
+        llvm::ArrayRef<Vector> directions);
+
+    RelationSignature signature;
+    std::optional<Vector> basePoint;
+    llvm::SmallVector<Vector> directions;
+};
+
 /// Affine KS relation with canonical constraints. Public predicates are affine
 /// expressions interpreted as equal to zero; no packed rows are exposed.
 /// Every instance is initialized, including top and unreachable bottom.
@@ -63,6 +98,11 @@ public:
     static llvm::FailureOr<GF2AffineRelation> fromEquations(
         const RelationSignature &signature,
         llvm::ArrayRef<AffineExpr> equations);
+    static GF2AffineRelation fromGenerators(const AffineGeneratorForm &form);
+
+    /// Parameterize the entire input/output tuple with one shared independent
+    /// basis. Conversions are computed on demand; no dual cache is retained.
+    AffineGeneratorForm toGenerators() const;
 
     const RelationSignature &getSignature() const { return signature; }
     bool isBottom() const { return unreachable; }
@@ -79,6 +119,19 @@ public:
 
     llvm::FailureOr<GF2AffineRelation>
     intersect(const GF2AffineRelation &other) const;
+    /// Domain join is the smallest affine relation containing both operands.
+    /// As with intersection, signatures must match exactly.
+    llvm::FailureOr<GF2AffineRelation>
+    join(const GF2AffineRelation &other) const;
+    /// Existentially remove all but the selected input/output slots. Indices
+    /// are local to each original input/output list, not environment symbols.
+    /// The returned signature explicitly maps the retained original symbols
+    /// in the requested order, preserving their input/output partition. Empty
+    /// lists are valid; duplicate or out-of-range slots return failure even
+    /// for bottom. This operation never extends or shrinks the environment.
+    llvm::FailureOr<GF2AffineRelation> project(
+        llvm::ArrayRef<size_t> inputSlots,
+        llvm::ArrayRef<size_t> outputSlots) const;
     llvm::FailureOr<GF2AffineRelation> restrict(
         llvm::ArrayRef<AffineExpr> equations) const;
 

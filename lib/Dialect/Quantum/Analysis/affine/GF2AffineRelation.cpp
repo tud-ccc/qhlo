@@ -25,6 +25,16 @@ static void checkedSuccess(llvm::LogicalResult result)
     (void)result;
 }
 
+static Vector
+selectCoordinates(const Vector &vector, llvm::ArrayRef<size_t> columns)
+{
+    Vector selected(columns.size());
+    for (auto [index, column] : llvm::enumerate(columns))
+        checkedSuccess(
+            selected.setBit(index, checkedValue(vector.getBit(column))));
+    return selected;
+}
+
 RelationSignature::RelationSignature(
     const SymbolEnvironment &environment,
     llvm::ArrayRef<size_t> inputSymbols,
@@ -52,6 +62,32 @@ bool RelationSignature::operator==(const RelationSignature &other) const
 {
     return environment == other.environment && numInputs == other.numInputs
            && symbols == other.symbols;
+}
+
+AffineGeneratorForm::AffineGeneratorForm(
+    const RelationSignature &signature,
+    std::optional<Vector> basePoint,
+    llvm::ArrayRef<Vector> directions)
+        : signature(signature),
+          basePoint(std::move(basePoint)),
+          directions(directions)
+{}
+
+AffineGeneratorForm
+AffineGeneratorForm::bottom(const RelationSignature &signature)
+{ return AffineGeneratorForm(signature, std::nullopt, {}); }
+
+llvm::FailureOr<AffineGeneratorForm> AffineGeneratorForm::create(
+    const RelationSignature &signature,
+    Vector basePoint,
+    llvm::ArrayRef<Vector> directions)
+{
+    if (basePoint.getSize() != signature.getNumCoordinates())
+        return llvm::failure();
+    for (const Vector &direction : directions)
+        if (direction.getSize() != signature.getNumCoordinates())
+            return llvm::failure();
+    return AffineGeneratorForm(signature, std::move(basePoint), directions);
 }
 
 GF2AffineRelation::GF2AffineRelation(
@@ -136,6 +172,61 @@ GF2AffineRelation::identity(const RelationSignature &signature)
     return canonicalize(signature, std::move(constraints));
 }
 
+GF2AffineRelation
+GF2AffineRelation::fromGenerators(const AffineGeneratorForm &form)
+{
+    const RelationSignature &signature = form.getSignature();
+    if (form.isBottom()) return bottom(signature);
+
+    size_t width = signature.getNumCoordinates();
+    // The normals annihilate all generator columns. Their affine offsets are
+    // determined by b, so they describe exactly b plus the column span of G.
+    Matrix directions =
+        checkedValue(Matrix::fromRows(form.getDirections(), width));
+    auto normals = directions.nullspace();
+    Matrix equations(normals.size(), width + 1);
+    for (auto [row, normal] : llvm::enumerate(normals)) {
+        bool constant = false;
+        for (size_t column = 0; column < width; ++column) {
+            bool bit = checkedValue(normal.getBit(column));
+            checkedSuccess(equations.setBit(row, column, bit));
+            constant ^=
+                bit && checkedValue(form.getBasePoint()->getBit(column));
+        }
+        checkedSuccess(equations.setBit(row, width, constant));
+    }
+    return canonicalize(signature, std::move(equations));
+}
+
+AffineGeneratorForm GF2AffineRelation::toGenerators() const
+{
+    if (unreachable) return AffineGeneratorForm::bottom(signature);
+
+    size_t width = signature.getNumCoordinates();
+    Matrix coefficients(constraints.getNumRows(), width);
+    Vector basePoint(width);
+    for (size_t row = 0; row < constraints.getNumRows(); ++row) {
+        bool foundPivot = false;
+        for (size_t column = 0; column < width; ++column) {
+            bool bit = checkedValue(constraints.getBit(row, column));
+            checkedSuccess(coefficients.setBit(row, column, bit));
+            if (bit && !foundPivot) {
+                // With free coordinates set to zero, each pivot equals its
+                // row's constant in the canonical affine system.
+                checkedSuccess(basePoint.setBit(
+                    column,
+                    checkedValue(constraints.getBit(row, width))));
+                foundPivot = true;
+            }
+        }
+    }
+    return checkedValue(
+        AffineGeneratorForm::create(
+            signature,
+            std::move(basePoint),
+            coefficients.nullspace()));
+}
+
 llvm::SmallVector<AffineExpr> GF2AffineRelation::getConstraints() const
 {
     llvm::SmallVector<AffineExpr> equations;
@@ -199,6 +290,68 @@ GF2AffineRelation::intersect(const GF2AffineRelation &other) const
             checkedSuccess(
                 equations.setRow(nextRow++, checkedValue(matrix->getRow(row))));
     return canonicalize(signature, std::move(equations));
+}
+
+llvm::FailureOr<GF2AffineRelation>
+GF2AffineRelation::join(const GF2AffineRelation &other) const
+{
+    if (!(signature == other.signature)) return llvm::failure();
+    if (unreachable) return other;
+    if (other.unreachable || *this == other) return *this;
+    if (isTop() || other.isTop()) return top(signature);
+
+    auto left = toGenerators();
+    auto right = other.toGenerators();
+    llvm::SmallVector<Vector> directions(left.getDirections());
+    directions.append(
+        right.getDirections().begin(),
+        right.getDirections().end());
+    // Relative to the first base point, the second affine space contributes
+    // its directions and the displacement between the two base points.
+    Vector displacement = *right.getBasePoint();
+    checkedSuccess(displacement.xorWith(*left.getBasePoint()));
+    directions.push_back(std::move(displacement));
+    return fromGenerators(checkedValue(
+        AffineGeneratorForm::create(
+            signature,
+            *left.getBasePoint(),
+            directions)));
+}
+
+llvm::FailureOr<GF2AffineRelation> GF2AffineRelation::project(
+    llvm::ArrayRef<size_t> inputSlots,
+    llvm::ArrayRef<size_t> outputSlots) const
+{
+    llvm::SmallVector<size_t> inputs;
+    llvm::SmallVector<size_t> outputs;
+    llvm::SmallVector<size_t> columns;
+    for (size_t slot : inputSlots) {
+        if (slot >= signature.getNumInputs()) return llvm::failure();
+        inputs.push_back(signature.getInputSymbols()[slot]);
+        columns.push_back(slot);
+    }
+    for (size_t slot : outputSlots) {
+        if (slot >= signature.getNumOutputs()) return llvm::failure();
+        outputs.push_back(signature.getOutputSymbols()[slot]);
+        columns.push_back(signature.getNumInputs() + slot);
+    }
+    auto projectedSignature =
+        RelationSignature::create(signature.getEnvironment(), inputs, outputs);
+    if (llvm::failed(projectedSignature)) return llvm::failure();
+    if (unreachable) return bottom(*projectedSignature);
+
+    // Project the joint generator vectors once, so their shared parameters
+    // preserve correlations between every retained coordinate.
+    auto form = toGenerators();
+    Vector basePoint = selectCoordinates(*form.getBasePoint(), columns);
+    llvm::SmallVector<Vector> directions;
+    for (const Vector &direction : form.getDirections())
+        directions.push_back(selectCoordinates(direction, columns));
+    return fromGenerators(checkedValue(
+        AffineGeneratorForm::create(
+            *projectedSignature,
+            std::move(basePoint),
+            directions)));
 }
 
 llvm::FailureOr<GF2AffineRelation>

@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 #include <initializer_list>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -305,4 +306,78 @@ TEST_CASE("GF2 backend exhaustive small systems preserve solutions")
             }
         }
     }
+}
+
+TEST_CASE("GF2 backend nullspace agrees with enumerated homogeneous solutions")
+{
+    for (size_t rows = 0; rows <= 3; ++rows) {
+        for (size_t columns = 0; columns <= 4; ++columns) {
+            unsigned rowMask = (1u << columns) - 1;
+            for (unsigned encoding = 0; encoding < (1u << (rows * columns));
+                 ++encoding) {
+                CAPTURE(rows);
+                CAPTURE(columns);
+                CAPTURE(encoding);
+                Matrix matrix(rows, columns);
+                std::vector<unsigned> masks;
+                for (size_t row = 0; row < rows; ++row) {
+                    unsigned mask = (encoding >> (row * columns)) & rowMask;
+                    masks.push_back(mask);
+                    for (size_t column = 0; column < columns; ++column)
+                        checkSuccess(
+                            matrix.setBit(row, column, (mask >> column) & 1));
+                }
+                Matrix snapshot = matrix;
+                auto basis = matrix.nullspace();
+                std::vector<unsigned> directions;
+                for (const Vector &direction : basis) {
+                    REQUIRE(direction.getSize() == columns);
+                    unsigned mask = 0;
+                    for (size_t column = 0; column < columns; ++column)
+                        if (takeValue(direction.getBit(column)))
+                            mask |= 1u << column;
+                    directions.push_back(mask);
+                }
+                std::set<unsigned> generated;
+                for (unsigned parameters = 0; parameters < (1u << basis.size());
+                     ++parameters) {
+                    unsigned point = 0;
+                    for (size_t i = 0; i < directions.size(); ++i)
+                        if ((parameters >> i) & 1) point ^= directions[i];
+                    generated.insert(point);
+                }
+                CHECK(generated.size() == (1u << basis.size()));
+                for (unsigned point = 0; point < (1u << columns); ++point)
+                    CHECK(generated.contains(point) == satisfies(masks, point));
+                CHECK(matrix == snapshot);
+            }
+        }
+    }
+}
+
+TEST_CASE("GF2 backend nullspace spans wide and zero-dimensional spaces")
+{
+    CHECK(Matrix(3, 0).nullspace().empty());
+    auto full = Matrix(0, 129).nullspace();
+    REQUIRE(full.size() == 129);
+    for (size_t i = 0; i < full.size(); ++i) {
+        Vector unit(129);
+        checkSuccess(unit.setBit(i));
+        CHECK(full[i] == unit);
+    }
+    Matrix matrix(2, 129);
+    for (size_t row = 0; row < 2; ++row) {
+        checkSuccess(matrix.setBit(row, 0));
+        checkSuccess(matrix.setBit(row, 128));
+    }
+    auto basis = matrix.nullspace();
+    REQUIRE(basis.size() == 128);
+    Vector first(129);
+    checkSuccess(first.setBit(1));
+    CHECK(basis.front() == first);
+    Vector last(129);
+    checkSuccess(last.setBit(0));
+    checkSuccess(last.setBit(128));
+    CHECK(basis.back() == last);
+    CHECK(makeMatrix(2, {1, 2}).nullspace().empty());
 }

@@ -161,6 +161,28 @@ llvm::FailureOr<llvm::SmallVector<size_t>> Matrix::rref(size_t pivotColumnCount)
     return pivots;
 }
 
+llvm::SmallVector<Vector> Matrix::nullspace() const
+{
+    Matrix reduced = *this;
+    auto pivots = reduced.rref();
+    llvm::SmallVector<Vector> basis;
+    size_t nextPivot = 0;
+    for (size_t column = 0; column < numColumns; ++column) {
+        if (nextPivot < pivots.size() && pivots[nextPivot] == column) {
+            ++nextPivot;
+            continue;
+        }
+        Vector direction(numColumns);
+        direction.setBitUnchecked(column, true);
+        for (size_t row = 0; row < pivots.size(); ++row)
+            direction.setBitUnchecked(
+                pivots[row],
+                reduced.rows[row].getBitUnchecked(column));
+        basis.push_back(std::move(direction));
+    }
+    return basis;
+}
+
 bool Matrix::operator==(const Matrix &other) const
 { return numColumns == other.numColumns && rows == other.rows; }
 

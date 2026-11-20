@@ -73,6 +73,12 @@ public:
     /// prefix; trailing columns are not independently reduced or interpreted.
     llvm::FailureOr<llvm::SmallVector<size_t>> rref(size_t pivotColumnCount);
 
+    /// Return an independent basis of the homogeneous nullspace. Each vector
+    /// has one coordinate per column; free columns are chosen in increasing
+    /// order. All columns are variables, with no augmented-column semantics.
+    /// The original matrix is unchanged.
+    llvm::SmallVector<Vector> nullspace() const;
+
     bool operator==(const Matrix &other) const;
 
 private:

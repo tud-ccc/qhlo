@@ -3,14 +3,18 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/affine/GF2AffineRelation.h"
 
+#include <algorithm>
 #include <doctest/doctest.h>
 #include <llvm/ADT/SmallVector.h>
 #include <map>
+#include <set>
 #include <utility>
+#include <vector>
 
 namespace {
 
 using mlir::quantum::gf2::AffineExpr;
+using mlir::quantum::gf2::AffineGeneratorForm;
 using mlir::quantum::gf2::GF2AffineRelation;
 using mlir::quantum::gf2::RelationSignature;
 using mlir::quantum::gf2::SymbolEnvironment;
@@ -93,6 +97,136 @@ bool satisfies(
         if (value) return false;
     }
     return true;
+}
+
+Vector vectorFromMask(size_t width, unsigned mask)
+{
+    REQUIRE(width <= 4);
+    Vector vector(width);
+    for (size_t i = 0; i < width; ++i)
+        REQUIRE(llvm::succeeded(vector.setBit(i, (mask >> i) & 1)));
+    return vector;
+}
+
+unsigned vectorMask(const Vector &vector)
+{
+    REQUIRE(vector.getSize() <= 4);
+    unsigned mask = 0;
+    for (size_t i = 0; i < vector.getSize(); ++i)
+        if (takeValue(vector.getBit(i))) mask |= 1u << i;
+    return mask;
+}
+
+// Enumerate b XOR Gη directly, without production conversion, elimination,
+// or relation membership. All coordinates share each parameter assignment.
+std::set<unsigned> generatedPoints(const AffineGeneratorForm &form)
+{
+    std::set<unsigned> points;
+    if (form.isBottom()) {
+        CHECK(form.getBasePoint() == nullptr);
+        return points;
+    }
+    REQUIRE(form.getBasePoint() != nullptr);
+    REQUIRE(form.getNumParameters() <= 8);
+    unsigned base = vectorMask(*form.getBasePoint());
+    for (unsigned parameters = 0; parameters < (1u << form.getNumParameters());
+         ++parameters) {
+        unsigned point = base;
+        for (size_t i = 0; i < form.getNumParameters(); ++i)
+            if ((parameters >> i) & 1)
+                point ^= vectorMask(form.getDirections()[i]);
+        points.insert(point);
+    }
+    return points;
+}
+
+struct SmallRelation {
+    GF2AffineRelation relation;
+    std::set<unsigned> points;
+};
+
+std::vector<SmallRelation> smallRelations(const RelationSignature &signature)
+{
+    size_t coordinates = signature.getNumCoordinates();
+    REQUIRE(coordinates <= 3);
+    std::map<std::set<unsigned>, GF2AffineRelation> unique;
+    unsigned rowMask = (1u << (coordinates + 1)) - 1;
+    // Every affine space in at most three coordinates has a representation
+    // among these systems. Keys come solely from scalar equation evaluation.
+    for (size_t rows = 0; rows <= 3; ++rows) {
+        for (unsigned encoding = 0;
+             encoding < (1u << ((coordinates + 1) * rows));
+             ++encoding) {
+            llvm::SmallVector<unsigned> masks;
+            for (size_t row = 0; row < rows; ++row)
+                masks.push_back(
+                    (encoding >> ((coordinates + 1) * row)) & rowMask);
+            std::set<unsigned> points;
+            for (unsigned point = 0; point < (1u << coordinates); ++point)
+                if (satisfies(masks, coordinates, point)) points.insert(point);
+            if (!unique.contains(points))
+                unique.emplace(points, fromMasks(signature, masks));
+        }
+    }
+    std::vector<SmallRelation> result;
+    for (const auto &[points, relation] : unique)
+        result.push_back({relation, points});
+    return result;
+}
+
+// Compute affine closure from points using scalar XOR, independently of
+// generator conversion, production join, and row reduction.
+std::set<unsigned>
+hullPoints(std::set<unsigned> points, const std::set<unsigned> &other)
+{
+    points.insert(other.begin(), other.end());
+    if (points.empty()) return {};
+    unsigned base = *points.begin();
+    std::set<unsigned> span{0};
+    for (unsigned point : points) {
+        std::vector<unsigned> previous(span.begin(), span.end());
+        for (unsigned direction : previous)
+            span.insert(direction ^ point ^ base);
+    }
+    std::set<unsigned> result;
+    for (unsigned direction : span) result.insert(base ^ direction);
+    return result;
+}
+
+std::vector<llvm::SmallVector<size_t>> retainedOrders(size_t count)
+{
+    std::vector<llvm::SmallVector<size_t>> orders;
+    auto visit = [&](auto &&self, llvm::SmallVector<size_t> prefix) -> void {
+        orders.push_back(prefix);
+        for (size_t slot = 0; slot < count; ++slot) {
+            if (std::find(prefix.begin(), prefix.end(), slot) != prefix.end())
+                continue;
+            auto next = prefix;
+            next.push_back(slot);
+            self(self, std::move(next));
+        }
+    };
+    visit(visit, {});
+    return orders;
+}
+
+std::set<unsigned> projectPoints(
+    const std::set<unsigned> &points,
+    size_t numInputs,
+    llvm::ArrayRef<size_t> inputSlots,
+    llvm::ArrayRef<size_t> outputSlots)
+{
+    std::set<unsigned> result;
+    for (unsigned point : points) {
+        unsigned projected = 0;
+        for (size_t i = 0; i < inputSlots.size(); ++i)
+            projected |= ((point >> inputSlots[i]) & 1) << i;
+        for (size_t i = 0; i < outputSlots.size(); ++i)
+            projected |= ((point >> (numInputs + outputSlots[i])) & 1)
+                         << (inputSlots.size() + i);
+        result.insert(projected);
+    }
+    return result;
 }
 
 } // namespace
@@ -361,4 +495,445 @@ TEST_CASE("GF2 relation canonical equality matches enumerated solution sets")
             }
         }
     }
+}
+
+TEST_CASE("GF2 generator forms distinguish bottom singleton and top")
+{
+    for (size_t coordinates = 0; coordinates <= 3; ++coordinates) {
+        RelationSignature signature =
+            makeSignature(coordinates / 2, coordinates - coordinates / 2);
+        auto bottom = GF2AffineRelation::bottom(signature).toGenerators();
+        CHECK(bottom.isBottom());
+        CHECK(bottom.getSignature() == signature);
+        CHECK(bottom.getNumParameters() == 0);
+        CHECK(generatedPoints(bottom).empty());
+        CHECK(GF2AffineRelation::fromGenerators(bottom).isBottom());
+
+        auto singleton = takeValue(
+            AffineGeneratorForm::create(signature, Vector(coordinates), {}));
+        CHECK_FALSE(singleton.isBottom());
+        CHECK(singleton.getNumParameters() == 0);
+        CHECK(generatedPoints(singleton) == std::set<unsigned>{0});
+        auto relation = GF2AffineRelation::fromGenerators(singleton);
+        CHECK_FALSE(relation.isBottom());
+        CHECK(relation.getNumConstraints() == coordinates);
+        CHECK(
+            generatedPoints(relation.toGenerators()) == std::set<unsigned>{0});
+
+        auto top = GF2AffineRelation::top(signature).toGenerators();
+        CHECK_FALSE(top.isBottom());
+        CHECK(top.getNumParameters() == coordinates);
+        CHECK(generatedPoints(top).size() == (1u << coordinates));
+        CHECK(GF2AffineRelation::fromGenerators(top).isTop());
+        if (coordinates == 0) CHECK(relation.isTop());
+    }
+}
+
+TEST_CASE(
+    "GF2 generators jointly preserve restricted inputs and correlated outputs")
+{
+    SymbolEnvironment environment = makeEnvironment(6);
+    RelationSignature signature =
+        takeValue(RelationSignature::create(environment, {4}, {2, 0}));
+    auto form = takeValue(
+        AffineGeneratorForm::create(
+            signature,
+            vectorFromMask(3, 0b001),
+            {vectorFromMask(3, 0b110)}));
+    GF2AffineRelation relation = GF2AffineRelation::fromGenerators(form);
+    CHECK(relation == fromMasks(signature, {0b1001, 0b0110}));
+    auto parameterized = relation.toGenerators();
+    CHECK(parameterized.getSignature() == signature);
+    CHECK(parameterized.getNumParameters() == 1);
+    CHECK(generatedPoints(parameterized) == std::set<unsigned>{0b001, 0b111});
+    CHECK(takeValue(relation.contains({true}, {false, false})));
+    CHECK(takeValue(relation.contains({true}, {true, true})));
+    CHECK_FALSE(takeValue(relation.contains({false}, {false, false})));
+    CHECK_FALSE(takeValue(relation.contains({true}, {true, false})));
+
+    auto offset = takeValue(
+        AffineGeneratorForm::create(
+            signature,
+            vectorFromMask(3, 0b100),
+            {vectorFromMask(3, 0b111)}));
+    auto affine = GF2AffineRelation::fromGenerators(offset);
+    CHECK(
+        generatedPoints(affine.toGenerators())
+        == std::set<unsigned>{0b100, 0b011});
+    CHECK(affine == fromMasks(signature, {0b0011, 0b1101}));
+    CHECK(environment.addSymbol() == 6);
+    CHECK(parameterized.getSignature().getNumCoordinates() == 3);
+    CHECK(GF2AffineRelation::fromGenerators(parameterized) == relation);
+}
+
+TEST_CASE("GF2 generator conversion ignores redundant and reordered directions")
+{
+    RelationSignature signature = makeSignature(2, 1);
+    Vector base = vectorFromMask(3, 0b010);
+    Vector a = vectorFromMask(3, 0b001);
+    Vector b = vectorFromMask(3, 0b110);
+    auto minimal =
+        takeValue(AffineGeneratorForm::create(signature, base, {a, b}));
+    auto redundant = takeValue(
+        AffineGeneratorForm::create(
+            signature,
+            base,
+            {b, a, vectorFromMask(3, 0b111), Vector(3), a}));
+    auto relation = GF2AffineRelation::fromGenerators(minimal);
+    CHECK(GF2AffineRelation::fromGenerators(redundant) == relation);
+    CHECK(generatedPoints(minimal) == generatedPoints(redundant));
+    CHECK(relation.toGenerators().getNumParameters() == 2);
+    auto shifted = takeValue(
+        AffineGeneratorForm::create(
+            signature,
+            vectorFromMask(3, 0b011),
+            {a, b}));
+    CHECK(GF2AffineRelation::fromGenerators(shifted) == relation);
+    REQUIRE(llvm::succeeded(base.setBit(0)));
+    REQUIRE(llvm::succeeded(a.setBit(1)));
+    CHECK(GF2AffineRelation::fromGenerators(minimal) == relation);
+}
+
+TEST_CASE("GF2 generator forms validate dimensions against the fixed signature")
+{
+    RelationSignature signature = makeSignature(1, 1);
+    CHECK(llvm::failed(AffineGeneratorForm::create(signature, Vector(1), {})));
+    CHECK(llvm::failed(AffineGeneratorForm::create(signature, Vector(3), {})));
+    CHECK(
+        llvm::failed(
+            AffineGeneratorForm::create(signature, Vector(2), {Vector(1)})));
+    CHECK(
+        llvm::failed(
+            AffineGeneratorForm::create(signature, Vector(2), {Vector(3)})));
+    auto bottom = AffineGeneratorForm::bottom(signature);
+    CHECK(bottom.getSignature() == signature);
+    CHECK(bottom.getBasePoint() == nullptr);
+    CHECK(bottom.getDirections().empty());
+    SymbolEnvironment alias = signature.getEnvironment();
+    CHECK(alias.addSymbol() == 2);
+    CHECK(llvm::failed(AffineGeneratorForm::create(signature, Vector(3), {})));
+    CHECK(
+        takeValue(AffineGeneratorForm::create(signature, Vector(2), {}))
+            .getSignature()
+        == signature);
+}
+
+TEST_CASE("GF2 generator conversions preserve wide tuples and affine offsets")
+{
+    RelationSignature signature = makeSignature(65, 65);
+    auto identity = takeValue(GF2AffineRelation::identity(signature));
+    auto form = identity.toGenerators();
+    REQUIRE(form.getNumParameters() == 65);
+    REQUIRE(form.getBasePoint() != nullptr);
+    CHECK(*form.getBasePoint() == Vector(130));
+    for (size_t i = 0; i < 65; ++i) {
+        Vector expected(130);
+        REQUIRE(llvm::succeeded(expected.setBit(i)));
+        REQUIRE(llvm::succeeded(expected.setBit(65 + i)));
+        CHECK(form.getDirections()[i] == expected);
+    }
+    CHECK(GF2AffineRelation::fromGenerators(form) == identity);
+
+    RelationSignature singletonSignature = makeSignature(1, 128);
+    Vector point(129);
+    REQUIRE(llvm::succeeded(point.setBit(64)));
+    REQUIRE(llvm::succeeded(point.setBit(128)));
+    auto singleton =
+        takeValue(AffineGeneratorForm::create(singletonSignature, point, {}));
+    auto roundTrip =
+        GF2AffineRelation::fromGenerators(singleton).toGenerators();
+    REQUIRE(roundTrip.getBasePoint() != nullptr);
+    CHECK(*roundTrip.getBasePoint() == point);
+    CHECK(roundTrip.getNumParameters() == 0);
+}
+
+TEST_CASE(
+    "GF2 constraint parameterizations match independently enumerated solutions")
+{
+    for (size_t coordinates = 0; coordinates <= 3; ++coordinates) {
+        RelationSignature signature =
+            makeSignature(coordinates / 2, coordinates - coordinates / 2);
+        unsigned rowMask = (1u << (coordinates + 1)) - 1;
+        for (size_t rows = 0; rows <= 3; ++rows) {
+            for (unsigned encoded = 0;
+                 encoded < (1u << ((coordinates + 1) * rows));
+                 ++encoded) {
+                CAPTURE(coordinates);
+                CAPTURE(rows);
+                CAPTURE(encoded);
+                llvm::SmallVector<unsigned> masks;
+                for (size_t row = 0; row < rows; ++row)
+                    masks.push_back(
+                        (encoded >> ((coordinates + 1) * row)) & rowMask);
+                auto relation = fromMasks(signature, masks);
+                auto form = relation.toGenerators();
+                std::set<unsigned> expected;
+                for (unsigned point = 0; point < (1u << coordinates); ++point)
+                    if (satisfies(masks, coordinates, point))
+                        expected.insert(point);
+                auto generated = generatedPoints(form);
+                CHECK(generated == expected);
+                CHECK(form.isBottom() == expected.empty());
+                CHECK(form.getSignature() == signature);
+                CHECK(GF2AffineRelation::fromGenerators(form) == relation);
+                if (!form.isBottom())
+                    CHECK(generated.size() == (1u << form.getNumParameters()));
+            }
+        }
+    }
+}
+
+TEST_CASE(
+    "GF2 generator spans match canonical constraints for small affine spaces")
+{
+    for (size_t coordinates = 0; coordinates <= 3; ++coordinates) {
+        RelationSignature signature = makeSignature(coordinates, 0);
+        unsigned mask = (1u << coordinates) - 1;
+        for (size_t count = 0; count <= 3; ++count) {
+            for (unsigned encoded = 0; encoded < (1u << (coordinates * count));
+                 ++encoded) {
+                for (unsigned base = 0; base < (1u << coordinates); ++base) {
+                    llvm::SmallVector<Vector> directions;
+                    for (size_t i = 0; i < count; ++i)
+                        directions.push_back(vectorFromMask(
+                            coordinates,
+                            (encoded >> (coordinates * i)) & mask));
+                    auto form = takeValue(
+                        AffineGeneratorForm::create(
+                            signature,
+                            vectorFromMask(coordinates, base),
+                            directions));
+                    auto expected = generatedPoints(form);
+                    auto relation = GF2AffineRelation::fromGenerators(form);
+                    auto parameterized = relation.toGenerators();
+                    CHECK(generatedPoints(parameterized) == expected);
+                    CHECK(
+                        expected.size()
+                        == (1u << parameterized.getNumParameters()));
+                    CHECK(
+                        GF2AffineRelation::fromGenerators(parameterized)
+                        == relation);
+                    for (unsigned point = 0; point < (1u << coordinates);
+                         ++point)
+                        CHECK(
+                            containsMask(relation, point)
+                            == expected.contains(point));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("GF2 relation join matches finite affine hulls and lattice laws")
+{
+    for (size_t coordinates = 0; coordinates <= 3; ++coordinates) {
+        auto signature =
+            makeSignature(coordinates / 2, coordinates - coordinates / 2);
+        auto spaces = smallRelations(signature);
+        auto top = GF2AffineRelation::top(signature);
+        auto bottom = GF2AffineRelation::bottom(signature);
+        for (const auto &a : spaces) {
+            CHECK(takeValue(a.relation.join(a.relation)) == a.relation);
+            CHECK(takeValue(a.relation.join(bottom)) == a.relation);
+            CHECK(takeValue(bottom.join(a.relation)) == a.relation);
+            CHECK(takeValue(a.relation.join(top)) == top);
+            CHECK(takeValue(top.join(a.relation)) == top);
+            for (const auto &b : spaces) {
+                auto joined = takeValue(a.relation.join(b.relation));
+                auto expected = hullPoints(a.points, b.points);
+                CHECK(joined == takeValue(b.relation.join(a.relation)));
+                CHECK(joined.getSignature() == signature);
+                for (unsigned point = 0; point < (1u << coordinates); ++point)
+                    CHECK(
+                        containsMask(joined, point)
+                        == expected.contains(point));
+                for (unsigned point : a.points)
+                    CHECK(containsMask(joined, point));
+                for (unsigned point : b.points)
+                    CHECK(containsMask(joined, point));
+                // Exhaust associativity through two coordinates; check every
+                // three-coordinate pair against the exact oracle above.
+                if (coordinates > 2) continue;
+                for (const auto &c : spaces) {
+                    auto bc = takeValue(b.relation.join(c.relation));
+                    CHECK(
+                        takeValue(joined.join(c.relation))
+                        == takeValue(a.relation.join(bc)));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE(
+    "GF2 projection preserves requested signature order and validates slots")
+{
+    auto environment = makeEnvironment(6);
+    auto signature =
+        takeValue(RelationSignature::create(environment, {4, 0}, {5, 2}));
+    auto relation = fromMasks(signature, {0b10011, 0b01100});
+    auto snapshot = relation;
+    auto projected = takeValue(relation.project({1, 0}, {1}));
+    const auto &result = projected.getSignature();
+    CHECK(result.getNumInputs() == 2);
+    CHECK(result.getNumOutputs() == 1);
+    CHECK(result.getInputSymbols() == llvm::ArrayRef<size_t>({0, 4}));
+    CHECK(result.getOutputSymbols() == llvm::ArrayRef<size_t>({2}));
+    CHECK(result.getEnvironment() == environment);
+    CHECK(projected == fromMasks(result, {0b1011}));
+    CHECK(takeValue(relation.project({0, 1}, {0, 1})) == relation);
+    CHECK(takeValue(projected.project({0, 1}, {0})) == projected);
+    CHECK(llvm::failed(relation.project({2}, {})));
+    CHECK(llvm::failed(relation.project({}, {2})));
+    CHECK(llvm::failed(relation.project({0, 0}, {})));
+    CHECK(llvm::failed(relation.project({}, {1, 1})));
+    auto bottom = GF2AffineRelation::bottom(signature);
+    CHECK(llvm::failed(bottom.project({2}, {})));
+    CHECK(llvm::failed(bottom.project({}, {0, 0})));
+    CHECK(relation == snapshot);
+    CHECK(environment.getNumSymbols() == 6);
+
+    auto reversed =
+        takeValue(RelationSignature::create(environment, {0, 4}, {5, 2}));
+    auto unrelated = makeSignature(2, 2);
+    CHECK(llvm::failed(relation.join(GF2AffineRelation::top(reversed))));
+    CHECK(llvm::failed(bottom.join(GF2AffineRelation::bottom(unrelated))));
+}
+
+TEST_CASE("GF2 projection to no coordinates distinguishes empty and reachable")
+{
+    auto signature = makeSignature(1, 1);
+    auto singleton = fromMasks(signature, {1, 2});
+    auto empty = fromMasks(signature, {1, 5});
+    REQUIRE(empty.isBottom());
+    auto reachable = takeValue(singleton.project({}, {}));
+    auto unreachable = takeValue(empty.project({}, {}));
+    CHECK(reachable.getSignature().getNumCoordinates() == 0);
+    CHECK(unreachable.getSignature() == reachable.getSignature());
+    CHECK(reachable.isTop());
+    CHECK_FALSE(reachable.isBottom());
+    CHECK(unreachable.isBottom());
+    CHECK_FALSE(unreachable.isTop());
+    CHECK(takeValue(reachable.contains({}, {})));
+    CHECK_FALSE(takeValue(unreachable.contains({}, {})));
+    CHECK(
+        takeValue(GF2AffineRelation::top(signature).project({}, {}))
+        == reachable);
+    CHECK(takeValue(empty.project({}, {0})).isBottom());
+    CHECK(takeValue(reachable.join(unreachable)) == reachable);
+}
+
+TEST_CASE("GF2 identity versus exchange preserves joint XOR through join")
+{
+    auto signature = makeSignature(2, 2);
+    auto identity = takeValue(GF2AffineRelation::identity(signature));
+    auto exchange = fromMasks(signature, {0b01001, 0b00110});
+    auto joined = takeValue(identity.join(exchange));
+    CHECK(joined == fromMasks(signature, {0b01111}));
+    CHECK(joined.getNumConstraints() == 1);
+    // Independent output projections would lose the joint XOR invariant.
+    CHECK(takeValue(joined.project({0, 1}, {0})).isTop());
+    CHECK(takeValue(joined.project({0, 1}, {1})).isTop());
+    CHECK_FALSE(joined.isTop());
+
+    auto equalInputs = equation(signature, 0b00011);
+    auto restrictedIdentity = takeValue(identity.restrict({equalInputs}));
+    auto restrictedExchange = takeValue(exchange.restrict({equalInputs}));
+    auto beforeHull = takeValue(restrictedIdentity.join(restrictedExchange));
+    auto afterHull = takeValue(joined.restrict({equalInputs}));
+    CHECK(restrictedIdentity == restrictedExchange);
+    CHECK(beforeHull == restrictedIdentity);
+    CHECK_FALSE(beforeHull == afterHull);
+    CHECK(takeValue(afterHull.contains({false, false}, {true, true})));
+    CHECK_FALSE(takeValue(beforeHull.contains({false, false}, {true, true})));
+}
+
+TEST_CASE("GF2 projection preserves historical predicate correlations")
+{
+    // The tuple is (a,p,q,b), with p=a and q=a XOR b. Retain (p,q,b).
+    auto signature = makeSignature(0, 4);
+    auto relation = fromMasks(signature, {0b00011, 0b01101});
+    auto projected = takeValue(relation.project({}, {1, 2, 3}));
+    CHECK(
+        projected.getSignature().getOutputSymbols()
+        == llvm::ArrayRef<size_t>({1, 2, 3}));
+    CHECK(projected == fromMasks(projected.getSignature(), {0b0111}));
+    for (unsigned point = 0; point < 8; ++point)
+        CHECK(containsMask(projected, point) == satisfies({0b0111}, 3, point));
+}
+
+TEST_CASE(
+    "GF2 projections match exact finite sets for all small coordinate orders")
+{
+    // Cover every affine space in up to three total coordinates, every
+    // input/output partition, and every ordered subset within each partition.
+    for (size_t coordinates = 0; coordinates <= 3; ++coordinates) {
+        for (size_t inputs = 0; inputs <= coordinates; ++inputs) {
+            auto signature = makeSignature(inputs, coordinates - inputs);
+            auto spaces = smallRelations(signature);
+            for (const auto &inputSlots : retainedOrders(inputs)) {
+                for (const auto &outputSlots :
+                     retainedOrders(coordinates - inputs)) {
+                    for (const auto &space : spaces) {
+                        auto projected = takeValue(
+                            space.relation.project(inputSlots, outputSlots));
+                        auto expected = projectPoints(
+                            space.points,
+                            inputs,
+                            inputSlots,
+                            outputSlots);
+                        CHECK(
+                            projected.getSignature().getNumInputs()
+                            == inputSlots.size());
+                        CHECK(
+                            projected.getSignature().getNumOutputs()
+                            == outputSlots.size());
+                        for (size_t i = 0; i < inputSlots.size(); ++i)
+                            CHECK(
+                                projected.getSignature().getInputSymbols()[i]
+                                == signature.getInputSymbols()[inputSlots[i]]);
+                        for (size_t i = 0; i < outputSlots.size(); ++i)
+                            CHECK(
+                                projected.getSignature().getOutputSymbols()[i]
+                                == signature
+                                       .getOutputSymbols()[outputSlots[i]]);
+                        for (unsigned point = 0;
+                             point
+                             < (1u << (inputSlots.size() + outputSlots.size()));
+                             ++point)
+                            CHECK(
+                                containsMask(projected, point)
+                                == expected.contains(point));
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("GF2 hull and projection preserve coordinates beyond packed words")
+{
+    auto signature = makeSignature(65, 65);
+    auto identity = takeValue(GF2AffineRelation::identity(signature));
+    auto projected = takeValue(identity.project({64, 0}, {0, 64}));
+    CHECK(
+        projected.getSignature().getInputSymbols()
+        == llvm::ArrayRef<size_t>({64, 0}));
+    CHECK(
+        projected.getSignature().getOutputSymbols()
+        == llvm::ArrayRef<size_t>({65, 129}));
+    CHECK(projected == fromMasks(projected.getSignature(), {0b01001, 0b00110}));
+
+    auto wide = makeSignature(1, 128);
+    auto zero = GF2AffineRelation::fromGenerators(
+        takeValue(AffineGeneratorForm::create(wide, Vector(129), {})));
+    Vector base(129);
+    REQUIRE(llvm::succeeded(base.setBit(128)));
+    auto one = GF2AffineRelation::fromGenerators(
+        takeValue(AffineGeneratorForm::create(wide, base, {})));
+    auto joined = takeValue(zero.join(one));
+    CHECK(joined.getNumConstraints() == 128);
+    auto form = joined.toGenerators();
+    REQUIRE(form.getNumParameters() == 1);
+    CHECK(form.getDirections()[0] == base);
 }
