@@ -1,7 +1,7 @@
 //===- AffineExpr.cpp - Symbolic GF(2) expressions
 //--------------------------===//
 
-#include "quantum-mlir/Dialect/Quantum/Analysis/AffineExpr.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/affine/AffineExpr.h"
 
 #include <algorithm>
 #include <cassert>

@@ -1,7 +1,7 @@
 //===- GF2BackendTest.cpp - Binary linear algebra tests
 //---------------------===//
 
-#include "quantum-mlir/Dialect/Quantum/Analysis/GF2Backend.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/affine/GF2Backend.h"
 
 #include <doctest/doctest.h>
 #include <initializer_list>

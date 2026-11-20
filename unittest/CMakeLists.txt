@@ -9,6 +9,7 @@ include(doctest)
 
 add_executable(quantum-mlir-tests
   AffineExprTest.cpp
+  GF2AffineRelationTest.cpp
   GF2BackendTest.cpp
   QuantumOpsTest.cpp
   RegisterRangesTest.cpp

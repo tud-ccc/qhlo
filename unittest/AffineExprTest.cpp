@@ -1,7 +1,7 @@
 //===- AffineExprTest.cpp - Symbolic expression tests
 //-----------------------===//
 
-#include "quantum-mlir/Dialect/Quantum/Analysis/AffineExpr.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/affine/AffineExpr.h"
 
 #include <cstdint>
 #include <doctest/doctest.h>

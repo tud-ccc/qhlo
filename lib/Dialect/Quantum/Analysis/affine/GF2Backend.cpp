@@ -1,7 +1,7 @@
 //===- GF2Backend.cpp - GF(2) backend
 //---------------------------------------===//
 
-#include "quantum-mlir/Dialect/Quantum/Analysis/GF2Backend.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/affine/GF2Backend.h"
 
 #include <cassert>
 #include <utility>

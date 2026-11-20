@@ -1,10 +1,10 @@
 //===- AffineExpr.h - Symbolic GF(2) expressions -----------------*- C++
 //-*-===//
 
-#ifndef QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINEEXPR_H
-#define QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINEEXPR_H
+#ifndef QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINE_AFFINEEXPR_H
+#define QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINE_AFFINEEXPR_H
 
-#include "quantum-mlir/Dialect/Quantum/Analysis/GF2Backend.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/affine/GF2Backend.h"
 
 #include <cstddef>
 #include <llvm/ADT/ArrayRef.h>
@@ -86,4 +86,4 @@ private:
 
 } // namespace mlir::quantum::gf2
 
-#endif // QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINEEXPR_H
+#endif // QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINE_AFFINEEXPR_H
