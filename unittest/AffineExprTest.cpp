@@ -3,6 +3,8 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/affine/AffineExpr.h"
 
+#include "GF2TestOracle.h"
+
 #include <cstdint>
 #include <doctest/doctest.h>
 #include <llvm/ADT/SmallVector.h>
@@ -63,14 +65,7 @@ bool evaluateMask(const AffineExpr &expression, uint64_t mask)
 // The scalar oracle evaluates the original mask, independently of expression
 // XOR, substitution, or coordinate translation.
 bool evaluateScalar(unsigned coefficients, bool constant, unsigned assignment)
-{
-    unsigned bits = coefficients & assignment;
-    while (bits) {
-        constant ^= bits & 1;
-        bits >>= 1;
-    }
-    return constant;
-}
+{ return gf2_test::evaluate(coefficients, constant, assignment); }
 
 } // namespace
 

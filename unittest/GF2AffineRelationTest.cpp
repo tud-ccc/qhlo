@@ -3,7 +3,10 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/affine/GF2AffineRelation.h"
 
+#include "GF2TestOracle.h"
+
 #include <algorithm>
+#include <cstdint>
 #include <doctest/doctest.h>
 #include <llvm/ADT/SmallVector.h>
 #include <map>
@@ -51,7 +54,7 @@ RelationSignature makeSignature(size_t numInputs, size_t numOutputs)
 // Masks use formal slot order, followed by the constant, not environment order.
 AffineExpr equation(const RelationSignature &signature, unsigned mask)
 {
-    REQUIRE(signature.getNumCoordinates() <= 4);
+    REQUIRE(signature.getNumCoordinates() <= gf2_test::maxCoordinates);
     Vector coefficients(signature.getEnvironment().getNumSymbols());
     for (size_t i = 0; i < signature.getNumCoordinates(); ++i)
         REQUIRE(
@@ -76,7 +79,7 @@ fromMasks(const RelationSignature &signature, llvm::ArrayRef<unsigned> masks)
 bool containsMask(const GF2AffineRelation &relation, unsigned assignment)
 {
     const RelationSignature &signature = relation.getSignature();
-    REQUIRE(signature.getNumCoordinates() <= 4);
+    REQUIRE(signature.getNumCoordinates() <= gf2_test::maxCoordinates);
     llvm::SmallVector<bool> inputs;
     llvm::SmallVector<bool> outputs;
     for (size_t i = 0; i < signature.getNumInputs(); ++i)
@@ -86,24 +89,12 @@ bool containsMask(const GF2AffineRelation &relation, unsigned assignment)
     return takeValue(relation.contains(inputs, outputs));
 }
 
-// Direct equation evaluation provides an oracle independent of elimination.
-bool satisfies(
-    llvm::ArrayRef<unsigned> masks,
-    size_t coordinates,
-    unsigned assignment)
-{
-    for (unsigned mask : masks) {
-        bool value = (mask >> coordinates) & 1;
-        for (size_t bit = 0; bit < coordinates; ++bit)
-            value ^= ((mask >> bit) & 1) && ((assignment >> bit) & 1);
-        if (value) return false;
-    }
-    return true;
-}
+// Shared scalar oracle, independent of production elimination and conversion.
+using gf2_test::satisfies;
 
 Vector vectorFromMask(size_t width, unsigned mask)
 {
-    REQUIRE(width <= 4);
+    REQUIRE(width <= gf2_test::maxCoordinates);
     Vector vector(width);
     for (size_t i = 0; i < width; ++i)
         REQUIRE(llvm::succeeded(vector.setBit(i, (mask >> i) & 1)));
@@ -112,7 +103,7 @@ Vector vectorFromMask(size_t width, unsigned mask)
 
 unsigned vectorMask(const Vector &vector)
 {
-    REQUIRE(vector.getSize() <= 4);
+    REQUIRE(vector.getSize() <= gf2_test::maxCoordinates);
     unsigned mask = 0;
     for (size_t i = 0; i < vector.getSize(); ++i)
         if (takeValue(vector.getBit(i))) mask |= 1u << i;
@@ -129,17 +120,13 @@ std::set<unsigned> generatedPoints(const AffineGeneratorForm &form)
         return points;
     }
     REQUIRE(form.getBasePoint() != nullptr);
-    REQUIRE(form.getNumParameters() <= 8);
-    unsigned base = vectorMask(*form.getBasePoint());
-    for (unsigned parameters = 0; parameters < (1u << form.getNumParameters());
-         ++parameters) {
-        unsigned point = base;
-        for (size_t i = 0; i < form.getNumParameters(); ++i)
-            if ((parameters >> i) & 1)
-                point ^= vectorMask(form.getDirections()[i]);
-        points.insert(point);
-    }
-    return points;
+    llvm::SmallVector<unsigned> directions;
+    for (const auto &direction : form.getDirections())
+        directions.push_back(vectorMask(direction));
+    return gf2_test::parameterize(
+        form.getSignature().getNumCoordinates(),
+        vectorMask(*form.getBasePoint()),
+        directions);
 }
 
 struct SmallRelation {
@@ -163,9 +150,7 @@ std::vector<SmallRelation> smallRelations(const RelationSignature &signature)
             for (size_t row = 0; row < rows; ++row)
                 masks.push_back(
                     (encoding >> ((coordinates + 1) * row)) & rowMask);
-            std::set<unsigned> points;
-            for (unsigned point = 0; point < (1u << coordinates); ++point)
-                if (satisfies(masks, coordinates, point)) points.insert(point);
+            auto points = gf2_test::solutions(masks, coordinates);
             if (!unique.contains(points))
                 unique.emplace(points, fromMasks(signature, masks));
         }
@@ -176,24 +161,7 @@ std::vector<SmallRelation> smallRelations(const RelationSignature &signature)
     return result;
 }
 
-// Compute affine closure from points using scalar XOR, independently of
-// generator conversion, production join, and row reduction.
-std::set<unsigned>
-hullPoints(std::set<unsigned> points, const std::set<unsigned> &other)
-{
-    points.insert(other.begin(), other.end());
-    if (points.empty()) return {};
-    unsigned base = *points.begin();
-    std::set<unsigned> span{0};
-    for (unsigned point : points) {
-        std::vector<unsigned> previous(span.begin(), span.end());
-        for (unsigned direction : previous)
-            span.insert(direction ^ point ^ base);
-    }
-    std::set<unsigned> result;
-    for (unsigned direction : span) result.insert(base ^ direction);
-    return result;
-}
+using gf2_test::hull;
 
 std::vector<llvm::SmallVector<size_t>> retainedOrders(size_t count)
 {
@@ -212,45 +180,6 @@ std::vector<llvm::SmallVector<size_t>> retainedOrders(size_t count)
     return orders;
 }
 
-std::set<unsigned> projectPoints(
-    const std::set<unsigned> &points,
-    size_t numInputs,
-    llvm::ArrayRef<size_t> inputSlots,
-    llvm::ArrayRef<size_t> outputSlots)
-{
-    std::set<unsigned> result;
-    for (unsigned point : points) {
-        unsigned projected = 0;
-        for (size_t i = 0; i < inputSlots.size(); ++i)
-            projected |= ((point >> inputSlots[i]) & 1) << i;
-        for (size_t i = 0; i < outputSlots.size(); ++i)
-            projected |= ((point >> (numInputs + outputSlots[i])) & 1)
-                         << (inputSlots.size() + i);
-        result.insert(projected);
-    }
-    return result;
-}
-
-// Existential relational composition by matching concrete intermediate tuples.
-// Neither membership nor algebra from the production kernel is used here.
-std::set<unsigned> composePoints(
-    const std::set<unsigned> &left,
-    const std::set<unsigned> &right,
-    size_t numInputs,
-    size_t numIntermediate)
-{
-    std::set<unsigned> result;
-    unsigned inputMask = (1u << numInputs) - 1;
-    unsigned intermediateMask = (1u << numIntermediate) - 1;
-    for (unsigned first : left)
-        for (unsigned second : right)
-            if ((first >> numInputs) == (second & intermediateMask))
-                result.insert(
-                    (first & inputMask)
-                    | ((second >> numIntermediate) << numInputs));
-    return result;
-}
-
 // Evaluate expression bits directly; no relation queries or algebra are used.
 bool evaluateExpression(const AffineExpr &expression, unsigned assignment)
 {
@@ -262,29 +191,6 @@ bool evaluateExpression(const AffineExpr &expression, unsigned assignment)
     return value;
 }
 
-std::set<unsigned> applyPoints(
-    const std::set<unsigned> &callerPoints,
-    const std::set<unsigned> &relationPoints,
-    size_t callerCoordinates,
-    llvm::ArrayRef<unsigned> incomingMasks)
-{
-    std::set<unsigned> result;
-    for (unsigned caller : callerPoints) {
-        unsigned incoming = 0;
-        for (size_t i = 0; i < incomingMasks.size(); ++i)
-            incoming |=
-                unsigned(
-                    !satisfies({incomingMasks[i]}, callerCoordinates, caller))
-                << i;
-        for (unsigned point : relationPoints)
-            if ((point & ((1u << incomingMasks.size()) - 1)) == incoming)
-                result.insert(
-                    caller
-                    | ((point >> incomingMasks.size()) << callerCoordinates));
-    }
-    return result;
-}
-
 // Check both the joint relation and the conditional output parameterization.
 // Admitted callers come from the independent expected points, not from a
 // production projection that could hide a missing input restriction.
@@ -294,7 +200,7 @@ void checkApplication(
 {
     const auto &signature = application.relation.getSignature();
     size_t callerCoordinates = signature.getNumInputs();
-    REQUIRE(signature.getNumCoordinates() <= 4);
+    REQUIRE(signature.getNumCoordinates() <= gf2_test::maxCoordinates);
     for (unsigned point = 0; point < (1u << signature.getNumCoordinates());
          ++point)
         CHECK(
@@ -316,7 +222,10 @@ void checkApplication(
     const auto &parameterization = *application.parameterization;
     REQUIRE(parameterization.callerSymbols.size() == callerCoordinates);
     REQUIRE(parameterization.outputs.size() == signature.getNumOutputs());
-    REQUIRE(parameterization.localSymbols.size() <= 4);
+    gf2_test::checkBudget(
+        {callerCoordinates,
+         signature.getNumOutputs(),
+         parameterization.localSymbols.size()});
     std::set<size_t> symbols(
         parameterization.callerSymbols.begin(),
         parameterization.callerSymbols.end());
@@ -865,7 +774,7 @@ TEST_CASE("GF2 relation join matches finite affine hulls and lattice laws")
             CHECK(takeValue(top.join(a.relation)) == top);
             for (const auto &b : spaces) {
                 auto joined = takeValue(a.relation.join(b.relation));
-                auto expected = hullPoints(a.points, b.points);
+                auto expected = hull(a.points, b.points);
                 CHECK(joined == takeValue(b.relation.join(a.relation)));
                 CHECK(joined.getSignature() == signature);
                 for (unsigned point = 0; point < (1u << coordinates); ++point)
@@ -1002,9 +911,10 @@ TEST_CASE(
                     for (const auto &space : spaces) {
                         auto projected = takeValue(
                             space.relation.project(inputSlots, outputSlots));
-                        auto expected = projectPoints(
+                        auto expected = gf2_test::project(
                             space.points,
                             inputs,
+                            coordinates - inputs,
                             inputSlots,
                             outputSlots);
                         CHECK(
@@ -1077,11 +987,12 @@ TEST_CASE("GF2 composition matches enumerated relational composition")
                 auto rightRelations = smallRelations(rightSignature);
                 for (const auto &left : leftRelations)
                     for (const auto &right : rightRelations) {
-                        auto expected = composePoints(
+                        auto expected = gf2_test::compose(
                             left.points,
                             right.points,
                             inputs,
-                            intermediate);
+                            intermediate,
+                            outputs);
                         auto result = takeValue(left.relation.compose(
                             right.relation,
                             resultSignature));
@@ -1134,6 +1045,7 @@ TEST_CASE("GF2 composition is associative across independent signatures")
              std::pair{1u, 1u},
              std::pair{2u, 0u}
     }) {
+        gf2_test::checkBudget({1, firstMiddle, secondMiddle, 1});
         auto first = smallRelations(makeSignature(1, firstMiddle));
         auto second = smallRelations(makeSignature(firstMiddle, secondMiddle));
         auto third = smallRelations(makeSignature(secondMiddle, 1));
@@ -1152,11 +1064,17 @@ TEST_CASE("GF2 composition is associative across independent signatures")
                     auto right =
                         takeValue(a.relation.compose(bc, resultSignature));
                     CHECK(left == right);
-                    auto expected = composePoints(
-                        composePoints(a.points, b.points, 1, firstMiddle),
+                    auto expected = gf2_test::compose(
+                        gf2_test::compose(
+                            a.points,
+                            b.points,
+                            1,
+                            firstMiddle,
+                            secondMiddle),
                         c.points,
                         1,
-                        secondMiddle);
+                        secondMiddle,
+                        1);
                     for (unsigned point = 0; point < 4; ++point)
                         CHECK(
                             containsMask(left, point)
@@ -1287,14 +1205,14 @@ TEST_CASE("GF2 predicate queries match exhaustive point evaluation")
         for (const auto &entry : smallRelations(signature)) {
             std::vector<AffineExpr> predicates;
             std::vector<std::optional<AffineExpr>> normalized;
-            std::vector<unsigned> truthTables;
+            std::vector<gf2_test::Points> truthTables;
             for (unsigned mask = 0; mask < (1u << (coordinates + 1)); ++mask) {
                 auto predicate = equation(signature, mask);
                 auto normal = takeValue(entry.relation.normalize(predicate));
-                unsigned truthTable = 0;
+                auto truthTable =
+                    gf2_test::predicateValues(mask, coordinates, entry.points);
                 for (unsigned point : entry.points) {
                     bool value = !satisfies({mask}, coordinates, point);
-                    truthTable |= unsigned(value) << point;
                     REQUIRE(normal.has_value());
                     bool normalizedValue = normal->getConstant();
                     for (size_t slot = 0; slot < coordinates; ++slot)
@@ -1310,7 +1228,7 @@ TEST_CASE("GF2 predicate queries match exhaustive point evaluation")
                 CHECK(
                     takeValue(entry.relation.proveZero(predicate))
                     == (entry.points.empty() ? PredicateProof::Unreachable
-                        : truthTable == 0    ? PredicateProof::Proven
+                        : truthTable.empty() ? PredicateProof::Proven
                                              : PredicateProof::NotProven));
                 predicates.push_back(predicate);
                 normalized.push_back(normal);
@@ -1526,10 +1444,11 @@ TEST_CASE("GF2 application matches enumerated caller and relation pairs")
                     }
                     for (const auto &caller : callers)
                         for (const auto &relation : relations) {
-                            auto expected = applyPoints(
+                            auto expected = gf2_test::apply(
                                 caller.points,
                                 relation.points,
                                 callerCoordinates,
+                                outputs,
                                 masks);
                             auto result = takeValue(relation.relation.apply(
                                 incoming,
@@ -1759,4 +1678,118 @@ TEST_CASE("GF2 application preserves caller coordinates across packed words")
                 result.parameterization->environment,
                 result.parameterization->callerSymbols[64])));
     CHECK(callerSignature.getEnvironment().getNumSymbols() == 65);
+}
+
+TEST_CASE(
+    "GF2 kernel acceptance cross-checks deterministic systems within eight "
+    "coordinates")
+{
+    // X has two bits, U three, and Y three: composition involves eight total
+    // coordinates. Each selected system has at most two independent choices.
+    // This fixed scalar generator does not depend on library distributions.
+    uint32_t state = 0x6a09e667;
+    auto next = [&]() {
+        state = state * 1664525u + 1013904223u;
+        return state >> 16;
+    };
+    auto equations = [&](size_t coordinates) {
+        llvm::SmallVector<unsigned> masks;
+        unsigned base = next() & ((1u << coordinates) - 1);
+        for (size_t pivot = 0; pivot + 2 < coordinates; ++pivot) {
+            unsigned later =
+                next() & ((1u << coordinates) - (1u << (pivot + 1)));
+            unsigned mask = (1u << pivot) | later;
+            masks.push_back(
+                mask
+                | (unsigned(gf2_test::evaluate(mask, false, base))
+                   << coordinates));
+        }
+        return masks;
+    };
+    auto signature = makeSignature(2, 3);
+    auto nextSignature = makeSignature(3, 3);
+    for (unsigned sample = 0; sample < 32; ++sample) {
+        CAPTURE(sample);
+        auto leftMasks = equations(5);
+        auto rightMasks = equations(5);
+        auto nextMasks = equations(6);
+        if (sample % 7 == 0) leftMasks.push_back(1u << 5);
+        auto leftPoints = gf2_test::solutions(leftMasks, 5);
+        auto rightPoints = gf2_test::solutions(rightMasks, 5);
+        auto nextPoints = gf2_test::solutions(nextMasks, 6);
+        auto left = fromMasks(signature, leftMasks);
+        auto right = fromMasks(signature, rightMasks);
+        auto nextRelation = fromMasks(nextSignature, nextMasks);
+        auto checkPoints = [](const GF2AffineRelation &relation,
+                              const gf2_test::Points &points) {
+            for (unsigned point = 0;
+                 point < (1u << relation.getSignature().getNumCoordinates());
+                 ++point)
+                CHECK(containsMask(relation, point) == points.contains(point));
+        };
+        checkPoints(left, leftPoints);
+        checkPoints(
+            takeValue(left.intersect(right)),
+            gf2_test::intersect(leftPoints, rightPoints));
+        checkPoints(
+            takeValue(left.join(right)),
+            gf2_test::hull(leftPoints, rightPoints));
+        checkPoints(
+            takeValue(left.project({1, 0}, {2, 0})),
+            gf2_test::project(leftPoints, 2, 3, {1, 0}, {2, 0}));
+        checkPoints(
+            takeValue(left.compose(nextRelation, signature)),
+            gf2_test::compose(leftPoints, nextPoints, 2, 3, 3));
+        auto generators = left.toGenerators();
+        CHECK(generatedPoints(generators) == leftPoints);
+        CHECK(GF2AffineRelation::fromGenerators(generators) == left);
+        std::reverse(leftMasks.begin(), leftMasks.end());
+        if (!leftMasks.empty()) leftMasks.push_back(leftMasks.front());
+        CHECK(fromMasks(signature, leftMasks) == left);
+        if (!left.isBottom()) {
+            llvm::SmallVector<Vector> directions(generators.getDirections());
+            std::reverse(directions.begin(), directions.end());
+            directions.push_back(Vector(5));
+            CHECK(
+                GF2AffineRelation::fromGenerators(takeValue(
+                    AffineGeneratorForm::create(
+                        signature,
+                        *generators.getBasePoint(),
+                        directions)))
+                == left);
+        }
+        for (unsigned predicate = 0; predicate < 64; ++predicate) {
+            auto expression = equation(signature, predicate);
+            auto values = gf2_test::predicateValues(predicate, 5, leftPoints);
+            CHECK(
+                takeValue(left.proveZero(expression))
+                == (leftPoints.empty() ? PredicateProof::Unreachable
+                    : values.empty()   ? PredicateProof::Proven
+                                       : PredicateProof::NotProven));
+            auto normal = takeValue(left.normalize(expression));
+            if (!normal) continue;
+            CHECK(takeValue(left.normalize(*normal)) == normal);
+            for (unsigned point : leftPoints)
+                CHECK(
+                    evaluateExpression(*normal, point)
+                    == values.contains(point));
+        }
+        auto callerSignature = makeSignature(1, 1);
+        llvm::SmallVector<unsigned> callerMasks{sample & 7u};
+        auto caller = fromMasks(callerSignature, callerMasks);
+        llvm::SmallVector<unsigned> incomingMasks{next() & 7u, next() & 7u};
+        auto applied = takeValue(left.apply(
+            {equation(callerSignature, incomingMasks[0]),
+             equation(callerSignature, incomingMasks[1])},
+            caller,
+            signature));
+        checkApplication(
+            applied,
+            gf2_test::apply(
+                gf2_test::solutions(callerMasks, 2),
+                leftPoints,
+                2,
+                3,
+                incomingMasks));
+    }
 }

@@ -3,6 +3,8 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/affine/GF2Backend.h"
 
+#include "GF2TestOracle.h"
+
 #include <doctest/doctest.h>
 #include <initializer_list>
 #include <set>
@@ -41,15 +43,8 @@ Matrix makeMatrix(size_t columns, std::initializer_list<unsigned> masks)
 // The oracle uses scalar assignment evaluation, not backend row reduction.
 bool satisfies(llvm::ArrayRef<unsigned> masks, unsigned assignment)
 {
-    for (unsigned mask : masks) {
-        unsigned value = mask & assignment;
-        bool parity = false;
-        while (value) {
-            parity ^= value & 1;
-            value >>= 1;
-        }
-        if (parity) return false;
-    }
+    for (unsigned mask : masks)
+        if (gf2_test::evaluate(mask, false, assignment)) return false;
     return true;
 }
 
