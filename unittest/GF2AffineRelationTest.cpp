@@ -16,6 +16,7 @@ namespace {
 using mlir::quantum::gf2::AffineExpr;
 using mlir::quantum::gf2::AffineGeneratorForm;
 using mlir::quantum::gf2::GF2AffineRelation;
+using mlir::quantum::gf2::PredicateProof;
 using mlir::quantum::gf2::RelationSignature;
 using mlir::quantum::gf2::SymbolEnvironment;
 using mlir::quantum::gf2::Vector;
@@ -1171,4 +1172,223 @@ TEST_CASE("GF2 composition maps coordinates across packed word boundaries")
         takeValue(identity.compose(independentIdentity, signature))
         == identity);
     CHECK(signature.getEnvironment().getNumSymbols() == 130);
+}
+
+TEST_CASE("GF2 predicate queries match exhaustive point evaluation")
+{
+    // The bound is total input/output coordinates, not bits per side.
+    for (size_t coordinates = 0; coordinates <= 3; ++coordinates) {
+        auto signature =
+            makeSignature(coordinates / 2, coordinates - coordinates / 2);
+        for (const auto &entry : smallRelations(signature)) {
+            std::vector<AffineExpr> predicates;
+            std::vector<std::optional<AffineExpr>> normalized;
+            std::vector<unsigned> truthTables;
+            for (unsigned mask = 0; mask < (1u << (coordinates + 1)); ++mask) {
+                auto predicate = equation(signature, mask);
+                auto normal = takeValue(entry.relation.normalize(predicate));
+                unsigned truthTable = 0;
+                for (unsigned point : entry.points) {
+                    bool value = !satisfies({mask}, coordinates, point);
+                    truthTable |= unsigned(value) << point;
+                    REQUIRE(normal.has_value());
+                    bool normalizedValue = normal->getConstant();
+                    for (size_t slot = 0; slot < coordinates; ++slot)
+                        normalizedValue ^= takeValue(normal->getCoefficient(
+                                               signature.getSymbols()[slot]))
+                                           && ((point >> slot) & 1);
+                    CHECK(normalizedValue == value);
+                }
+                CHECK(normal.has_value() == !entry.points.empty());
+                if (normal)
+                    CHECK(
+                        takeValue(entry.relation.normalize(*normal)) == normal);
+                CHECK(
+                    takeValue(entry.relation.proveZero(predicate))
+                    == (entry.points.empty() ? PredicateProof::Unreachable
+                        : truthTable == 0    ? PredicateProof::Proven
+                                             : PredicateProof::NotProven));
+                predicates.push_back(predicate);
+                normalized.push_back(normal);
+                truthTables.push_back(truthTable);
+            }
+            for (size_t left = 0; left < predicates.size(); ++left)
+                for (size_t right = 0; right < predicates.size(); ++right) {
+                    bool equal = truthTables[left] == truthTables[right];
+                    CHECK(
+                        takeValue(entry.relation.proveEqual(
+                            predicates[left],
+                            predicates[right]))
+                        == (entry.points.empty() ? PredicateProof::Unreachable
+                            : equal              ? PredicateProof::Proven
+                                                 : PredicateProof::NotProven));
+                    if (!entry.points.empty())
+                        CHECK((normalized[left] == normalized[right]) == equal);
+                }
+        }
+    }
+}
+
+TEST_CASE("GF2 predicate normalization preserves constants and complements")
+{
+    auto signature = makeSignature(1, 1);
+    auto x = equation(signature, 0b001);
+    auto y = equation(signature, 0b010);
+    auto complementY = equation(signature, 0b110);
+    auto zero = AffineExpr::zero(signature.getEnvironment());
+    auto one = AffineExpr::one(signature.getEnvironment());
+    auto relation = fromMasks(signature, {0b111});
+    CHECK_FALSE(x == complementY);
+    CHECK(
+        takeValue(relation.normalize(x))
+        == std::optional<AffineExpr>(complementY));
+    CHECK(
+        takeValue(relation.proveEqual(x, complementY))
+        == PredicateProof::Proven);
+    CHECK(takeValue(relation.proveEqual(x, y)) == PredicateProof::NotProven);
+    CHECK(takeValue(relation.proveZero(x)) == PredicateProof::NotProven);
+    CHECK(takeValue(relation.proveZero(zero)) == PredicateProof::Proven);
+    CHECK(takeValue(relation.proveZero(one)) == PredicateProof::NotProven);
+    CHECK(
+        takeValue(relation.normalize(zero)) == std::optional<AffineExpr>(zero));
+    CHECK(takeValue(relation.normalize(one)) == std::optional<AffineExpr>(one));
+    auto restricted =
+        takeValue(relation.restrict({equation(signature, 0b110)}));
+    CHECK(
+        takeValue(restricted.normalize(x)) == std::optional<AffineExpr>(zero));
+    CHECK(takeValue(restricted.normalize(y)) == std::optional<AffineExpr>(one));
+    CHECK(takeValue(restricted.proveZero(x)) == PredicateProof::Proven);
+    CHECK(takeValue(restricted.proveEqual(y, one)) == PredicateProof::Proven);
+    CHECK(takeValue(relation.proveZero(x)) == PredicateProof::NotProven);
+}
+
+TEST_CASE("GF2 predicate normalization follows canonical signature order")
+{
+    auto environment = makeEnvironment(9);
+    auto signature =
+        takeValue(RelationSignature::create(environment, {4, 1}, {7}));
+    auto relation = fromMasks(signature, {0b1111});
+    auto x = equation(signature, 0b0001);
+    auto remainder = equation(signature, 0b1110);
+    CHECK(
+        takeValue(relation.normalize(x))
+        == std::optional<AffineExpr>(remainder));
+    auto first = fromMasks(signature, {0b0011, 0b1101});
+    auto reordered = fromMasks(signature, {0b1110, 0b1101, 0b0011, 0b1101, 0});
+    CHECK(first == reordered);
+    for (unsigned mask = 0; mask < 16; ++mask)
+        CHECK(
+            takeValue(first.normalize(equation(signature, mask)))
+            == takeValue(reordered.normalize(equation(signature, mask))));
+    auto top = GF2AffineRelation::top(signature);
+    CHECK(takeValue(top.normalize(x)) == std::optional<AffineExpr>(x));
+    CHECK(environment.addSymbol() == 9);
+    CHECK(
+        takeValue(relation.normalize(x))
+        == std::optional<AffineExpr>(remainder));
+}
+
+TEST_CASE("GF2 predicate queries reject incompatible and unlisted symbols")
+{
+    auto environment = makeEnvironment(4);
+    auto signature =
+        takeValue(RelationSignature::create(environment, {2}, {0}));
+    auto foreign = makeSignature(1, 1);
+    auto localZero = AffineExpr::zero(environment);
+    auto unlisted = takeValue(AffineExpr::variable(environment, 1));
+    auto foreignZero = AffineExpr::zero(foreign.getEnvironment());
+    auto foreignX = equation(foreign, 0b01);
+    for (const auto &relation :
+         {GF2AffineRelation::top(signature),
+          GF2AffineRelation::bottom(signature)}) {
+        for (const auto &invalid : {unlisted, foreignZero, foreignX}) {
+            CHECK(llvm::failed(relation.normalize(invalid)));
+            CHECK(llvm::failed(relation.proveZero(invalid)));
+            CHECK(llvm::failed(relation.proveEqual(invalid, localZero)));
+            CHECK(llvm::failed(relation.proveEqual(localZero, invalid)));
+            CHECK(llvm::failed(relation.proveEqual(invalid, invalid)));
+        }
+    }
+    // Explicit translation makes a foreign expression a valid local predicate.
+    auto translated = takeValue(foreignX.translate(environment, {2, 0}));
+    auto identity = takeValue(GF2AffineRelation::identity(signature));
+    CHECK(
+        takeValue(identity.proveEqual(translated, equation(signature, 0b10)))
+        == PredicateProof::Proven);
+}
+
+TEST_CASE("GF2 predicate queries distinguish unreachable from reachable proofs")
+{
+    auto signature = makeSignature(0, 0);
+    auto zero = AffineExpr::zero(signature.getEnvironment());
+    auto one = AffineExpr::one(signature.getEnvironment());
+    auto bottom = GF2AffineRelation::bottom(signature);
+    auto reachable = GF2AffineRelation::top(signature);
+    CHECK_FALSE(takeValue(bottom.normalize(zero)).has_value());
+    CHECK_FALSE(takeValue(bottom.normalize(one)).has_value());
+    CHECK(takeValue(bottom.proveZero(zero)) == PredicateProof::Unreachable);
+    CHECK(takeValue(bottom.proveZero(one)) == PredicateProof::Unreachable);
+    CHECK(
+        takeValue(bottom.proveEqual(zero, one)) == PredicateProof::Unreachable);
+    CHECK(takeValue(reachable.proveZero(zero)) == PredicateProof::Proven);
+    CHECK(takeValue(reachable.proveZero(one)) == PredicateProof::NotProven);
+    CHECK(
+        takeValue(reachable.proveEqual(zero, one))
+        == PredicateProof::NotProven);
+}
+
+TEST_CASE(
+    "GF2 predicate proofs weaken after hull without permanent identification")
+{
+    auto signature = makeSignature(2, 2);
+    auto identity = takeValue(GF2AffineRelation::identity(signature));
+    auto exchange = fromMasks(signature, {0b1001, 0b0110});
+    auto x0 = equation(signature, 0b0001);
+    auto y0 = equation(signature, 0b0100);
+    auto inputXor = equation(signature, 0b0011);
+    auto outputXor = equation(signature, 0b1100);
+    auto saved = takeValue(identity.normalize(x0));
+    CHECK(saved == takeValue(identity.normalize(y0)));
+    CHECK(takeValue(identity.proveEqual(x0, y0)) == PredicateProof::Proven);
+    auto grown = takeValue(identity.join(exchange));
+    CHECK_FALSE(identity == grown);
+    CHECK(takeValue(grown.proveEqual(x0, y0)) == PredicateProof::NotProven);
+    CHECK(takeValue(grown.normalize(x0)) != takeValue(grown.normalize(y0)));
+    CHECK(
+        takeValue(grown.proveEqual(inputXor, outputXor))
+        == PredicateProof::Proven);
+    CHECK(
+        takeValue(grown.normalize(inputXor))
+        == takeValue(grown.normalize(outputXor)));
+    CHECK(saved == takeValue(identity.normalize(x0)));
+    CHECK(takeValue(identity.proveEqual(x0, y0)) == PredicateProof::Proven);
+    CHECK_FALSE(x0 == y0);
+}
+
+TEST_CASE("GF2 predicate normalization spans packed word boundaries")
+{
+    auto signature = makeSignature(65, 65);
+    auto relation = takeValue(GF2AffineRelation::identity(signature));
+    const auto &environment = signature.getEnvironment();
+    for (size_t slot : {size_t(0), size_t(63), size_t(64)}) {
+        auto input = takeValue(
+            AffineExpr::variable(
+                environment,
+                signature.getInputSymbols()[slot]));
+        auto output = takeValue(
+            AffineExpr::variable(
+                environment,
+                signature.getOutputSymbols()[slot]));
+        CHECK(
+            takeValue(relation.normalize(input))
+            == std::optional<AffineExpr>(output));
+        CHECK(
+            takeValue(relation.proveEqual(input, output))
+            == PredicateProof::Proven);
+        auto complemented =
+            takeValue(output.xorWith(AffineExpr::one(environment)));
+        CHECK(
+            takeValue(relation.proveEqual(input, complemented))
+            == PredicateProof::NotProven);
+    }
 }

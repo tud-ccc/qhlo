@@ -82,6 +82,11 @@ private:
     llvm::SmallVector<Vector> directions;
 };
 
+/// A proof concerns only the current relation. NotProven means the predicate
+/// does not hold at every reachable point; it need not be false everywhere.
+/// Unreachable is distinct from a reachable proof, including for constants.
+enum class PredicateProof { Proven, NotProven, Unreachable };
+
 /// Affine KS relation with canonical constraints. Public predicates are affine
 /// expressions interpreted as equal to zero; no packed rows are exposed.
 /// Every instance is initialized, including top and unreachable bottom.
@@ -146,6 +151,23 @@ public:
         const RelationSignature &resultSignature) const;
     llvm::FailureOr<GF2AffineRelation> restrict(
         llvm::ArrayRef<AffineExpr> equations) const;
+
+    /// Canonical representative modulo this relation's equations, eliminating
+    /// pivot coordinates in signature order (inputs, then outputs). For one
+    /// reachable context, two predicates normalize alike iff they agree at
+    /// every point. The result is meaningful only under that context; growing
+    /// the relation can invalidate it. Bottom returns an empty optional, not
+    /// a predicate. No semantic interning or query cache is maintained.
+    /// Predicates must have this environment and use only signature symbols;
+    /// invalid arguments fail even for bottom. Results retain the environment.
+    llvm::FailureOr<std::optional<AffineExpr>>
+    normalize(const AffineExpr &predicate) const;
+    /// Prove predicate = 0 or left = right over this relation. Both queries
+    /// use normalize's validation and distinguish unreachable from proven.
+    llvm::FailureOr<PredicateProof>
+    proveZero(const AffineExpr &predicate) const;
+    llvm::FailureOr<PredicateProof>
+    proveEqual(const AffineExpr &left, const AffineExpr &right) const;
 
     /// Exact semantic equality for a fixed signature. Incompatible interfaces
     /// compare unequal; align them explicitly before comparison/intersection.

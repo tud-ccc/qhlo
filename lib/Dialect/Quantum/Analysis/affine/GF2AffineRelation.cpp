@@ -35,6 +35,47 @@ selectCoordinates(const Vector &vector, llvm::ArrayRef<size_t> columns)
     return selected;
 }
 
+// Predicate coordinates use environment symbol IDs; algebra rows use formal
+// signature slots followed by the constant. Validate before either encoding
+// equations or answering a query, including in unreachable contexts.
+static llvm::FailureOr<Vector>
+encodePredicate(const RelationSignature &signature, const AffineExpr &predicate)
+{
+    if (!(predicate.getEnvironment() == signature.getEnvironment()))
+        return llvm::failure();
+    llvm::SmallDenseMap<size_t, size_t> columns;
+    for (auto [column, symbol] : llvm::enumerate(signature.getSymbols()))
+        columns.try_emplace(symbol, column);
+    Vector encoded(signature.getNumCoordinates() + 1);
+    const Vector &coefficients = predicate.getCoefficients();
+    for (size_t symbol = 0; symbol < coefficients.getSize(); ++symbol) {
+        if (!checkedValue(coefficients.getBit(symbol))) continue;
+        auto column = columns.find(symbol);
+        if (column == columns.end()) return llvm::failure();
+        checkedSuccess(encoded.setBit(column->second));
+    }
+    checkedSuccess(
+        encoded.setBit(signature.getNumCoordinates(), predicate.getConstant()));
+    return encoded;
+}
+
+static AffineExpr
+decodePredicate(const RelationSignature &signature, const Vector &encoded)
+{
+    size_t width = 0;
+    for (size_t symbol : signature.getSymbols())
+        width = std::max(width, symbol + 1);
+    Vector coefficients(width);
+    for (auto [column, symbol] : llvm::enumerate(signature.getSymbols()))
+        if (checkedValue(encoded.getBit(column)))
+            checkedSuccess(coefficients.setBit(symbol));
+    return checkedValue(
+        AffineExpr::fromCoefficients(
+            signature.getEnvironment(),
+            std::move(coefficients),
+            checkedValue(encoded.getBit(signature.getNumCoordinates()))));
+}
+
 // Map formal slots, not coincident environment indices. Unlisted symbols
 // cannot occur in relation predicates, so their substitutions are immaterial.
 static GF2AffineRelation mapRelation(
@@ -156,25 +197,11 @@ llvm::FailureOr<GF2AffineRelation> GF2AffineRelation::fromEquations(
     const RelationSignature &signature,
     llvm::ArrayRef<AffineExpr> equations)
 {
-    llvm::SmallDenseMap<size_t, size_t> columns;
-    for (auto [column, symbol] : llvm::enumerate(signature.getSymbols()))
-        columns.try_emplace(symbol, column);
-
     Matrix constraints(equations.size(), signature.getNumCoordinates() + 1);
     for (auto [row, equation] : llvm::enumerate(equations)) {
-        if (!(equation.getEnvironment() == signature.getEnvironment()))
-            return llvm::failure();
-        const Vector &coefficients = equation.getCoefficients();
-        for (size_t symbol = 0; symbol < coefficients.getSize(); ++symbol) {
-            if (!checkedValue(coefficients.getBit(symbol))) continue;
-            auto column = columns.find(symbol);
-            if (column == columns.end()) return llvm::failure();
-            checkedSuccess(constraints.setBit(row, column->second));
-        }
-        checkedSuccess(constraints.setBit(
-            row,
-            signature.getNumCoordinates(),
-            equation.getConstant()));
+        auto encoded = encodePredicate(signature, equation);
+        if (llvm::failed(encoded)) return llvm::failure();
+        checkedSuccess(constraints.setRow(row, *encoded));
     }
     return canonicalize(signature, std::move(constraints));
 }
@@ -256,21 +283,9 @@ llvm::SmallVector<AffineExpr> GF2AffineRelation::getConstraints() const
         equations.push_back(AffineExpr::one(signature.getEnvironment()));
         return equations;
     }
-    size_t width = 0;
-    for (size_t symbol : signature.getSymbols())
-        width = std::max(width, symbol + 1);
-    for (size_t row = 0; row < constraints.getNumRows(); ++row) {
-        Vector coefficients(width);
-        for (auto [column, symbol] : llvm::enumerate(signature.getSymbols()))
-            if (checkedValue(constraints.getBit(row, column)))
-                checkedSuccess(coefficients.setBit(symbol));
-        equations.push_back(checkedValue(
-            AffineExpr::fromCoefficients(
-                signature.getEnvironment(),
-                std::move(coefficients),
-                checkedValue(
-                    constraints.getBit(row, signature.getNumCoordinates())))));
-    }
+    for (size_t row = 0; row < constraints.getNumRows(); ++row)
+        equations.push_back(
+            decodePredicate(signature, checkedValue(constraints.getRow(row))));
     return equations;
 }
 
@@ -432,6 +447,54 @@ llvm::FailureOr<GF2AffineRelation>
     auto restriction = fromEquations(signature, equations);
     if (llvm::failed(restriction)) return llvm::failure();
     return intersect(*restriction);
+}
+
+llvm::FailureOr<std::optional<AffineExpr>>
+GF2AffineRelation::normalize(const AffineExpr &predicate) const
+{
+    auto encoded = encodePredicate(signature, predicate);
+    if (llvm::failed(encoded)) return llvm::failure();
+    if (unreachable) return std::optional<AffineExpr>();
+
+    // RREF rows have distinct leading coordinates and zeros at every other
+    // pivot. Eliminating those coordinates gives the unique coset remainder
+    // modulo the affine equations, including their constant bits.
+    for (size_t row = 0; row < constraints.getNumRows(); ++row)
+        for (size_t column = 0; column < signature.getNumCoordinates();
+             ++column) {
+            if (!checkedValue(constraints.getBit(row, column))) continue;
+            if (checkedValue(encoded->getBit(column)))
+                checkedSuccess(
+                    encoded->xorWith(checkedValue(constraints.getRow(row))));
+            break;
+        }
+    return std::optional<AffineExpr>(decodePredicate(signature, *encoded));
+}
+
+llvm::FailureOr<PredicateProof>
+GF2AffineRelation::proveZero(const AffineExpr &predicate) const
+{
+    auto normalized = normalize(predicate);
+    if (llvm::failed(normalized)) return llvm::failure();
+    if (!normalized->has_value()) return PredicateProof::Unreachable;
+    return **normalized == AffineExpr::zero(signature.getEnvironment())
+               ? PredicateProof::Proven
+               : PredicateProof::NotProven;
+}
+
+llvm::FailureOr<PredicateProof> GF2AffineRelation::proveEqual(
+    const AffineExpr &left,
+    const AffineExpr &right) const
+{
+    // Validate both predicates independently: invalid coordinates must not
+    // disappear through XOR cancellation, even when the context is bottom.
+    auto normalizedLeft = normalize(left);
+    if (llvm::failed(normalizedLeft)) return llvm::failure();
+    auto normalizedRight = normalize(right);
+    if (llvm::failed(normalizedRight)) return llvm::failure();
+    if (!normalizedLeft->has_value()) return PredicateProof::Unreachable;
+    return **normalizedLeft == **normalizedRight ? PredicateProof::Proven
+                                                 : PredicateProof::NotProven;
 }
 
 bool GF2AffineRelation::operator==(const GF2AffineRelation &other) const
