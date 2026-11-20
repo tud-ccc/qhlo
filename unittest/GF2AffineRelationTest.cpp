@@ -229,6 +229,26 @@ std::set<unsigned> projectPoints(
     return result;
 }
 
+// Existential relational composition by matching concrete intermediate tuples.
+// Neither membership nor algebra from the production kernel is used here.
+std::set<unsigned> composePoints(
+    const std::set<unsigned> &left,
+    const std::set<unsigned> &right,
+    size_t numInputs,
+    size_t numIntermediate)
+{
+    std::set<unsigned> result;
+    unsigned inputMask = (1u << numInputs) - 1;
+    unsigned intermediateMask = (1u << numIntermediate) - 1;
+    for (unsigned first : left)
+        for (unsigned second : right)
+            if ((first >> numInputs) == (second & intermediateMask))
+                result.insert(
+                    (first & inputMask)
+                    | ((second >> numIntermediate) << numInputs));
+    return result;
+}
+
 } // namespace
 
 TEST_CASE("GF2 relations preserve explicit ordered interfaces")
@@ -936,4 +956,219 @@ TEST_CASE("GF2 hull and projection preserve coordinates beyond packed words")
     auto form = joined.toGenerators();
     REQUIRE(form.getNumParameters() == 1);
     CHECK(form.getDirections()[0] == base);
+}
+
+TEST_CASE("GF2 composition matches enumerated relational composition")
+{
+    for (size_t inputs = 0; inputs <= 2; ++inputs)
+        for (size_t intermediate = 0; intermediate <= 2; ++intermediate)
+            for (size_t outputs = 0; outputs <= 2; ++outputs) {
+                if (inputs + intermediate > 3 || intermediate + outputs > 3)
+                    continue;
+                auto leftSignature = makeSignature(inputs, intermediate);
+                auto rightSignature = makeSignature(intermediate, outputs);
+                auto resultSignature = makeSignature(inputs, outputs);
+                auto leftRelations = smallRelations(leftSignature);
+                auto rightRelations = smallRelations(rightSignature);
+                for (const auto &left : leftRelations)
+                    for (const auto &right : rightRelations) {
+                        auto expected = composePoints(
+                            left.points,
+                            right.points,
+                            inputs,
+                            intermediate);
+                        auto result = takeValue(left.relation.compose(
+                            right.relation,
+                            resultSignature));
+                        CHECK(result.getSignature() == resultSignature);
+                        CHECK(result.isBottom() == expected.empty());
+                        for (unsigned point = 0;
+                             point < (1u << (inputs + outputs));
+                             ++point)
+                            CHECK(
+                                containsMask(result, point)
+                                == expected.contains(point));
+                    }
+            }
+}
+
+TEST_CASE("GF2 composition obeys identity and bottom laws for unequal arities")
+{
+    for (size_t inputs = 0; inputs <= 2; ++inputs)
+        for (size_t outputs = 0; outputs <= 2; ++outputs) {
+            if (inputs + outputs > 3) continue;
+            auto signature = makeSignature(inputs, outputs);
+            auto leftSignature = makeSignature(inputs, inputs);
+            auto rightSignature = makeSignature(outputs, outputs);
+            auto leftIdentity =
+                takeValue(GF2AffineRelation::identity(leftSignature));
+            auto rightIdentity =
+                takeValue(GF2AffineRelation::identity(rightSignature));
+            for (const auto &entry : smallRelations(signature)) {
+                CHECK(
+                    takeValue(leftIdentity.compose(entry.relation, signature))
+                    == entry.relation);
+                CHECK(
+                    takeValue(entry.relation.compose(rightIdentity, signature))
+                    == entry.relation);
+                CHECK(takeValue(
+                          GF2AffineRelation::bottom(leftSignature)
+                              .compose(entry.relation, signature))
+                          .isBottom());
+                CHECK(takeValue(entry.relation.compose(
+                                    GF2AffineRelation::bottom(rightSignature),
+                                    signature))
+                          .isBottom());
+            }
+        }
+}
+
+TEST_CASE("GF2 composition is associative across independent signatures")
+{
+    for (auto [firstMiddle, secondMiddle] : {
+             std::pair{1u, 1u},
+             std::pair{2u, 0u}
+    }) {
+        auto first = smallRelations(makeSignature(1, firstMiddle));
+        auto second = smallRelations(makeSignature(firstMiddle, secondMiddle));
+        auto third = smallRelations(makeSignature(secondMiddle, 1));
+        auto leftSignature = makeSignature(1, secondMiddle);
+        auto rightSignature = makeSignature(firstMiddle, 1);
+        auto resultSignature = makeSignature(1, 1);
+        for (const auto &a : first)
+            for (const auto &b : second)
+                for (const auto &c : third) {
+                    auto ab = takeValue(
+                        a.relation.compose(b.relation, leftSignature));
+                    auto bc = takeValue(
+                        b.relation.compose(c.relation, rightSignature));
+                    auto left =
+                        takeValue(ab.compose(c.relation, resultSignature));
+                    auto right =
+                        takeValue(a.relation.compose(bc, resultSignature));
+                    CHECK(left == right);
+                    auto expected = composePoints(
+                        composePoints(a.points, b.points, 1, firstMiddle),
+                        c.points,
+                        1,
+                        secondMiddle);
+                    for (unsigned point = 0; point < 4; ++point)
+                        CHECK(
+                            containsMask(left, point)
+                            == expected.contains(point));
+                }
+    }
+}
+
+TEST_CASE("GF2 composition preserves shared outputs and input restrictions")
+{
+    // R(x,u0,u1): x=1 and u0=u1, with one shared free output parameter.
+    auto left = fromMasks(makeSignature(1, 2), {0b1001, 0b0110});
+    // S(u0,u1,y): y=u0 XOR u1.
+    auto right = fromMasks(makeSignature(2, 1), {0b0111});
+    auto resultSignature = makeSignature(1, 1);
+    CHECK(
+        takeValue(left.compose(right, resultSignature))
+        == fromMasks(resultSignature, {0b101, 0b010}));
+
+    // Individually reachable relations can have incompatible intermediate sets.
+    auto zero = fromMasks(makeSignature(0, 1), {0b01});
+    auto requiresOne = fromMasks(makeSignature(1, 0), {0b11});
+    CHECK(takeValue(zero.compose(requiresOne, makeSignature(0, 0))).isBottom());
+}
+
+TEST_CASE("GF2 composition freshens local choices and repeated occurrences")
+{
+    auto source = makeSignature(0, 2);
+    auto left = GF2AffineRelation::fromGenerators(takeValue(
+        AffineGeneratorForm::create(
+            source,
+            Vector(2),
+            {vectorFromMask(2, 3)})));
+    // The first local parameter is independent of the first parameter in R.
+    // S passes u0 through and supplies a fresh, independent second output.
+    auto nextSignature = makeSignature(2, 2);
+    auto right = GF2AffineRelation::fromGenerators(takeValue(
+        AffineGeneratorForm::create(
+            nextSignature,
+            Vector(4),
+            {vectorFromMask(4, 8),
+             vectorFromMask(4, 5),
+             vectorFromMask(4, 2)})));
+    CHECK(takeValue(left.compose(right, source)).isTop());
+
+    // Self-composition must distinguish X, U and Y even when both operands
+    // are the very same object and the result reuses its environment.
+    auto signature = makeSignature(1, 1);
+    auto flip = fromMasks(signature, {0b111});
+    CHECK(
+        takeValue(flip.compose(flip, signature))
+        == takeValue(GF2AffineRelation::identity(signature)));
+    CHECK(flip == fromMasks(signature, {0b111}));
+    CHECK(signature.getEnvironment().getNumSymbols() == 2);
+    CHECK(source.getEnvironment().getNumSymbols() == 2);
+    CHECK(nextSignature.getEnvironment().getNumSymbols() == 4);
+}
+
+TEST_CASE("GF2 composition aligns permuted and alpha renamed coordinates")
+{
+    auto environment = makeEnvironment(12);
+    auto leftSignature =
+        takeValue(RelationSignature::create(environment, {8}, {3, 10}));
+    // Reuse source symbol 8 in a different role. Only slot pairs define U.
+    auto rightSignature =
+        takeValue(RelationSignature::create(environment, {8, 2}, {5}));
+    auto resultSignature =
+        takeValue(RelationSignature::create(environment, {11}, {0}));
+    auto left = fromMasks(leftSignature, {0b011, 0b1101});
+    auto right = fromMasks(rightSignature, {0b111});
+    auto result = takeValue(left.compose(right, resultSignature));
+    auto renamedLeft = fromMasks(makeSignature(1, 2), {0b011, 0b1101});
+    auto renamedRight = fromMasks(makeSignature(2, 1), {0b111});
+    CHECK(
+        result
+        == takeValue(renamedLeft.compose(renamedRight, resultSignature)));
+    // u0=x, u1=x XOR 1, hence y=1 independently of x.
+    CHECK(result == fromMasks(resultSignature, {0b110}));
+    CHECK(environment.getNumSymbols() == 12);
+}
+
+TEST_CASE("GF2 composition rejects invalid boundary and result arities")
+{
+    for (bool bottom : {false, true}) {
+        auto signature = makeSignature(1, 2);
+        auto left = bottom ? GF2AffineRelation::bottom(signature)
+                           : GF2AffineRelation::top(signature);
+        auto right = GF2AffineRelation::top(makeSignature(2, 1));
+        CHECK(
+            llvm::failed(left.compose(
+                GF2AffineRelation::top(makeSignature(1, 1)),
+                makeSignature(1, 1))));
+        CHECK(llvm::failed(left.compose(right, makeSignature(0, 1))));
+        CHECK(llvm::failed(left.compose(right, makeSignature(1, 2))));
+        CHECK(llvm::failed(left.compose(right, makeSignature(2, 0))));
+    }
+    auto empty = makeSignature(0, 0);
+    CHECK(takeValue(
+              GF2AffineRelation::top(empty).compose(
+                  GF2AffineRelation::top(empty),
+                  empty))
+              .isTop());
+    CHECK(takeValue(
+              GF2AffineRelation::bottom(empty).compose(
+                  GF2AffineRelation::top(empty),
+                  empty))
+              .isBottom());
+}
+
+TEST_CASE("GF2 composition maps coordinates across packed word boundaries")
+{
+    auto signature = makeSignature(65, 65);
+    auto identity = takeValue(GF2AffineRelation::identity(signature));
+    auto independentIdentity =
+        takeValue(GF2AffineRelation::identity(makeSignature(65, 65)));
+    CHECK(
+        takeValue(identity.compose(independentIdentity, signature))
+        == identity);
+    CHECK(signature.getEnvironment().getNumSymbols() == 130);
 }

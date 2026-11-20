@@ -35,6 +35,28 @@ selectCoordinates(const Vector &vector, llvm::ArrayRef<size_t> columns)
     return selected;
 }
 
+// Map formal slots, not coincident environment indices. Unlisted symbols
+// cannot occur in relation predicates, so their substitutions are immaterial.
+static GF2AffineRelation mapRelation(
+    const GF2AffineRelation &relation,
+    const RelationSignature &target,
+    llvm::ArrayRef<size_t> symbols)
+{
+    const auto &source = relation.getSignature();
+    assert(symbols.size() == source.getNumCoordinates());
+    llvm::SmallVector<AffineExpr> replacements(
+        source.getEnvironment().getNumSymbols(),
+        AffineExpr::zero(target.getEnvironment()));
+    for (auto [slot, symbol] : llvm::enumerate(source.getSymbols()))
+        replacements[symbol] = checkedValue(
+            AffineExpr::variable(target.getEnvironment(), symbols[slot]));
+    llvm::SmallVector<AffineExpr> equations;
+    for (const auto &equation : relation.getConstraints())
+        equations.push_back(checkedValue(
+            equation.substitute(target.getEnvironment(), replacements)));
+    return checkedValue(GF2AffineRelation::fromEquations(target, equations));
+}
+
 RelationSignature::RelationSignature(
     const SymbolEnvironment &environment,
     llvm::ArrayRef<size_t> inputSymbols,
@@ -352,6 +374,56 @@ llvm::FailureOr<GF2AffineRelation> GF2AffineRelation::project(
             *projectedSignature,
             std::move(basePoint),
             directions)));
+}
+
+llvm::FailureOr<GF2AffineRelation> GF2AffineRelation::compose(
+    const GF2AffineRelation &next,
+    const RelationSignature &resultSignature) const
+{
+    size_t numInputs = signature.getNumInputs();
+    size_t numIntermediate = signature.getNumOutputs();
+    size_t numOutputs = next.signature.getNumOutputs();
+    if (numIntermediate != next.signature.getNumInputs()
+        || resultSignature.getNumInputs() != numInputs
+        || resultSignature.getNumOutputs() != numOutputs)
+        return llvm::failure();
+    if (unreachable || next.unreachable) return bottom(resultSignature);
+
+    // Each application owns a distinct X,U,Y scope. In particular, using the
+    // same relation twice does not identify its original inputs and outputs
+    // across occurrences except at the intentional shared U boundary.
+    SymbolEnvironment environment;
+    llvm::SmallVector<size_t> inputs;
+    llvm::SmallVector<size_t> outputs;
+    llvm::SmallVector<size_t> leftSymbols;
+    llvm::SmallVector<size_t> rightSymbols;
+    llvm::SmallVector<size_t> inputSlots;
+    llvm::SmallVector<size_t> outputSlots;
+    for (size_t i = 0; i < numInputs; ++i) {
+        inputs.push_back(environment.addSymbol());
+        leftSymbols.push_back(inputs.back());
+        inputSlots.push_back(i);
+    }
+    for (size_t i = 0; i < numIntermediate; ++i) {
+        outputs.push_back(environment.addSymbol());
+        leftSymbols.push_back(outputs.back());
+        rightSymbols.push_back(outputs.back());
+    }
+    for (size_t i = 0; i < numOutputs; ++i) {
+        outputs.push_back(environment.addSymbol());
+        rightSymbols.push_back(outputs.back());
+        outputSlots.push_back(numIntermediate + i);
+    }
+    auto jointSignature =
+        checkedValue(RelationSignature::create(environment, inputs, outputs));
+    auto left = mapRelation(*this, jointSignature, leftSymbols);
+    auto right = mapRelation(next, jointSignature, rightSymbols);
+    auto joint = checkedValue(left.intersect(right));
+    auto projected = checkedValue(joint.project(inputSlots, outputSlots));
+    return mapRelation(
+        projected,
+        resultSignature,
+        resultSignature.getSymbols());
 }
 
 llvm::FailureOr<GF2AffineRelation>

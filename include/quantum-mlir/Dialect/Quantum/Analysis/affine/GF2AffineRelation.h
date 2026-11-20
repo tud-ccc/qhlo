@@ -132,6 +132,18 @@ public:
     llvm::FailureOr<GF2AffineRelation> project(
         llvm::ArrayRef<size_t> inputSlots,
         llvm::ArrayRef<size_t> outputSlots) const;
+    /// Execution-order composition: (this ; next)(X,Y) = exists U.
+    /// this(X,U) AND next(U,Y). Intermediate output/input slots pair by
+    /// position and must have equal arity; their scopes and symbol IDs need
+    /// not match. Result input/output slots explicitly name X/Y in that order
+    /// and must have the corresponding outer arities. All other coordinate
+    /// identities are local to each occurrence, even for self-composition.
+    /// Fresh temporary coordinates are eliminated without extending any
+    /// caller environment. Invalid arities fail even for bottom; a valid
+    /// composition with no satisfying intermediate tuple returns bottom.
+    llvm::FailureOr<GF2AffineRelation> compose(
+        const GF2AffineRelation &next,
+        const RelationSignature &resultSignature) const;
     llvm::FailureOr<GF2AffineRelation> restrict(
         llvm::ArrayRef<AffineExpr> equations) const;
 
