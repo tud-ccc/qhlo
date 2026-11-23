@@ -1,6 +1,7 @@
 add_mlir_library(QuantumAnalysis
     AffinePhaseAnalysis.cpp
     AffinePhaseAnalysisState.cpp
+    AffinePhaseRegionInterfaces.cpp
     AffinePhaseAnalysisPrinter.cpp
     AffinePhaseCandidates.cpp
     AffinePhaseAnalysisStorage.cpp
@@ -21,7 +22,10 @@ add_mlir_library(QuantumAnalysis
         MLIRAnalysis
         MLIRIR
         MLIRCallInterfaces
+        MLIRControlFlowInterfaces
         MLIRSideEffectInterfaces
+        MLIRSCFDialect
+        MLIRTransformUtils
 )
 
 # As with PhasePolynomialAnalysis, dialect implementations are supplied by

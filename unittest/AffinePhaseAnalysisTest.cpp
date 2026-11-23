@@ -2,6 +2,7 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseAnalysis.h"
 
+#include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseRegionInterfaces.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/Transforms/Passes.h"
 
@@ -44,7 +45,8 @@ struct Fixture {
         context.loadDialect<
             mlir::qpu::QPUDialect,
             mlir::quantum::QuantumDialect,
-            mlir::arith::ArithDialect>();
+            mlir::arith::ArithDialect,
+            mlir::scf::SCFDialect>();
     }
 
     mlir::OwningOpRef<mlir::ModuleOp> circuit(llvm::StringRef body)
@@ -369,4 +371,58 @@ TEST_CASE(
     for (size_t i = 0; i < expected.size(); ++i)
         equal &= std::abs(expected[i] - actual[i]) < 1e-12;
     CHECK(equal);
+}
+
+TEST_CASE("Affine if interfaces retain captures and complete typed edge order")
+{
+    Fixture fixture;
+    auto module = fixture.circuit(R"(
+      %cond = arith.cmpf olt, %alpha, %beta : f64
+      %r:3 = scf.if %cond -> (!quantum.qubit<1>, f64, !quantum.qubit<1>) {
+        %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+        scf.yield %a, %alpha, %b : !quantum.qubit<1>, f64, !quantum.qubit<1>
+      } else {
+        %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+        scf.yield %b, %beta, %a : !quantum.qubit<1>, f64, !quantum.qubit<1>
+      }
+      %out = "quantum.merge"(%r#0, %r#2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
+      "qpu.return"(%out) : (!quantum.qubit<2>) -> ()
+    )");
+    auto &block = firstCircuit(*module).getBody().front();
+    auto conditional = *block.getOps<mlir::scf::IfOp>().begin();
+    auto interface =
+        checked(mlir::quantum::AffinePhaseIfInterface::create(conditional));
+    CHECK(interface.getInputs().front() == conditional.getCondition());
+    CHECK(
+        interface.getCaptures()
+        == llvm::ArrayRef<mlir::Value>(
+            {block.getArgument(0),
+             block.getArgument(1),
+             block.getArgument(2)}));
+    REQUIRE(interface.getArms().size() == 2);
+    CHECK_FALSE(interface.getParentEdge());
+    for (const auto &arm : interface.getArms()) {
+        CHECK(arm.entry.getSourcePorts() == llvm::ArrayRef<size_t>({1, 2, 3}));
+        CHECK(arm.entry.getSourceLanes() == llvm::ArrayRef<size_t>({0, 1}));
+        CHECK(arm.exit.getSourcePorts() == llvm::ArrayRef<size_t>({0, 1, 2}));
+        CHECK(arm.exit.getSourceLanes() == llvm::ArrayRef<size_t>({0, 1}));
+    }
+    auto empty = fixture.circuit(R"(
+      %cond = arith.cmpf olt, %alpha, %beta : f64
+      scf.if %cond {
+        %sum = arith.addf %alpha, %beta : f64
+        scf.yield
+      }
+      "qpu.return"(%q) : (!quantum.qubit<2>) -> ()
+    )");
+    auto noElse = *firstCircuit(*empty)
+                       .getBody()
+                       .front()
+                       .getOps<mlir::scf::IfOp>()
+                       .begin();
+    auto optional =
+        checked(mlir::quantum::AffinePhaseIfInterface::create(noElse));
+    CHECK(optional.getArms().size() == 1);
+    REQUIRE(optional.getParentEdge());
+    CHECK(optional.getParentEdge()->getSourcePorts().empty());
 }

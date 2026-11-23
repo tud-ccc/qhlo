@@ -4,6 +4,8 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseAnalysis.h"
 
+#include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseRegionInterfaces.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/LinearUseAnalysis.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 
 #include <algorithm>
@@ -272,19 +274,13 @@ AffinePhaseCoverageResult
 AffinePhaseAnalysis::checkOperation(Operation* operation) const
 {
     auto root = circuit;
-    if (!operation || !root || operation->getParentOp() != root)
+    if (!operation || !root
+        || operation->getParentOfType<qpu::CircuitOp>() != root)
         return ineligible(
             operation ? operation : root.getOperation(),
             "operation is outside this circuit");
     auto support = dispatchPrimitive(operation, PrimitiveSupport{});
     if (support.coverage != AffinePhaseCoverage::Supported) return support;
-    // NoClone does not verify unique consumption.
-    for (Value operand : operation->getOperands())
-        if (isa<QubitType>(operand.getType()) && !operand.hasOneUse())
-            return ineligible(
-                operation,
-                "straight-line execution requires uniquely consumed qubit "
-                "operands");
     return support;
 }
 
@@ -430,6 +426,15 @@ private:
     std::shared_ptr<const AffinePhaseValueBundle> bundle;
 };
 
+class IfInterfaceState : public AnalysisState {
+public:
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(IfInterfaceState)
+    using AnalysisState::AnalysisState;
+    std::optional<AffinePhaseIfInterface> interface;
+    void print(llvm::raw_ostream &stream) const override
+    { stream << "conditional interface: " << bool(interface); }
+};
+
 } // namespace
 
 /// Scoped tuple propagation; the dense base would recurse into deferred owners.
@@ -449,17 +454,7 @@ public:
         if (entry.status.coverage != AffinePhaseCoverage::Supported)
             return owner.fail(std::move(entry.status));
         auto &block = owner.circuit.getBody().front();
-        // Register only owned points. Reject containers before other analyses
-        // initialize and recurse; origin assignment fixes the relation
-        // signature.
-        for (Operation &operation : block) {
-            auto support = owner.checkOperation(&operation);
-            if (support.coverage != AffinePhaseCoverage::Supported)
-                return owner.fail(std::move(support));
-            getOrCreate<PhaseTupleState>(getProgramPointAfter(&operation));
-            if (isa<AllocOp, HOp>(operation))
-                owner.getOrCreateFreshLanes(operation.getResult(0));
-        }
+        if (failed(registerBlock(block))) return failure();
         llvm::SmallVector<size_t> symbols;
         for (size_t i = 0; i < owner.environment.getNumSymbols(); ++i)
             symbols.push_back(i);
@@ -491,8 +486,12 @@ public:
         if (owner.circuitFailure) return failure();
         if (point->isBlockStart()) return success();
         auto* operation = point->getPrevOp();
+        if (isa<scf::IfOp>(operation)) {
+            watchIf(point, cast<scf::IfOp>(operation));
+            return success();
+        }
         ++owner.statistics.visits;
-        auto* live = getOrCreateFor<dataflow::Executable>(
+        auto* live = getOrCreateFor<mlir::dataflow::Executable>(
             point,
             getProgramPointBefore(operation->getBlock()));
         if (!live->isLive()) return success();
@@ -535,6 +534,73 @@ public:
     }
 
 private:
+    void watchIf(ProgramPoint* point, scf::IfOp operation)
+    {
+        auto* state = getOrCreate<IfInterfaceState>(point);
+        assert(
+            state->interface && "Owned conditional interface was registered");
+        getOrCreateFor<mlir::dataflow::Executable>(
+            point,
+            getProgramPointBefore(operation->getBlock()));
+        for (const auto &arm : state->interface->getArms())
+            getOrCreateFor<mlir::dataflow::Executable>(
+                point,
+                getProgramPointBefore(&arm.region->front()));
+        for (Value input : state->interface->getInputs()) {
+            if (!isa<QubitType>(input.getType())) {
+                getOrCreateFor<
+                    mlir::dataflow::Lattice<mlir::dataflow::ConstantValue>>(
+                    point,
+                    input);
+                continue;
+            }
+            auto* source = isa<BlockArgument>(input)
+                               ? getProgramPointBefore(
+                                     cast<BlockArgument>(input).getOwner())
+                               : getProgramPointAfter(input.getDefiningOp());
+            getOrCreateFor<PhaseTupleState>(point, source);
+        }
+    }
+
+    LogicalResult registerBlock(Block &block)
+    {
+        for (Operation &operation : block) {
+            if (auto conditional = dyn_cast<scf::IfOp>(operation)) {
+                for (Region &region : conditional->getRegions()) {
+                    if (region.empty()) continue;
+                    if (!region.hasOneBlock())
+                        return owner.fail(deferred(
+                            conditional,
+                            "if interfaces require single-block regions"));
+                    if (failed(registerBlock(region.front()))) return failure();
+                }
+                auto interface = AffinePhaseIfInterface::create(conditional);
+                if (llvm::failed(interface))
+                    return owner.fail(ineligible(
+                        conditional,
+                        "invalid conditional interface"));
+                auto* point = getProgramPointAfter(&operation);
+                getOrCreate<IfInterfaceState>(point)->interface =
+                    std::move(*interface);
+                watchIf(point, conditional);
+                continue;
+            }
+            if (isa<scf::YieldOp>(operation)
+                && isa<scf::IfOp>(operation.getParentOp()))
+                continue;
+            auto support = owner.checkOperation(&operation);
+            if (support.coverage != AffinePhaseCoverage::Supported)
+                return owner.fail(std::move(support));
+            // Arm transfers await formal summaries; do not allocate caller
+            // symbols.
+            if (operation.getParentOp() != owner.circuit) continue;
+            getOrCreate<PhaseTupleState>(getProgramPointAfter(&operation));
+            if (isa<AllocOp, HOp>(operation))
+                owner.getOrCreateFreshLanes(operation.getResult(0));
+        }
+        return success();
+    }
+
     LogicalResult publish(
         ProgramPoint* point,
         ValueRange outputs,
@@ -600,14 +666,25 @@ LogicalResult AffinePhaseAnalysis::analyze()
         DataFlowConfig().setInterprocedural(false));
     // Scope validation must precede the framework analyses' recursive setup.
     solver->load<AffinePhaseDataFlow>(*this);
-    solver->load<dataflow::DeadCodeAnalysis>();
-    solver->load<dataflow::SparseConstantPropagation>();
+    solver->load<mlir::dataflow::DeadCodeAnalysis>();
+    solver->load<mlir::dataflow::SparseConstantPropagation>();
+    auto* ownership =
+        solver->load<mlir::quantum::dataflow::LinearUseAnalysis>();
     if (failed(solver->initializeAndRun(circuit))) {
         if (!circuitFailure)
             return fail(ineligible(circuit, "dataflow solver failed"));
         return failure();
     }
+    if (ownership->hasViolations())
+        return fail(ineligible(
+            ownership->getViolations().front()->getOwner(),
+            "quantum operands must be uniquely consumed on each executable "
+            "path"));
     auto &block = circuit.getBody().front();
+    for (auto conditional : block.getOps<scf::IfOp>())
+        return fail(deferred(
+            conditional,
+            "conditional summary execution is not implemented"));
     for (Operation &operation : block) {
         auto* state = solver->lookupState<PhaseTupleState>(
             solver->getProgramPointAfter(&operation));
