@@ -9,6 +9,7 @@ include(doctest)
 
 add_executable(quantum-mlir-tests
   AffinePhaseAnalysisTest.cpp
+  AffinePhaseAnalysisStateTest.cpp
   AffinePhaseAnalysisStorageTest.cpp
   AffineExprTest.cpp
   GF2AffineRelationTest.cpp
@@ -18,6 +19,12 @@ add_executable(quantum-mlir-tests
   main.cpp
 )
 
+# Test passes derive from MLIR classes and must match their RTTI setting.
+# Keep exceptions enabled for doctest's fatal assertions.
+if(NOT LLVM_ENABLE_RTTI)
+  target_compile_options(quantum-mlir-tests PRIVATE ${LLVM_CXXFLAGS_RTTI_DISABLE})
+endif()
+
 target_link_libraries(quantum-mlir-tests
   PRIVATE
     doctest::doctest
@@ -26,12 +33,11 @@ target_link_libraries(quantum-mlir-tests
     QuantumIR
     QPUIR
     QuantumAnalysis
+    QuantumTransforms
+    MLIRPass
     MLIRParser
     MLIRSCFDialect
 )
-
-target_compile_definitions(quantum-mlir-tests PRIVATE
-  QUANTUM_MLIR_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../test")
 
 doctest_discover_tests(quantum-mlir-tests)
 

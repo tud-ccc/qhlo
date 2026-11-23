@@ -1,13 +1,5 @@
 // RUN: quantum-opt --quantum-phase-poly-merge --quantum-verify-linearity %s | FileCheck %s --enable-var-scope
-// RUN: quantum-opt %s > %t.before
-// RUN: quantum-opt --quantum-affine-phase-merge %s > %t.quiet 2> %t.quiet-err
-// RUN: diff %t.before %t.quiet
-// RUN: test ! -s %t.quiet-err
-// RUN: quantum-opt --quantum-affine-phase-merge="dump-analysis" %s > %t.after 2> %t.analysis
-// RUN: diff %t.before %t.after
-// RUN: FileCheck %s --check-prefix=AFFINE-ANALYSIS < %t.analysis
-// RUN: quantum-opt --quantum-affine-phase-merge="dump-analysis" %s -o /dev/null 2> %t.analysis-again
-// RUN: diff %t.analysis %t.analysis-again
+// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity %s | FileCheck %s --enable-var-scope
 
 // Symbolic identities do not require a hardware target. Register elements and
 // subsequent allocations must have distinct identities, local to each circuit.
@@ -79,22 +71,3 @@ qpu.module @test {
 
 }
 }
-
-// AFFINE-ANALYSIS-LABEL: affine-phase circuit #0 @register_offsets: supported
-// AFFINE-ANALYSIS: symbol s0 = %op0.0[0] (quantum.alloc)
-// AFFINE-ANALYSIS-NEXT: symbol s1 = %op0.0[1] (quantum.alloc)
-// AFFINE-ANALYSIS-NEXT: symbol s2 = %op1.0[0] (quantum.alloc)
-// AFFINE-ANALYSIS: value %op2.0 (quantum.split) = [s0]
-// AFFINE-ANALYSIS-NEXT: value %op2.1 (quantum.split) = [s1]
-// AFFINE-ANALYSIS: event #0 {{.*}} predicates=[s0] theta=%arg0
-// AFFINE-ANALYSIS: event #1 {{.*}} predicates=[s0] theta=%arg1
-// AFFINE-ANALYSIS: event #2 {{.*}} predicates=[s1] theta=%arg0
-// AFFINE-ANALYSIS: event #4 {{.*}} predicates=[s2] theta=%arg0
-// AFFINE-ANALYSIS-LABEL: affine-phase circuit #1 @independent_circuit: supported
-// AFFINE-ANALYSIS-NEXT: symbol s0 = %op0.0[0] (quantum.alloc)
-// AFFINE-ANALYSIS-NEXT: symbol s1 = %op0.0[1] (quantum.alloc)
-// AFFINE-ANALYSIS-NEXT: symbol s2 = %op1.0[0] (quantum.alloc)
-// AFFINE-ANALYSIS: event #0 {{.*}} predicates=[s0] theta=%arg0
-// AFFINE-ANALYSIS: event #2 {{.*}} predicates=[s1] theta=%arg0
-// AFFINE-ANALYSIS: event #4 {{.*}} predicates=[s2] theta=%arg0
-// AFFINE-ANALYSIS: events=6 predicate-refs=6 unique-predicates=3

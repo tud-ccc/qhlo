@@ -1,5 +1,6 @@
-//===- AffinePhaseAnalysisStorage.h - Circuit expression storage --*- C++
-//-*-===//
+/// Declares circuit expression storage.
+///
+/// @file
 
 #ifndef QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINEPHASEANALYSISSTORAGE_H
 #define QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINEPHASEANALYSISSTORAGE_H
@@ -12,22 +13,16 @@
 
 namespace mlir::quantum {
 
-/// Immutable shared value, not a semantic equality token. Pointer equality
-/// means structural identity only within the storage that interned it.
-/// Retaining a reference keeps the expression and its environment alive even
-/// after that storage is destroyed. No MLIR object is retained by this handle.
+/// Shared immutable affine expression and its symbolic environment.
+///
+/// Pointer identity denotes structural sharing within one intern table.
+/// Handles may outlive the table.
 using AffineExprRef = std::shared_ptr<const gf2::AffineExpr>;
 
-/// One owner per circuit analysis. Each instance has an independent table;
-/// separate instances may store distinct objects for structurally equal values.
-/// All represented scopes are retained through the expressions themselves.
-/// No scope is translated or identified implicitly on insertion.
+/// Single-threaded expression interning for one circuit analysis.
 ///
-/// The table keeps every interned expression alive until owner destruction.
-/// External handles can extend individual expression lifetimes; the last
-/// reference release runs normal C++ destructors, including vector storage and
-/// shared environment ownership. There is no arena, global table, or eviction.
-/// This single-threaded storage is separate from future SSA caches and events.
+/// Entries remain owned until storage destruction; handles extend their
+/// lifetime. Separate tables have independent sharing identities.
 class AffinePhaseAnalysisStorage {
 public:
     struct Statistics {
@@ -44,10 +39,10 @@ public:
     AffinePhaseAnalysisStorage &
     operator=(AffinePhaseAnalysisStorage &&) = delete;
 
-    /// Intern the complete structural key (scope, canonical coefficients,
-    /// constant). Hash collisions are resolved by AffineExpr::operator==.
-    /// Unrelated scopes are valid distinct keys. Values from another owner
-    /// may be explicitly re-interned here; sharing is local to this table.
+    /// Interns an expression by (scope, canonical coefficients, constant).
+    ///
+    /// @post Equal keys in this table yield the same handle.
+    /// Scopes are preserved on insertion.
     AffineExprRef intern(const gf2::AffineExpr &expression);
     Statistics getStatistics() const;
 

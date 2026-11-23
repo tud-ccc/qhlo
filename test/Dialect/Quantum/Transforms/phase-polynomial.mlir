@@ -1,14 +1,8 @@
 // RUN: quantum-opt --quantum-phase-poly-merge -split-input-file %s | FileCheck %s
-// RUN: quantum-opt --split-input-file %s > %t.before
-// RUN: quantum-opt --quantum-affine-phase-merge --split-input-file %s > %t.quiet 2> %t.quiet-err
-// RUN: diff %t.before %t.quiet
-// RUN: test ! -s %t.quiet-err
-// RUN: quantum-opt --quantum-affine-phase-merge="dump-analysis" --split-input-file %s > %t.after 2> %t.analysis
-// RUN: diff %t.before %t.after
-// RUN: FileCheck %s --check-prefix=AFFINE-ANALYSIS < %t.analysis
-// RUN: quantum-opt --quantum-affine-phase-merge="dump-analysis" --split-input-file %s -o /dev/null 2> %t.analysis-again
-// RUN: diff %t.analysis %t.analysis-again
+// RUN: split-file %s %t
+// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity --split-input-file %t/supported.mlir | FileCheck %t/supported.mlir
 
+//--- supported.mlir
 //                                          ┌───────────┐          
 // q_0: ───────────────■─────────────────■──┤ Rz(0.987) ├──■───|0>─
 //      ┌───────────┐┌─┴─┐┌───────────┐┌─┴─┐├───────────┤┌─┴─┐     
@@ -198,6 +192,7 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
 }
 }
 
+//--- unsupported.mlir
 // -----
 
 // CHECK: module {
@@ -236,29 +231,3 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
 }) : () -> ()
 }
 }
-
-// New analysis observations coexist with the unchanged legacy rewrite checks.
-// AFFINE-ANALYSIS-LABEL: affine-phase circuit #0 @simple_rz_cancelling: supported
-// AFFINE-ANALYSIS: event #0 {{.*}} predicates=[s1] theta=%arg0
-// AFFINE-ANALYSIS: event #1 {{.*}} predicates=[s0 ^ s1] theta=%arg1
-// AFFINE-ANALYSIS: event #3 {{.*}} predicates=[s1] theta=%arg3
-// AFFINE-ANALYSIS: stats visits={{[0-9]+}} work-items={{[0-9]+}} cache-hits={{[0-9]+}} cache-misses={{[0-9]+}} peak-cache={{[0-9]+}} symbols=2 expressions=3 events=4 predicate-refs=4 unique-predicates=3
-// AFFINE-ANALYSIS-LABEL: affine-phase circuit #0 @rz_with_h_cancelling: supported
-// AFFINE-ANALYSIS: symbol s3 = {{.*}} (quantum.H)
-// AFFINE-ANALYSIS: symbol s4 = {{.*}} (quantum.H)
-// AFFINE-ANALYSIS: event #0 {{.*}} predicates=[s4] theta=%arg0
-// AFFINE-ANALYSIS: event #1 {{.*}} predicates=[s5] theta=%arg1
-// AFFINE-ANALYSIS: event #3 {{.*}} predicates=[s4] theta=%arg3
-// AFFINE-ANALYSIS-LABEL: affine-phase circuit #0 @rz_diff_wires_cancelling: supported
-// AFFINE-ANALYSIS: event #0 {{.*}} predicates=[s0 ^ s1] theta=%arg0
-// AFFINE-ANALYSIS: event #1 {{.*}} predicates=[s0 ^ s1] theta=%arg1
-// AFFINE-ANALYSIS-LABEL: affine-phase circuit #0 @merge_rz_diff_h: supported
-// AFFINE-ANALYSIS: event #0 {{.*}} predicates=[s1] theta=%arg0
-// AFFINE-ANALYSIS: event #1 {{.*}} predicates=[s1] theta=%arg1
-// AFFINE-ANALYSIS: event #2 {{.*}} predicates=[s2] theta=%arg2
-// AFFINE-ANALYSIS: event #3 {{.*}} predicates=[s2] theta=%arg3
-// AFFINE-ANALYSIS-LABEL: affine-phase circuit #0 @swap_rz: ineligible
-// AFFINE-ANALYSIS-NEXT: reason: quantum primitive or effect is outside the eligible set [op5 quantum.SWAP]
-// AFFINE-ANALYSIS-NOT: symbol
-// AFFINE-ANALYSIS-NOT: value
-// AFFINE-ANALYSIS-NOT: event

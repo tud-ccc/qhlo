@@ -1,5 +1,8 @@
 add_mlir_library(QuantumAnalysis
     AffinePhaseAnalysis.cpp
+    AffinePhaseAnalysisState.cpp
+    AffinePhaseAnalysisPrinter.cpp
+    AffinePhaseCandidates.cpp
     AffinePhaseAnalysisStorage.cpp
     affine/AffineExpr.cpp
     affine/GF2AffineRelation.cpp
@@ -15,6 +18,7 @@ add_mlir_library(QuantumAnalysis
 
     LINK_LIBS PUBLIC
         LLVMSupport
+        MLIRAnalysis
         MLIRIR
         MLIRCallInterfaces
         MLIRSideEffectInterfaces

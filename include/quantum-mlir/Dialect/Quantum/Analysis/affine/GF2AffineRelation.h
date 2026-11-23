@@ -1,5 +1,6 @@
-//===- GF2AffineRelation.h - Affine relation domain --------------*- C++
-//-*-===//
+/// Declares joint affine relations over GF(2).
+///
+/// @file
 
 #ifndef QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINE_GF2AFFINERELATION_H
 #define QUANTUM_MLIR_DIALECT_QUANTUM_ANALYSIS_AFFINE_GF2AFFINERELATION_H
@@ -14,9 +15,9 @@
 
 namespace mlir::quantum::gf2 {
 
-/// Fixed ordered interface over a subset of one symbolic environment. Inputs
-/// precede outputs in the formal coordinate order. Each symbol may occur only
-/// once; scope extension does not add coordinates to an existing signature.
+/// Fixed coordinate signature (inputs, outputs) within one scope.
+///
+/// Symbols are unique and ordered. Scope extension preserves the signature.
 class RelationSignature {
 public:
     static llvm::FailureOr<RelationSignature> create(
@@ -34,7 +35,7 @@ public:
     llvm::ArrayRef<size_t> getOutputSymbols() const
     { return getSymbols().drop_front(numInputs); }
 
-    /// Compatibility requires the same scope and the same ordered partition.
+    /// Compares scope and ordered input/output partitions.
     bool operator==(const RelationSignature &other) const;
 
 private:
@@ -48,13 +49,11 @@ private:
     llvm::SmallVector<size_t> symbols;
 };
 
-/// Joint generator form x = b XOR Gη in signature slot order (inputs, outputs).
-/// directions[j] is column j of G, shared by every coordinate of x. Parameters
-/// η are independent Boolean choices local to this form, not environment symbol
-/// IDs. Creation permits redundant directions;
-/// conversion from canonical constraints produces an independent basis.
-/// Bottom has no base point. A base point with no directions is a singleton,
-/// including the unique empty tuple in zero dimensions.
+/// Joint parameterization x = b XOR G eta in signature order.
+///
+/// Each direction is a column of G; eta contains independent local Boolean
+/// parameters. Redundant directions are permitted.
+/// Bottom has no base point. Zero directions describe a singleton, also in 0D.
 class AffineGeneratorForm {
 public:
     static AffineGeneratorForm bottom(const RelationSignature &signature);
@@ -65,7 +64,7 @@ public:
 
     const RelationSignature &getSignature() const { return signature; }
     bool isBottom() const { return !basePoint.has_value(); }
-    /// Null only for bottom; a zero-dimensional singleton has a valid point.
+    /// Gets the base point; null exactly for bottom.
     const Vector* getBasePoint() const
     { return basePoint ? &*basePoint : nullptr; }
     llvm::ArrayRef<Vector> getDirections() const { return directions; }
@@ -82,24 +81,26 @@ private:
     llvm::SmallVector<Vector> directions;
 };
 
-/// A proof concerns only the current relation. NotProven means the predicate
-/// does not hold at every reachable point; it need not be false everywhere.
-/// Unreachable is distinct from a reachable proof, including for constants.
+/// Predicate validity in the current relation.
+///
+/// NotProven admits a counterexample in the relation. Unreachable denotes
+/// bottom.
 enum class PredicateProof { Proven, NotProven, Unreachable };
 
 struct AffineRelationApplication;
 
-/// Affine KS relation with canonical constraints. Public predicates are affine
-/// expressions interpreted as equal to zero; no packed rows are exposed.
-/// Every instance is initialized, including top and unreachable bottom.
-/// Invalid dimensions, unlisted symbols, or incompatible scopes/signatures
-/// return failure, whereas an inconsistent system successfully yields bottom.
+/// Affine relation R(X,Y) represented by canonical equations p(X,Y) = 0.
+///
+/// Top and bottom are initialized relations. Inconsistent equations yield
+/// bottom. Invalid dimensions, symbols, or signatures fail, including on top
+/// and bottom. Operations preserve supplied environments.
 class GF2AffineRelation {
 public:
     static GF2AffineRelation top(const RelationSignature &signature);
     static GF2AffineRelation bottom(const RelationSignature &signature);
-    /// Identity requires equally many input and output slots and pairs them
-    /// by position, not by their environment symbol indices.
+    /// Constructs I(X,Y) = (X = Y), pairing slots by position.
+    ///
+    /// @retval failure Input and output arities differ.
     static llvm::FailureOr<GF2AffineRelation>
     identity(const RelationSignature &signature);
     static llvm::FailureOr<GF2AffineRelation> fromEquations(
@@ -107,84 +108,90 @@ public:
         llvm::ArrayRef<AffineExpr> equations);
     static GF2AffineRelation fromGenerators(const AffineGeneratorForm &form);
 
-    /// Parameterize the entire input/output tuple with one shared independent
-    /// basis. Conversions are computed on demand; no dual cache is retained.
+    /// Computes a shared independent generator basis for the complete tuple.
     AffineGeneratorForm toGenerators() const;
 
     const RelationSignature &getSignature() const { return signature; }
     bool isBottom() const { return unreachable; }
     bool isTop() const { return !unreachable && constraints.getNumRows() == 0; }
     size_t getNumConstraints() const { return constraints.getNumRows(); }
-    /// Returns independent canonical equations in pivot order. Top has no
-    /// equations; bottom has the single equation one = zero.
+    /// Gets independent equations in pivot order.
+    ///
+    /// Top has no equations; bottom has the equation 1 = 0.
     llvm::SmallVector<AffineExpr> getConstraints() const;
 
-    /// Point tuples use signature slot order, not environment symbol order.
-    /// Arity is checked even for top and bottom, including empty tuples.
+    /// Tests membership using input/output slot order.
+    ///
+    /// @retval failure Tuple arities differ from the signature.
     llvm::FailureOr<bool>
     contains(llvm::ArrayRef<bool> inputs, llvm::ArrayRef<bool> outputs) const;
 
+    /// Computes the intersection. Signatures must match.
     llvm::FailureOr<GF2AffineRelation>
     intersect(const GF2AffineRelation &other) const;
-    /// Domain join is the smallest affine relation containing both operands.
-    /// As with intersection, signatures must match exactly.
+    /// Computes the affine hull of this and other.
+    ///
+    /// @retval failure Signatures differ.
     llvm::FailureOr<GF2AffineRelation>
     join(const GF2AffineRelation &other) const;
-    /// Existentially remove all but the selected input/output slots. Indices
-    /// are local to each original input/output list, not environment symbols.
-    /// The returned signature explicitly maps the retained original symbols
-    /// in the requested order, preserving their input/output partition. Empty
-    /// lists are valid; duplicate or out-of-range slots return failure even
-    /// for bottom. This operation never extends or shrinks the environment.
+    /// Projects onto the selected input/output slots in the requested order.
+    ///
+    /// Omitted coordinates are existentially quantified. Empty selections are
+    /// valid; retained symbols keep their input/output partition and
+    /// environment.
+    ///
+    /// @retval failure Duplicate or out-of-range slots.
     llvm::FailureOr<GF2AffineRelation> project(
         llvm::ArrayRef<size_t> inputSlots,
         llvm::ArrayRef<size_t> outputSlots) const;
-    /// Execution-order composition: (this ; next)(X,Y) = exists U.
-    /// this(X,U) AND next(U,Y). Intermediate output/input slots pair by
-    /// position and must have equal arity; their scopes and symbol IDs need
-    /// not match. Result input/output slots explicitly name X/Y in that order
-    /// and must have the corresponding outer arities. All other coordinate
-    /// identities are local to each occurrence, even for self-composition.
-    /// Fresh temporary coordinates are eliminated without extending any
-    /// caller environment. Invalid arities fail even for bottom; a valid
-    /// composition with no satisfying intermediate tuple returns bottom.
+    /// Computes (this ; next)(X,Y) = exists U: this(X,U) AND next(U,Y).
+    ///
+    /// Intermediate slots pair by position across scopes. Other coordinates are
+    /// local to each occurrence, including self-composition. Temporary
+    /// coordinates are eliminated; resultSignature names the outer X/Y slots.
+    ///
+    /// @retval failure Intermediate or result arities do not match.
     llvm::FailureOr<GF2AffineRelation> compose(
         const GF2AffineRelation &next,
         const RelationSignature &resultSignature) const;
-    /// Apply R(X,Y) to X=incoming(C) under callerContext(C). All caller
-    /// coordinates, including history, are retained in their signature order
-    /// (inputs then outputs). Incoming predicates must use that context's
-    /// environment and listed symbols. The explicit result signature maps C
-    /// to its input slots and Y to its output slots, with matching arities.
-    /// Returns exactly callerContext(C) AND R(incoming(C),Y), including input
-    /// restrictions or bottom. Invalid arguments fail even for bottom.
-    /// No supplied environment is extended or otherwise mutated.
+    /// Computes callerContext(C) AND R(incoming(C), Y).
+    ///
+    /// All caller/history coordinates C are retained in signature order.
+    /// resultSignature partitions (C,Y); incoming uses callerContext's scope
+    /// and listed symbols. Caller restrictions remain in the returned relation.
+    ///
+    /// @retval failure Invalid predicates, scope, signature, or arities.
     llvm::FailureOr<AffineRelationApplication> apply(
         llvm::ArrayRef<AffineExpr> incoming,
         const GF2AffineRelation &callerContext,
         const RelationSignature &resultSignature) const;
+    /// Adds equations p = 0 by intersection.
     llvm::FailureOr<GF2AffineRelation> restrict(
         llvm::ArrayRef<AffineExpr> equations) const;
 
-    /// Canonical representative modulo this relation's equations, eliminating
-    /// pivot coordinates in signature order (inputs, then outputs). For one
-    /// reachable context, two predicates normalize alike iff they agree at
-    /// every point. The result is meaningful only under that context; growing
-    /// the relation can invalidate it. Bottom returns an empty optional, not
-    /// a predicate. No semantic interning or query cache is maintained.
-    /// Predicates must have this environment and use only signature symbols;
-    /// invalid arguments fail even for bottom. Results retain the environment.
+    /// Reduces a predicate modulo this relation, eliminating pivots in slot
+    /// order.
+    ///
+    /// For reachable R, N(p) = N(q) iff R implies p = q. Results are valid only
+    /// under R; growing R can invalidate them. Predicates use this scope's
+    /// listed symbols.
+    ///
+    /// @retval nullopt The relation is bottom.
+    /// @retval failure Invalid predicate scope or symbols.
     llvm::FailureOr<std::optional<AffineExpr>>
     normalize(const AffineExpr &predicate) const;
-    /// Prove predicate = 0 or left = right over this relation. Both queries
-    /// use normalize's validation and distinguish unreachable from proven.
+    /// Tests whether this relation implies predicate = 0.
+    ///
+    /// @retval failure Invalid predicate scope or symbols.
+    /// @retval Unreachable The relation is bottom.
     llvm::FailureOr<PredicateProof>
     proveZero(const AffineExpr &predicate) const;
+    /// Tests whether this relation implies left = right.
+    /// @copydetails proveZero
     llvm::FailureOr<PredicateProof>
     proveEqual(const AffineExpr &left, const AffineExpr &right) const;
 
-    /// Exact semantic equality for a fixed signature. Incompatible interfaces
-    /// compare unequal; align them explicitly before comparison/intersection.
+    /// Compares relations semantically. Different signatures compare unequal.
     bool operator==(const GF2AffineRelation &other) const;
 
 private:
@@ -200,12 +207,11 @@ private:
     bool unreachable;
 };
 
-/// Conditional output expressions in one fresh scope per application. The
-/// callerSymbols map result-relation input slots to coordinates here, retaining
-/// their original values rather than reparameterizing them. localSymbols are
-/// fresh independent choices shared across every output expression. These
-/// expressions describe outputs only for caller tuples admitted by the joint
-/// relation; they must not be used to discard its caller constraints.
+/// Output expressions in a fresh scope for one relation application.
+///
+/// callerSymbols[i] names caller input slot i in this scope. localSymbols are
+/// independent choices shared by all outputs. Outputs are conditional on the
+/// joint relation; its caller constraints must also be retained.
 struct AffineOutputParameterization {
     SymbolEnvironment environment;
     llvm::SmallVector<size_t> callerSymbols;
@@ -214,11 +220,10 @@ struct AffineOutputParameterization {
 };
 
 struct AffineRelationApplication {
-    /// Inputs retain all caller coordinates; outputs name the applied tuple.
-    /// Projecting to all input slots and no outputs gives the path's exact
-    /// caller constraints, in the result signature's environment.
+    /// Inputs retain caller/history coordinates; outputs name the applied
+    /// tuple. Projecting away outputs yields the exact caller constraints.
     GF2AffineRelation relation;
-    /// Absent exactly for bottom, including when the output arity is zero.
+    /// Absent exactly for bottom, including zero-output applications.
     std::optional<AffineOutputParameterization> parameterization;
 };
 

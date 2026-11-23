@@ -1,3 +1,5 @@
+// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity -split-input-file %s | FileCheck %s --enable-var-scope
+
 // Identity and SWAP preserve the joint parity a XOR b, while individual output
 // parities differ between paths. The CNOT after the join exposes that invariant
 // on its target output.

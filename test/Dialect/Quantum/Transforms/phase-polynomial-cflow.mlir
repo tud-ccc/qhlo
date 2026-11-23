@@ -1,4 +1,4 @@
-// RUN: timeout 30 quantum-opt --quantum-phase-poly-merge --quantum-verify-linearity -split-input-file %s | FileCheck %s --enable-var-scope
+// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity -split-input-file %s | FileCheck %s --enable-var-scope
 
 // Runtime conditions preserve both branch paths and zero-trip loop exits.
 // Explicit Rz gates exercise phase merging without native T/Tdg normalization.

@@ -1,5 +1,6 @@
-//===- AffinePhaseAnalysisStorage.cpp - Circuit expression storage
-//---------===//
+/// Implements circuit expression storage.
+///
+/// @file
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseAnalysisStorage.h"
 
@@ -16,8 +17,7 @@ size_t AffinePhaseAnalysisStorage::ExpressionHash::operator()(
         expression.getEnvironment(),
         coefficients.getSize(),
         expression.getConstant());
-    // Use the backend's value contract, never its packed word representation.
-    // AffineExpr has already removed trailing zero coefficients.
+    // Hash canonical coefficients through the backend's value API.
     for (size_t i = 0; i < coefficients.getSize(); ++i) {
         auto bit = coefficients.getBit(i);
         assert(llvm::succeeded(bit) && "Coefficient index is in bounds");
@@ -30,7 +30,7 @@ AffineExprRef
 AffinePhaseAnalysisStorage::intern(const gf2::AffineExpr &expression)
 {
     ++internRequests;
-    // Heterogeneous lookup avoids allocating an expression on an intern hit.
+    // Avoid allocation on an intern hit.
     auto found = expressions.find(expression);
     if (found != expressions.end()) {
         ++internHits;
