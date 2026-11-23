@@ -12,9 +12,7 @@
 
 #define DEBUG_TYPE "linear-use-analysis"
 
-using namespace mlir;
-using namespace mlir::quantum;
-using namespace mlir::quantum::dataflow;
+namespace mlir::quantum::dataflow {
 
 void LinearUseAnalysis::transferNoCloneOperation(
     Operation* op,
@@ -48,7 +46,12 @@ LogicalResult LinearUseAnalysis::visitOperation(
     const NoCloneLattice &before,
     NoCloneLattice* after)
 {
-    if (op->hasTrait<NoClone>()) {
+    // ReturnLike also exposes RegionBranchTerminatorOpInterface on function
+    // returns.
+    bool transfersOnEdge = isa<RegionBranchTerminatorOpInterface>(op)
+                           && isa<RegionBranchOpInterface>(op->getParentOp());
+    if (!transfersOnEdge
+        && (op->hasTrait<NoClone>() || op->hasTrait<OpTrait::ReturnLike>())) {
         transferNoCloneOperation(op, before, after);
         return success();
     }
@@ -103,6 +106,7 @@ void LinearUseAnalysis::visitRegionBranchControlFlowTransfer(
 
     // Construct the source branch point.
     RegionBranchPoint source = RegionBranchPoint::parent();
+    Operation* sourceOperation = branch.getOperation();
 
     if (regionFrom) {
         Region &region = branch->getRegion(*regionFrom);
@@ -112,6 +116,7 @@ void LinearUseAnalysis::visitRegionBranchControlFlowTransfer(
             llvm::hasSingleElement(region) && "expected single-block region");
 
         Operation* terminator = region.front().getTerminator();
+        sourceOperation = terminator;
 
         auto regionTerminator =
             cast<RegionBranchTerminatorOpInterface>(terminator);
@@ -132,20 +137,19 @@ void LinearUseAnalysis::visitRegionBranchControlFlowTransfer(
 
     assert(sourceValues.size() == destinationValues.size());
 
-    for (auto [sourceValue, destinationValue] :
-         llvm::zip_equal(sourceValues, destinationValues)) {
-
+    // Consume the edge in parallel before establishing destination ownership.
+    SmallVector<Value> ownedDestinations;
+    for (auto [index, sourceValue, destinationValue] :
+         llvm::enumerate(sourceValues, destinationValues)) {
         if (!isa<QubitType>(destinationValue.getType())) continue;
-
-        // Ownership is transferred, not copied.
-        //
-        // If sourceValue was live:
-        //
-        //     sourceValue -> destinationValue
-        //
-        // Otherwise destinationValue must not become live.
-        if (available.erase(sourceValue)) available.insert(destinationValue);
+        if (!available.erase(sourceValue)) {
+            violations.insert(&sourceOperation->getOpOperand(
+                sourceValues.getBeginOperandIndex() + index));
+            continue;
+        }
+        ownedDestinations.push_back(destinationValue);
     }
+    for (Value value : ownedDestinations) available.insert(value);
 
     propagateIfChanged(after, after->join(available));
 }
@@ -209,3 +213,5 @@ void NoCloneLattice::print(llvm::raw_ostream &os) const
     });
     os << "]";
 }
+
+} // namespace mlir::quantum::dataflow
