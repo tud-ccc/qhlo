@@ -1,4 +1,4 @@
-/// Tests joint state and interface contracts for solver migration.
+/// Tests joint solver states and typed edge contracts.
 ///
 /// @file
 
@@ -15,8 +15,8 @@
 namespace {
 
 using mlir::quantum::AffinePhaseEdgeMapping;
-using mlir::quantum::AffinePhaseRelationState;
-using mlir::quantum::AffinePhaseValueBundle;
+using mlir::quantum::ArmSummaryState;
+using mlir::quantum::PhaseTupleState;
 using mlir::quantum::AffinePhaseAnalysisStorage;
 using mlir::quantum::AffineLaneTuple;
 using mlir::quantum::AffineQuantumValueState;
@@ -28,7 +28,7 @@ using mlir::quantum::gf2::PredicateProof;
 using mlir::quantum::gf2::RelationSignature;
 using mlir::quantum::gf2::SymbolEnvironment;
 
-using State = AffinePhaseRelationState;
+using State = ArmSummaryState;
 
 template<typename T>
 T take(llvm::FailureOr<T> result)
@@ -36,6 +36,9 @@ T take(llvm::FailureOr<T> result)
     REQUIRE(llvm::succeeded(result));
     return std::move(*result);
 }
+
+bool changed(llvm::FailureOr<mlir::ChangeResult> result)
+{ return take(std::move(result)) == mlir::ChangeResult::Change; }
 
 RelationSignature signature(size_t inputs, size_t outputs)
 {
@@ -88,6 +91,10 @@ bool contains(const GF2AffineRelation &relation, unsigned assignment)
 
 struct Types {
     mlir::MLIRContext context;
+    mlir::DataFlowSolver solver;
+    mlir::Block anchor;
+    mlir::ProgramPoint* point()
+    { return solver.getProgramPointBefore(&anchor); }
     Types() { context.loadDialect<mlir::quantum::QuantumDialect>(); }
     mlir::Type qubit(size_t width = 1)
     { return mlir::quantum::QubitType::get(&context, width); }
@@ -97,136 +104,72 @@ struct Types {
 
 TEST_CASE("Affine phase joint state separates initialization bottom and top")
 {
+    Types types;
     auto sig = signature(1, 1);
-    State state(sig);
-    CHECK_FALSE(state.isInitialized());
-    CHECK(state.getRelation() == nullptr);
-    CHECK(state.getVersion() == 0);
-    CHECK(llvm::failed(state.publish()));
-    CHECK(take(state.join(GF2AffineRelation::bottom(sig))));
-    REQUIRE(state.getRelation());
-    CHECK(state.getRelation()->isBottom());
-    CHECK(state.getVersion() == 1);
-    auto bottom = take(state.publish());
+    State state(types.point());
+    CHECK_FALSE(state.getRelation());
     CHECK(
-        take(bottom->relation.proveEqual(variable(sig, 0), variable(sig, 0)))
-        == PredicateProof::Unreachable);
-    CHECK_FALSE(take(state.join(GF2AffineRelation::bottom(sig))));
-    CHECK(state.isCurrent(bottom));
-    CHECK(take(state.join(GF2AffineRelation::top(sig))));
+        take(state.join(GF2AffineRelation::bottom(sig)))
+        == mlir::ChangeResult::Change);
+    auto bottom = state.getRelation();
+    CHECK(bottom->isBottom());
+    CHECK(
+        take(state.join(GF2AffineRelation::bottom(sig)))
+        == mlir::ChangeResult::NoChange);
+    CHECK(state.getRelation() == bottom);
+    CHECK(
+        take(state.join(GF2AffineRelation::top(sig)))
+        == mlir::ChangeResult::Change);
     CHECK(state.getRelation()->isTop());
-    CHECK_FALSE(state.isCurrent(bottom));
-    CHECK_FALSE(take(state.join(GF2AffineRelation::bottom(sig))));
-    CHECK_FALSE(take(state.join(GF2AffineRelation::top(sig))));
-    CHECK(state.getVersion() == 2);
-    State other(sig);
-    take(other.join(*state.getRelation()));
-    CHECK_FALSE(other.isCurrent(take(state.publish())));
-
-    auto empty = signature(0, 0);
-    State zeroDimensional(empty);
-    take(zeroDimensional.join(GF2AffineRelation::bottom(empty)));
-    auto unreachable = take(zeroDimensional.publish());
-    take(zeroDimensional.join(GF2AffineRelation::top(empty)));
-    CHECK_FALSE(zeroDimensional.isCurrent(unreachable));
-    CHECK(contains(*zeroDimensional.getRelation(), 0));
-}
-
-TEST_CASE("Affine phase joint chains have finite monotone growth")
-{
-    auto sig = signature(2, 0);
-    State state(sig);
-    llvm::SmallVector<GF2AffineRelation> chain{
-        GF2AffineRelation::bottom(sig),
-        take(
-            GF2AffineRelation::fromEquations(
-                sig,
-                {variable(sig, 0), variable(sig, 1)})),
-        take(GF2AffineRelation::fromEquations(sig, {variable(sig, 1)})),
-        GF2AffineRelation::top(sig)};
-    for (size_t stage = 0; stage < chain.size(); ++stage) {
-        CHECK(take(state.join(chain[stage])));
-        CHECK(state.getVersion() == stage + 1);
-        for (size_t earlier = 0; earlier <= stage; ++earlier) {
-            CHECK_FALSE(take(state.join(chain[earlier])));
-            for (unsigned point = 0; point < 4; ++point)
-                if (contains(chain[earlier], point))
-                    CHECK(contains(*state.getRelation(), point));
-        }
-    }
-    CHECK(state.getVersion() == sig.getNumCoordinates() + 2);
-    State equivalent(sig);
-    take(equivalent.join(GF2AffineRelation::bottom(sig)));
-    auto snapshot = take(equivalent.publish());
-    State independent(sig);
-    take(independent.join(GF2AffineRelation::bottom(sig)));
-    auto other = take(independent.publish());
-    CHECK(other->version == snapshot->version);
-    CHECK_FALSE(equivalent.isCurrent(other));
-    CHECK_FALSE(independent.isCurrent(snapshot));
-}
-
-TEST_CASE("Affine phase relation snapshots survive their owner")
-{
-    mlir::quantum::AffinePhaseRelationSnapshotRef retained;
-    std::weak_ptr<const mlir::quantum::AffinePhaseRelationSnapshot> weak;
-    {
-        auto sig = signature(1, 1);
-        State state(sig);
-        take(state.join(take(GF2AffineRelation::identity(sig))));
-        retained = take(state.publish());
-        weak = retained;
-    }
-    CHECK_FALSE(weak.expired());
-    const auto &sig = retained->relation.getSignature();
+    CHECK(bottom->isBottom());
     CHECK(
-        take(retained->relation.proveEqual(variable(sig, 0), variable(sig, 1)))
-        == PredicateProof::Proven);
-    retained.reset();
-    CHECK(weak.expired());
+        take(state.join(GF2AffineRelation::bottom(sig)))
+        == mlir::ChangeResult::NoChange);
+    CHECK(llvm::failed(state.join(GF2AffineRelation::top(signature(0, 0)))));
 }
 
-TEST_CASE("Affine phase joint growth preserves XOR and invalidates versions")
+TEST_CASE("Affine phase joint growth preserves XOR and historical contexts")
 {
+    Types types;
     auto sig = signature(2, 2);
     auto identity = take(GF2AffineRelation::identity(sig));
     auto swapped = exchange(sig);
-    State state(sig);
-    take(state.join(identity));
-    auto original = take(state.publish());
-    CHECK(take(state.publish()) == original);
+    State state(types.point());
+    changed(state.join(identity));
+    auto original = state.getRelation();
+    CHECK(state.getRelation() == original);
     CHECK(
-        take(original->relation.proveEqual(variable(sig, 0), variable(sig, 2)))
+        take(original->proveEqual(variable(sig, 0), variable(sig, 2)))
         == PredicateProof::Proven);
-    auto normal = take(original->relation.normalize(variable(sig, 0)));
-    CHECK(take(state.join(swapped)));
-    CHECK_FALSE(state.isCurrent(original));
-    auto current = take(state.publish());
-    CHECK(current->version == original->version + 1);
+    auto normal = take(original->normalize(variable(sig, 0)));
+    CHECK(changed(state.join(swapped)));
+    CHECK(state.getRelation() != original);
+    auto current = state.getRelation();
+
     CHECK(
-        take(current->relation.proveEqual(variable(sig, 0), variable(sig, 2)))
+        take(current->proveEqual(variable(sig, 0), variable(sig, 2)))
         == PredicateProof::NotProven);
     CHECK(
-        take(current->relation.proveZero(parity(sig, {0, 1, 2, 3})))
+        take(current->proveZero(parity(sig, {0, 1, 2, 3})))
         == PredicateProof::Proven);
-    CHECK(take(current->relation.project({0, 1}, {0})).isTop());
-    CHECK(take(current->relation.project({0, 1}, {1})).isTop());
+    CHECK(take(current->project({0, 1}, {0})).isTop());
+    CHECK(take(current->project({0, 1}, {1})).isTop());
     for (unsigned point = 0; point < 16; ++point) {
         CHECK(
-            contains(current->relation, point)
+            contains(*current, point)
             == gf2_test::satisfies({0b1111}, 4, point));
         if (contains(identity, point) || contains(swapped, point))
-            CHECK(contains(current->relation, point));
+            CHECK(contains(*current, point));
     }
-    CHECK_FALSE(take(state.join(identity)));
-    CHECK_FALSE(take(state.join(swapped)));
-    CHECK(state.isCurrent(current));
-    CHECK(take(original->relation.normalize(variable(sig, 0))) == normal);
-    CHECK(take(current->relation.normalize(variable(sig, 0))) != normal);
+    CHECK_FALSE(changed(state.join(identity)));
+    CHECK_FALSE(changed(state.join(swapped)));
+    CHECK(state.getRelation() == current);
+    CHECK(take(original->normalize(variable(sig, 0))) == normal);
+    CHECK(take(current->normalize(variable(sig, 0))) != normal);
 
-    State reverse(sig);
-    take(reverse.join(swapped));
-    take(reverse.join(identity));
+    State reverse(types.point());
+    changed(reverse.join(swapped));
+    changed(reverse.join(identity));
     CHECK(*reverse.getRelation() == *state.getRelation());
 
     // Restricting after hull admits outputs neither restricted arm admits.
@@ -235,7 +178,7 @@ TEST_CASE("Affine phase joint growth preserves XOR and invalidates versions")
     auto restrictedExchange = take(swapped.restrict({equalInputs}));
     CHECK(restrictedIdentity == restrictedExchange);
     auto beforeHull = take(restrictedIdentity.join(restrictedExchange));
-    auto afterHull = take(current->relation.restrict({equalInputs}));
+    auto afterHull = take(current->restrict({equalInputs}));
     CHECK(
         take(beforeHull.proveEqual(variable(sig, 0), variable(sig, 2)))
         == PredicateProof::Proven);
@@ -244,8 +187,9 @@ TEST_CASE("Affine phase joint growth preserves XOR and invalidates versions")
         == PredicateProof::NotProven);
 }
 
-TEST_CASE("Affine phase alignment preserves semantic versions across renaming")
+TEST_CASE("Affine phase alignment preserves semantic identity across renaming")
 {
+    Types types;
     auto target = signature(2, 2);
     auto source = signature(2, 2);
     auto original = take(GF2AffineRelation::identity(target));
@@ -256,13 +200,13 @@ TEST_CASE("Affine phase alignment preserves semantic versions across renaming")
     std::reverse(directions.begin(), directions.end());
     auto redundant = GF2AffineRelation::fromGenerators(take(
         AffineGeneratorForm::create(source, *form.getBasePoint(), directions)));
-    State state(target);
-    take(state.join(original));
-    auto snapshot = take(state.publish());
+    State state(types.point());
+    changed(state.join(original));
+    auto snapshot = state.getRelation();
     CHECK(llvm::failed(state.join(redundant)));
-    CHECK_FALSE(take(state.join(
+    CHECK_FALSE(changed(state.join(
         take(alignAffinePhaseRelation(redundant, target, {1, 0}, {1, 0})))));
-    CHECK(state.isCurrent(snapshot));
+    CHECK(state.getRelation() == snapshot);
     CHECK(
         llvm::failed(
             alignAffinePhaseRelation(redundant, target, {0, 0}, {0, 1})));
@@ -277,7 +221,7 @@ TEST_CASE("Affine phase alignment preserves semantic versions across renaming")
             alignAffinePhaseRelation(redundant, signature(1, 2), {0}, {0, 1})));
     CHECK(
         llvm::failed(alignAffinePhaseRelation(redundant, target, {0}, {0, 1})));
-    CHECK(state.isCurrent(snapshot));
+    CHECK(state.getRelation() == snapshot);
     CHECK(take(alignAffinePhaseRelation(
                    GF2AffineRelation::bottom(source),
                    target,
@@ -288,88 +232,66 @@ TEST_CASE("Affine phase alignment preserves semantic versions across renaming")
     CHECK(source.getEnvironment().getNumSymbols() == 4);
 }
 
-TEST_CASE("Affine phase bundles publish complete correlated tuples")
+TEST_CASE("Affine phase tuple updates are atomic and retain immutable contexts")
 {
     Types types;
     mlir::Block block;
     auto location = mlir::UnknownLoc::get(&types.context);
-    auto first = block.addArgument(types.qubit(), location);
-    auto second = block.addArgument(types.qubit(), location);
-    auto sig = signature(2, 2);
-    State state(sig);
-    take(state.join(
-        take(take(GF2AffineRelation::identity(sig)).join(exchange(sig)))));
-    auto snapshot = take(state.publish());
-    AffinePhaseAnalysisStorage storage;
-    llvm::SmallVector<AffineQuantumValueState> values{
-        { first, {storage.intern(variable(sig, 2))}},
-        {second, {storage.intern(variable(sig, 3))}}
-    };
-    llvm::SmallVector<mlir::Value> outputs{first, second};
-    auto bundle =
-        take(AffinePhaseValueBundle::create(snapshot, outputs, values));
-    CHECK(bundle->getContext() == snapshot);
-    CHECK(bundle->getContext()->version == state.getVersion());
-    CHECK(bundle->lookup(first)->lanes == values[0].lanes);
-    CHECK(bundle->lookup(second)->lanes == values[1].lanes);
-    CHECK(bundle->lookup({}) == nullptr);
+    auto a = block.addArgument(types.qubit(), location);
     auto classical =
         block.addArgument(mlir::Float64Type::get(&types.context), location);
+    auto b = block.addArgument(types.qubit(), location);
+    auto sig = signature(2, 2);
+    auto identity = std::make_shared<const GF2AffineRelation>(
+        take(GF2AffineRelation::identity(sig)));
+    AffinePhaseAnalysisStorage storage;
+    llvm::SmallVector<AffineQuantumValueState> values{
+        {a, {storage.intern(variable(sig, 2))}},
+        {b, {storage.intern(variable(sig, 3))}}
+    };
+    llvm::SmallVector<mlir::Value> outputs{a, classical, b};
+    PhaseTupleState state(types.point());
+    CHECK_FALSE(state.isInitialized());
+    CHECK(llvm::failed(state.join(identity, outputs, {values[0]})));
+    CHECK_FALSE(state.isInitialized());
     CHECK(
-        llvm::succeeded(
-            AffinePhaseValueBundle::create(
-                snapshot,
-                {first, classical, second},
-                values)));
-    auto extended = sig.getEnvironment();
-    auto unlisted = extended.addSymbol();
-    auto wrongSymbol = values;
-    wrongSymbol[1].lanes = {
-        storage.intern(take(AffineExpr::variable(extended, unlisted)))};
+        take(state.join(identity, outputs, values))
+        == mlir::ChangeResult::Change);
+    CHECK(state.getContext() == identity);
+    CHECK(state.lookup(a)->lanes == values[0].lanes);
+    CHECK(state.lookup(b)->lanes == values[1].lanes);
+    CHECK(state.lookup(classical) == nullptr);
+
+    auto top =
+        std::make_shared<const GF2AffineRelation>(GF2AffineRelation::top(sig));
+    auto rebound = values;
+    rebound[1].lanes = {storage.intern(variable(sig, 2))};
+    CHECK(llvm::failed(state.join(top, outputs, rebound)));
+    CHECK(llvm::failed(state.join(top, outputs, {values[0]})));
+    CHECK(state.getContext() == identity);
+    CHECK(state.lookup(b)->lanes == values[1].lanes);
     CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(snapshot, outputs, wrongSymbol)));
+        take(state.join(
+            std::make_shared<const GF2AffineRelation>(*identity),
+            outputs,
+            values))
+        == mlir::ChangeResult::NoChange);
+    CHECK(state.getContext() == identity);
+    CHECK(take(state.join(top, outputs, values)) == mlir::ChangeResult::Change);
+    CHECK(state.getContext()->isTop());
     CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(snapshot, outputs, {values[0]})));
-    CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(
-                snapshot,
-                outputs,
-                {values[1], values[0]})));
-    auto invalid = values;
-    invalid[1].lanes[0].reset();
-    CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(snapshot, outputs, invalid)));
-    invalid[1].lanes = {storage.intern(variable(signature(0, 1), 0))};
-    CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(snapshot, outputs, invalid)));
-    invalid[1].lanes = {};
-    CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(snapshot, outputs, invalid)));
-    CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(
-                snapshot,
-                {first, first},
-                {values[0], values[0]})));
-    CHECK(llvm::failed(AffinePhaseValueBundle::create({}, {}, {})));
-    State bottom(sig);
-    take(bottom.join(GF2AffineRelation::bottom(sig)));
-    CHECK(
-        llvm::failed(
-            AffinePhaseValueBundle::create(take(bottom.publish()), {}, {})));
-    auto external = bundle;
-    take(state.join(GF2AffineRelation::top(sig)));
-    CHECK_FALSE(state.isCurrent(external->getContext()));
-    CHECK(
-        take(external->getContext()->relation.proveZero(
-            parity(sig, {0, 1, 2, 3})))
+        take(identity->proveEqual(variable(sig, 0), variable(sig, 2)))
         == PredicateProof::Proven);
+    CHECK(
+        take(state.getContext()->proveEqual(variable(sig, 0), variable(sig, 2)))
+        == PredicateProof::NotProven);
+    CHECK(llvm::failed(state.join({}, outputs, values)));
+    CHECK(
+        llvm::failed(state.join(
+            std::make_shared<const GF2AffineRelation>(
+                GF2AffineRelation::bottom(sig)),
+            outputs,
+            values)));
 }
 
 TEST_CASE(
@@ -426,24 +348,7 @@ TEST_CASE(
                 && (((point >> 4) & 1) == ((point >> 5) & 1))));
     CHECK(contains(next.relation, 0b110000));
     CHECK(contains(next.relation, 0b001100));
-    State state(sequential);
-    take(state.join(next.relation));
-    Types types;
-    mlir::Block outputs;
-    auto location = mlir::UnknownLoc::get(&types.context);
-    auto a = outputs.addArgument(types.qubit(), location);
-    auto b = outputs.addArgument(types.qubit(), location);
-    AffinePhaseAnalysisStorage storage;
-    auto bundle = take(
-        AffinePhaseValueBundle::create(
-            take(state.publish()),
-            {
-                a,
-                b
-    },
-            {{a, {storage.intern(variable(sequential, 4))}},
-             {b, {storage.intern(variable(sequential, 5))}}}));
-    const auto &joint = bundle->getContext()->relation;
+    const auto &joint = next.relation;
     CHECK(
         take(joint.proveEqual(variable(sequential, 4), variable(sequential, 5)))
         == PredicateProof::Proven);
@@ -457,15 +362,16 @@ TEST_CASE(
 
 TEST_CASE("Affine phase anchored iteration keeps a finite entry interface")
 {
+    Types types;
     auto sig = signature(1, 1);
-    State closure(sig);
-    take(closure.join(take(GF2AffineRelation::identity(sig))));
+    State closure(types.point());
+    changed(closure.join(take(GF2AffineRelation::identity(sig))));
     size_t changes = 0;
     for (size_t iteration = 0; iteration < 8; ++iteration) {
         // A fresh formal scope models iteration-local H support.
         auto body = GF2AffineRelation::top(signature(1, 1));
         auto next = take(closure.getRelation()->compose(body, sig));
-        if (take(closure.join(next))) ++changes;
+        if (changed(closure.join(next))) ++changes;
         CHECK(closure.getRelation()->getSignature() == sig);
         CHECK(sig.getEnvironment().getNumSymbols() == 2);
     }

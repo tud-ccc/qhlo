@@ -1,4 +1,4 @@
-/// Implements phase metadata and predicate proofs.
+/// Implements phase predicate proofs.
 ///
 /// @file
 
@@ -9,40 +9,13 @@
 
 namespace mlir::quantum {
 
-std::optional<AffinePhaseGateKind> getAffinePhaseGateKind(Operation* operation)
-{
-    if (!operation || !isa<RzOp, TOp, TdgOp, SOp>(operation))
-        return std::nullopt;
-    if (isa<RzOp>(operation)) return AffinePhaseGateKind::Rz;
-    if (isa<TOp>(operation)) return AffinePhaseGateKind::T;
-    if (isa<TdgOp>(operation)) return AffinePhaseGateKind::Tdg;
-    return AffinePhaseGateKind::S;
-}
-
-std::optional<AffinePhaseGateMetadata>
-getAffinePhaseGateMetadata(Operation* operation)
-{
-    auto kind = getAffinePhaseGateKind(operation);
-    if (!kind) return std::nullopt;
-    switch (*kind) {
-    case AffinePhaseGateKind::Rz:
-        return RzPhaseMetadata{cast<RzOp>(operation).getTheta()};
-    case AffinePhaseGateKind::T:
-        return TPhaseMetadata{TOp::getAdjointOperationName()};
-    case AffinePhaseGateKind::Tdg:
-        return TdgPhaseMetadata{TdgOp::getAdjointOperationName()};
-    case AffinePhaseGateKind::S: return SPhaseMetadata{};
-    }
-    llvm_unreachable("All eligible phase kinds are handled");
-}
-
 static bool validPhaseCandidate(const AffinePhaseCandidate &candidate)
 {
     if (!candidate.context || !candidate.operation
         || candidate.predicates.empty())
         return false;
-    if (!isa_and_nonnull<qpu::CircuitOp>(candidate.operation->getParentOp())
-        || !getAffinePhaseGateKind(candidate.operation))
+    if (!candidate.operation->getParentOfType<qpu::CircuitOp>()
+        || !isa<RzOp, TOp, TdgOp, SOp>(candidate.operation))
         return false;
     if (candidate.predicates.size()
         != static_cast<size_t>(
@@ -59,7 +32,7 @@ static llvm::FailureOr<gf2::GF2AffineRelation> phaseQueryContext(
     const gf2::GF2AffineRelation* restriction)
 {
     if (!validPhaseCandidate(candidate)) return llvm::failure();
-    const auto &context = candidate.context->relation;
+    const auto &context = *candidate.context;
     if (restriction) return context.intersect(*restriction);
     return context;
 }

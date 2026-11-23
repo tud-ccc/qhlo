@@ -41,11 +41,6 @@ static void printPredicateTuple(
 void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
 {
     auto result = analyze();
-    auto coverage = failed(result) ? *getFailure()
-                                   : AffinePhaseCoverageResult{
-                                         AffinePhaseCoverage::Supported,
-                                         nullptr,
-                                         {}};
     auto root = circuit;
     stream << "affine-phase circuit #" << circuitIndex << " ";
     auto name =
@@ -55,27 +50,24 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
     else
         stream << "<missing>";
     stream << ": ";
-    switch (coverage.coverage) {
-    case AffinePhaseCoverage::Supported: stream << "supported\n"; break;
-    case AffinePhaseCoverage::Deferred: stream << "deferred\n"; break;
-    case AffinePhaseCoverage::Ineligible: stream << "ineligible\n"; break;
-    }
-    if (coverage.coverage != AffinePhaseCoverage::Supported) {
-        stream << "  reason: " << coverage.reason;
-        if (coverage.operation) {
+    stream << (failed(result) ? "failed\n" : "supported\n");
+    if (failed(result)) {
+        const auto &failure = *getFailure();
+        stream << "  reason: " << failure.reason;
+        if (failure.operation) {
             stream << " [";
             bool found = false;
             if (root && root->getNumRegions() == 1
                 && root->getRegion(0).hasOneBlock())
                 for (auto [index, operation] :
                      llvm::enumerate(root->getRegion(0).front()))
-                    if (&operation == coverage.operation) {
+                    if (&operation == failure.operation) {
                         stream << "op" << index << " ";
                         found = true;
                         break;
                     }
             if (!found) stream << "circuit ";
-            stream << coverage.operation->getName() << "]";
+            stream << failure.operation->getName() << "]";
         }
         stream << "\n";
         return;
@@ -115,7 +107,7 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
         }
     }
     for (Value value : quantumValues) {
-        const auto* state = lookupBundle(value)->lookup(value);
+        const auto* state = lookupTuple(value)->lookup(value);
         assert(state && "Complete analysis populated each quantum value");
         stream << "  value " << names.lookup(value) << " (";
         if (auto* operation = value.getDefiningOp())
@@ -126,29 +118,25 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
         printPredicateTuple(stream, state->lanes, symbols);
         stream << "\n";
     }
-    auto candidates = collectPhaseCandidates().candidates;
+    auto collected = collectPhaseCandidates();
+    assert(succeeded(collected) && "Analysis succeeded before collection");
+    const auto &candidates = *collected;
     size_t references = 0;
     llvm::DenseSet<const gf2::AffineExpr*> unique;
-    size_t index = 0;
-    for (auto [position, operation] : llvm::enumerate(block)) {
-        if (!getAffinePhaseGateKind(&operation)) continue;
-        const auto &candidate = candidates[index];
-        auto metadata = *getAffinePhaseGateMetadata(&operation);
+    for (auto [index, candidate] : llvm::enumerate(candidates)) {
         references += candidate.predicates.size();
         for (const auto &lane : candidate.predicates) unique.insert(lane.get());
-        stream << "  candidate #" << index++ << " op" << position << " "
-               << operation.getName() << " context=straight-line predicates=";
-        printPredicateTuple(stream, candidate.predicates, symbols);
-        if (const auto* rz = std::get_if<RzPhaseMetadata>(&metadata)) {
-            stream << " theta=" << names.lookup(rz->theta);
-            if (auto* producer = rz->theta.getDefiningOp())
-                stream << " (" << producer->getName() << ")";
-        } else if (const auto* native = std::get_if<TPhaseMetadata>(&metadata))
-            stream << " adjoint=" << native->adjointOperationName;
-        else if (const auto* native = std::get_if<TdgPhaseMetadata>(&metadata))
-            stream << " adjoint=" << native->adjointOperationName;
-        else
-            stream << " native=S";
+        llvm::SmallVector<size_t> coordinates;
+        auto count =
+            candidate.context->getSignature().getEnvironment().getNumSymbols();
+        for (size_t i = 0; i < count; ++i) coordinates.push_back(i);
+        stream << "  candidate #" << index << " "
+               << candidate.operation->getName() << " predicates=";
+        printPredicateTuple(stream, candidate.predicates, coordinates);
+        if (auto rotation = dyn_cast<RzOp>(candidate.operation)) {
+            stream << " theta=";
+            rotation.getTheta().printAsOperand(stream, OpPrintingFlags());
+        }
         stream << "\n";
     }
     stream << "  stats visits=" << statistics.visits

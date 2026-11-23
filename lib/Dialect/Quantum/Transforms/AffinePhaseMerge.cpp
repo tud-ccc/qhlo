@@ -7,6 +7,7 @@
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/Transforms/Passes.h"
 
+#include <cassert>
 #include <llvm/ADT/MapVector.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/Debug.h>
@@ -14,6 +15,7 @@
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/Dominance.h>
+#include <mlir/Interfaces/CallInterfaces.h>
 
 #define DEBUG_TYPE "quantum-affine-phase-merge"
 
@@ -42,6 +44,11 @@ struct RotationGroup {
             || rotation.getTheta().getType() != survivor.getTheta().getType()
             || !dominance.properlyDominates(rotation.getTheta(), survivor))
             return false;
+        for (auto* operation = rotations.back()->getNextNode();
+             operation != rotation.getOperation();
+             operation = operation->getNextNode())
+            if (operation->getNumRegions() || isa<CallOpInterface>(operation))
+                return false;
         auto equal = provePhasePredicatesEqual(first, candidate);
         if (failed(equal) || *equal != gf2::PredicateProof::Proven)
             return false;
@@ -79,12 +86,16 @@ mergeRotations(qpu::CircuitOp circuit, AffinePhaseAnalysis &analysis)
     DominanceInfo dominance(circuit);
     using Key = llvm::SmallVector<const gf2::AffineExpr*>;
     llvm::MapVector<Key, llvm::SmallVector<RotationGroup>> groups;
-    for (const auto &candidate : analysis.collectPhaseCandidates().candidates) {
+    auto candidates = analysis.collectPhaseCandidates();
+    assert(
+        succeeded(candidates) && "Analysis succeeded before planning rewrites");
+    for (const auto &candidate : *candidates) {
         if (!isa<RzOp>(candidate.operation)) continue;
         Key key;
         for (const auto &predicate : candidate.predicates)
             key.push_back(predicate.get());
-        // Interned tuples are canonical in the straight-line top context.
+        // Normalize only after convergence; interning preserves structural
+        // identity.
         auto &compatible = groups[key];
         if (llvm::none_of(compatible, [&](RotationGroup &group) {
                 return group.tryAppend(candidate, dominance);

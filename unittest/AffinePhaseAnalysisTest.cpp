@@ -25,7 +25,6 @@
 namespace {
 
 using mlir::quantum::AffinePhaseAnalysis;
-using mlir::quantum::AffinePhaseCoverage;
 using mlir::quantum::gf2::GF2AffineRelation;
 using mlir::quantum::gf2::PredicateProof;
 using mlir::quantum::provePhasePredicatesEqual;
@@ -218,15 +217,13 @@ TEST_CASE("Affine phase queries share complete tuples without re-solving")
     auto split =
         *circuit.getBody().front().getOps<mlir::quantum::SplitOp>().begin();
     AffinePhaseAnalysis analysis(circuit);
-    auto a = analysis.query(split.getResult()[0]);
-    REQUIRE(a.status.coverage == AffinePhaseCoverage::Supported);
+    auto a = checked(analysis.query(split.getResult()[0]));
     auto statistics = analysis.getStatistics();
-    auto b = analysis.query(split.getResult()[1]);
-    auto entry = analysis.query(circuit.getBody().front().getArgument(0));
-    REQUIRE(b.status.coverage == AffinePhaseCoverage::Supported);
-    REQUIRE(entry.status.coverage == AffinePhaseCoverage::Supported);
-    CHECK(a.values[0].lanes[0] == entry.values[0].lanes[0]);
-    CHECK(b.values[0].lanes[0] == entry.values[0].lanes[1]);
+    auto b = checked(analysis.query(split.getResult()[1]));
+    auto entry =
+        checked(analysis.query(circuit.getBody().front().getArgument(0)));
+    CHECK(a[0].lanes[0] == entry[0].lanes[0]);
+    CHECK(b[0].lanes[0] == entry[0].lanes[1]);
     CHECK(mlir::succeeded(analysis.analyze()));
     CHECK(analysis.getStatistics().visits == statistics.visits);
     CHECK(analysis.getStatistics().stateChanges == statistics.stateChanges);
@@ -245,10 +242,10 @@ TEST_CASE(
     auto before = print(*module);
     auto circuit = firstCircuit(*module);
     AffinePhaseAnalysis analysis(circuit);
-    auto result = analysis.collectPhaseCandidates();
-    REQUIRE(result.candidates.size() == 2);
-    const auto &left = result.candidates[0], &right = result.candidates[1];
-    auto signature = left.context->relation.getSignature();
+    auto result = checked(analysis.collectPhaseCandidates());
+    REQUIRE(result.size() == 2);
+    const auto &left = result[0], &right = result[1];
+    auto signature = left.context->getSignature();
     auto equal = checked(
         GF2AffineRelation::fromEquations(
             signature,
@@ -266,8 +263,8 @@ TEST_CASE(
         checked(provePhasePredicatesEqual(left, right, &bottom))
         == PredicateProof::Unreachable);
     AffinePhaseAnalysis other(circuit);
-    auto foreign = other.collectPhaseCandidates();
-    CHECK(llvm::failed(provePhasePredicatesEqual(left, foreign.candidates[0])));
+    auto foreign = checked(other.collectPhaseCandidates());
+    CHECK(llvm::failed(provePhasePredicatesEqual(left, foreign[0])));
     CHECK(print(*module) == before);
 }
 
@@ -283,10 +280,10 @@ TEST_CASE("Affine phase solver releases borrowed predicates at owner teardown")
     std::weak_ptr<const mlir::quantum::gf2::AffineExpr> entry, hadamard;
     {
         AffinePhaseAnalysis analysis(firstCircuit(*module));
-        auto result = analysis.collectPhaseCandidates();
-        REQUIRE(result.candidates.size() == 2);
-        entry = result.candidates[0].predicates[0];
-        hadamard = result.candidates[1].predicates[0];
+        auto result = checked(analysis.collectPhaseCandidates());
+        REQUIRE(result.size() == 2);
+        entry = result[0].predicates[0];
+        hadamard = result[1].predicates[0];
         CHECK_FALSE(entry.expired());
         CHECK_FALSE(hadamard.expired());
     }
@@ -330,12 +327,27 @@ TEST_CASE("Affine Rz merge leaves a failed circuit unchanged")
       "qpu.return"(%z) : (!quantum.qubit<2>) -> ()
     )");
     auto before = print(*module);
+    unsigned diagnostics = 0;
     mlir::ScopedDiagnosticHandler handler(
         &fixture.context,
-        [](mlir::Diagnostic &) { return mlir::success(); });
+        [&](mlir::Diagnostic &) {
+            ++diagnostics;
+            return mlir::success();
+        });
+    auto circuit = firstCircuit(*module);
+    AffinePhaseAnalysis analysis(circuit);
+    CHECK(mlir::failed(analysis.analyze()));
+    REQUIRE(analysis.getFailure());
+    CHECK(mlir::isa<mlir::quantum::ZOp>(analysis.getFailure()->operation));
+    CHECK_FALSE(analysis.getFailure()->reason.empty());
+    CHECK(
+        mlir::failed(analysis.query(circuit.getBody().front().getArgument(0))));
+    CHECK(mlir::failed(analysis.collectPhaseCandidates()));
+    CHECK(diagnostics == 0);
     mlir::PassManager manager(&fixture.context);
     manager.addPass(mlir::quantum::createAffinePhaseMergePass());
     CHECK(mlir::failed(manager.run(*module)));
+    CHECK(diagnostics > 0);
     CHECK(print(*module) == before);
 }
 
@@ -470,12 +482,13 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
     auto original = print(circuit);
     AffinePhaseAnalysis analysis(circuit);
     REQUIRE(mlir::succeeded(analysis.analyze()));
-    auto candidates = analysis.collectPhaseCandidates().candidates;
+    auto candidates = checked(analysis.collectPhaseCandidates());
     REQUIRE(candidates.size() == 2);
-    const auto &relation = candidates.front().context->relation;
-    auto inputs = analysis.query(circuit.getBody().front().getArgument(0))
-                      .values.front()
-                      .lanes;
+    const auto &relation = *candidates.front().context;
+    auto inputs =
+        checked(analysis.query(circuit.getBody().front().getArgument(0)))
+            .front()
+            .lanes;
     auto outputParity = checked(
         candidates[0].predicates[0]->xorWith(*candidates[1].predicates[0]));
     auto inputParity = checked(inputs[0]->xorWith(*inputs[1]));

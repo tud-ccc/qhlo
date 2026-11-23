@@ -10,67 +10,25 @@
 
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallVector.h>
-#include <llvm/ADT/StringRef.h>
 #include <llvm/Support/raw_ostream.h>
 #include <memory>
 #include <mlir/Analysis/DataFlowFramework.h>
 #include <optional>
 #include <string>
-#include <variant>
 
 namespace mlir::quantum {
 
-enum class AffinePhaseCoverage { Supported, Deferred, Ineligible };
-
-/// Identifies a supported phase gate.
-enum class AffinePhaseGateKind { Rz, T, Tdg, S };
-
-struct RzPhaseMetadata {
-    /// Borrowed Rz angle operand.
-    Value theta;
-};
-
-struct TPhaseMetadata {
-    /// Name of the native adjoint operation.
-    llvm::StringRef adjointOperationName;
-};
-
-struct TdgPhaseMetadata {
-    llvm::StringRef adjointOperationName;
-};
-
-/// Metadata for a native S gate.
-struct SPhaseMetadata {};
-
-/// Phase-gate metadata, preserving native gates and Rz angles.
-using AffinePhaseGateMetadata = std::
-    variant<RzPhaseMetadata, TPhaseMetadata, TdgPhaseMetadata, SPhaseMetadata>;
-
-/// Classifies a verified phase operation.
-///
-/// @retval nullopt Null or unsupported operation.
-std::optional<AffinePhaseGateKind> getAffinePhaseGateKind(Operation* operation);
-/// Gets the native adjoint or borrowed Rz angle for a phase operation.
-std::optional<AffinePhaseGateMetadata>
-getAffinePhaseGateMetadata(Operation* operation);
-
-struct AffinePhaseCoverageResult {
-    AffinePhaseCoverage coverage;
-    /// Borrowed offending operation; null on success or for a missing root.
+struct AffinePhaseFailure {
+    /// Borrowed offending operation; null for a missing root.
     Operation* operation;
     std::string reason;
 };
 
-/// Borrowed phase site and input facts, valid until analysis or IR mutation.
+/// Temporary normalized facts; the site and context borrow the fixed analysis.
 struct AffinePhaseCandidate {
     Operation* operation;
-    llvm::ArrayRef<AffineExprRef> predicates;
-    const AffinePhaseRelationSnapshot* context;
-};
-
-struct AffinePhaseCandidateResult {
-    AffinePhaseCoverageResult status;
-    llvm::SmallVector<AffinePhaseCandidate> candidates;
+    AffineLaneTuple predicates;
+    const gf2::GF2AffineRelation* context;
 };
 
 /// Tests whole-tuple equality under a shared context and optional restriction.
@@ -86,19 +44,12 @@ llvm::FailureOr<gf2::PredicateProof> provePhasePredicatesZero(
 
 class AffinePhaseDataFlow;
 
-/// Quantum results in operation-result order.
-///
-/// Failure returns no values. Successful disposal also returns no values.
-struct AffineLaneTransferResult {
-    AffinePhaseCoverageResult status;
-    llvm::SmallVector<AffineQuantumValueState> values;
-};
-
 /// Read-only affine support analysis for one circuit.
 ///
 /// @pre Single-threaded access; verified, fixed IR outliving this analysis.
 /// Fresh symbols are stable per entry, alloc, or H result.
 /// Expression handles may outlive the analysis.
+/// Failures retain the first offending operation and reason for getFailure().
 class AffinePhaseAnalysis {
 public:
     explicit AffinePhaseAnalysis(qpu::CircuitOp circuit);
@@ -108,7 +59,7 @@ public:
     ///
     /// Repeated calls reuse symbols. Unsupported boundaries allocate no
     /// symbols.
-    AffineLaneTransferResult seedEntry();
+    llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>> seedEntry();
 
     /// Transfers alloc, split, merge, disposal, or return.
     ///
@@ -116,9 +67,10 @@ public:
     /// Split takes contiguous slices; merge concatenates operand tuples.
     ///
     /// @pre Tuples correspond to quantum SSA operands in operand order.
-    /// @retval Ineligible Invalid operation, tuple dimensions, handles, or
+    /// @retval failure Invalid operation, tuple dimensions, handles, or
     /// scope.
-    AffineLaneTransferResult transferBookkeeping(
+    llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
+    transferBookkeeping(
         Operation* operation,
         llvm::ArrayRef<AffineLaneTuple> operands);
 
@@ -128,25 +80,28 @@ public:
     /// H overapproximates support with independent output symbols, reused per
     /// static result lane. Operand tuples follow quantum operand order.
     ///
-    /// @retval Ineligible Invalid operation, tuple dimensions, handles, or
+    /// @retval failure Invalid operation, tuple dimensions, handles, or
     /// scope.
-    AffineLaneTransferResult transferGate(
+    llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>> transferGate(
         Operation* operation,
         llvm::ArrayRef<AffineLaneTuple> operands);
 
-    /// Reads a quantum value after solving the complete circuit once.
+    /// Reads a quantum value in its lexical scope after solving the circuit.
+    /// Arm values use formal inputs independent of caller restrictions.
     /// Failure exposes no supported prefix. Repeated queries do not re-solve.
-    AffineLaneTransferResult query(Value value);
+    llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
+    query(Value value);
 
     /// Collects borrowed phase sites from IR after successful convergence.
-    /// Metadata is read from each operation; collection does not change facts.
-    AffinePhaseCandidateResult collectPhaseCandidates();
+    /// Collection does not change facts.
+    llvm::FailureOr<llvm::SmallVector<AffinePhaseCandidate>>
+    collectPhaseCandidates();
 
     /// Solves once for fixed IR; unsupported structure or transfers fail.
     LogicalResult analyze();
     /// Gets the retained circuit execution failure without emitting
     /// diagnostics.
-    const std::optional<AffinePhaseCoverageResult> &getFailure() const
+    const std::optional<AffinePhaseFailure> &getFailure() const
     { return circuitFailure; }
     /// Prints analysis using IR-order value and symbol names.
     ///
@@ -173,16 +128,17 @@ private:
         llvm::SmallVector<size_t> symbols;
     };
     friend class AffinePhaseDataFlow;
-    const AffinePhaseValueBundle* lookupBundle(Value value) const;
-    LogicalResult fail(AffinePhaseCoverageResult failure);
+    const PhaseTupleState* lookupTuple(Value value) const;
+    LogicalResult fail(Operation* operation, std::string reason);
     /// Validates operands and dispatches a complete tuple transfer.
-    AffineLaneTransferResult transferOperation(
+    llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
+    transferOperation(
         Operation* operation,
         llvm::ArrayRef<AffineLaneTuple> operands);
-    AffinePhaseCoverageResult checkOperation(Operation* operation) const;
-    AffinePhaseCoverageResult validateLaneOperands(
+    LogicalResult checkOperation(Operation* operation);
+    LogicalResult validateLaneOperands(
         Operation* operation,
-        llvm::ArrayRef<AffineLaneTuple> operands) const;
+        llvm::ArrayRef<AffineLaneTuple> operands);
 
     /// Gets stable symbols for an entry, allocation, or H result.
     AffineLaneTuple getOrCreateFreshLanes(Value value);
@@ -192,7 +148,7 @@ private:
     AffinePhaseAnalysisStorage storage;
     llvm::DenseMap<Value, FreshLaneRecord> freshLanes;
     std::unique_ptr<DataFlowSolver> solver;
-    std::optional<AffinePhaseCoverageResult> circuitFailure;
+    std::optional<AffinePhaseFailure> circuitFailure;
     bool completed = false;
     Statistics statistics;
 };

@@ -37,33 +37,30 @@ llvm::FailureOr<gf2::GF2AffineRelation> alignAffinePhaseRelation(
     return gf2::GF2AffineRelation::fromGenerators(*aligned);
 }
 
-llvm::FailureOr<bool>
-AffinePhaseRelationState::join(const gf2::GF2AffineRelation &incoming)
+static llvm::FailureOr<ChangeResult> joinRelation(
+    AffinePhaseRelationRef &current,
+    const gf2::GF2AffineRelation &incoming)
 {
-    if (!(incoming.getSignature() == signature)) return llvm::failure();
-    auto next = relation ? relation->join(incoming)
-                         : llvm::FailureOr<gf2::GF2AffineRelation>(incoming);
+    auto next = current ? current->join(incoming)
+                        : llvm::FailureOr<gf2::GF2AffineRelation>(incoming);
     if (llvm::failed(next)) return llvm::failure();
-    if (relation && *relation == *next) return false;
-    relation = std::move(*next);
-    ++version;
-    published.reset();
-    return true;
+    if (current && *current == *next) return ChangeResult::NoChange;
+    current = std::make_shared<const gf2::GF2AffineRelation>(std::move(*next));
+    return ChangeResult::Change;
 }
 
-llvm::FailureOr<AffinePhaseRelationSnapshotRef>
-AffinePhaseRelationState::publish()
+llvm::FailureOr<ChangeResult>
+ArmSummaryState::join(const gf2::GF2AffineRelation &incoming)
+{ return joinRelation(relation, incoming); }
+
+void ArmSummaryState::print(llvm::raw_ostream &stream) const
 {
-    if (!relation) return llvm::failure();
-    if (!published)
-        published = std::make_shared<const AffinePhaseRelationSnapshot>(
-            AffinePhaseRelationSnapshot{*relation, version});
-    return published;
+    if (!relation)
+        stream << "uninitialized";
+    else
+        stream << "arm summary: " << relation->getNumConstraints()
+               << " constraints";
 }
-
-bool AffinePhaseRelationState::isCurrent(
-    const AffinePhaseRelationSnapshotRef &snapshot) const
-{ return snapshot && snapshot == published; }
 
 static llvm::FailureOr<size_t> quantumWidth(Type type)
 {
@@ -76,13 +73,12 @@ static llvm::FailureOr<size_t> quantumWidth(Type type)
     return llvm::failure();
 }
 
-llvm::FailureOr<std::shared_ptr<const AffinePhaseValueBundle>>
-AffinePhaseValueBundle::create(
-    AffinePhaseRelationSnapshotRef context,
+llvm::FailureOr<ChangeResult> PhaseTupleState::join(
+    AffinePhaseRelationRef incoming,
     ValueRange outputs,
-    llvm::ArrayRef<AffineQuantumValueState> values)
+    llvm::ArrayRef<AffineQuantumValueState> incomingValues)
 {
-    if (!context || context->relation.isBottom()) return llvm::failure();
+    if (!incoming || incoming->isBottom()) return llvm::failure();
     llvm::DenseSet<Value> seen;
     size_t index = 0;
     for (Value output : outputs) {
@@ -90,25 +86,43 @@ AffinePhaseValueBundle::create(
         auto width = quantumWidth(output.getType());
         if (llvm::failed(width)) return llvm::failure();
         if (!*width) continue;
-        if (index >= values.size()) return llvm::failure();
-        const auto &state = values[index++];
-        if (output != state.value || state.lanes.size() != *width)
+        if (index >= incomingValues.size()) return llvm::failure();
+        const auto &value = incomingValues[index++];
+        if (output != value.value || value.lanes.size() != *width)
             return llvm::failure();
-        for (const auto &lane : state.lanes)
-            if (!lane || llvm::failed(context->relation.normalize(*lane)))
+        for (const auto &lane : value.lanes)
+            if (!lane || llvm::failed(incoming->normalize(*lane)))
                 return llvm::failure();
     }
-    if (index != values.size()) return llvm::failure();
-    return std::shared_ptr<const AffinePhaseValueBundle>(
-        new AffinePhaseValueBundle(std::move(context), values));
+    if (index != incomingValues.size()) return llvm::failure();
+    if (!context) {
+        values.assign(incomingValues.begin(), incomingValues.end());
+        context = std::move(incoming);
+        return ChangeResult::Change;
+    }
+    // Relation growth must not rebind existing producer lanes.
+    if (values.size() != incomingValues.size()) return llvm::failure();
+    for (auto [left, right] : llvm::zip_equal(values, incomingValues))
+        if (left.value != right.value || left.lanes != right.lanes)
+            return llvm::failure();
+    if (context == incoming) return ChangeResult::NoChange;
+    return joinRelation(context, *incoming);
 }
 
-const AffineQuantumValueState* AffinePhaseValueBundle::lookup(Value value) const
+const AffineQuantumValueState* PhaseTupleState::lookup(Value value) const
 {
     auto found = llvm::find_if(values, [&](const auto &state) {
         return state.value == value;
     });
     return found == values.end() ? nullptr : &*found;
+}
+
+void PhaseTupleState::print(llvm::raw_ostream &stream) const
+{
+    if (!context)
+        stream << "uninitialized";
+    else
+        stream << "quantum tuple: " << values.size() << " values";
 }
 
 llvm::FailureOr<AffinePhaseEdgeMapping> AffinePhaseEdgeMapping::create(
