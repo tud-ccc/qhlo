@@ -1,8 +1,6 @@
 // RUN: quantum-opt --quantum-phase-poly-merge -split-input-file %s | FileCheck %s
-// RUN: split-file %s %t
-// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity --split-input-file %t/supported.mlir | FileCheck %t/supported.mlir
+// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity --split-input-file %s | FileCheck %s
 
-//--- supported.mlir
 //                                          ┌───────────┐          
 // q_0: ───────────────■─────────────────■──┤ Rz(0.987) ├──■───|0>─
 //      ┌───────────┐┌─┴─┐┌───────────┐┌─┴─┐├───────────┤┌─┴─┐     
@@ -192,7 +190,6 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
 }
 }
 
-//--- unsupported.mlir
 // -----
 
 // CHECK: module {

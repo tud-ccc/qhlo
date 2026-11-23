@@ -122,7 +122,8 @@ public:
         Operation* operation,
         llvm::ArrayRef<AffineLaneTuple> operands);
 
-    /// Transfers X(p) = p XOR 1 or CNOT(c,t) = (c, t XOR c).
+    /// Transfers X(p) = p XOR 1 and CNOT(c,t) = (c, t XOR c).
+    /// SWAP(a,b) = (b,a) forwards the exchanged tuples.
     ///
     /// H overapproximates support with independent output symbols, reused per
     /// static result lane. Operand tuples follow quantum operand order.

@@ -55,6 +55,7 @@ auto dispatchPrimitive(Operation* operation, Visitor &&visitor)
             qpu::ReturnOp,
             XOp,
             CNOTOp,
+            SWAPOp,
             HOp,
             RzOp,
             TOp,
@@ -192,6 +193,14 @@ struct LaneTransfer {
         return Values{
             {op.getControlOut(),        operands[0]},
             { op.getTargetOut(), std::move(targets)}
+        };
+    }
+
+    Result visit(SWAPOp op) const
+    {
+        return Values{
+            {op.getResultLhs(), operands[1]},
+            {op.getResultRhs(), operands[0]}
         };
     }
 
@@ -354,11 +363,11 @@ AffineLaneTransferResult AffinePhaseAnalysis::transferGate(
     Operation* operation,
     llvm::ArrayRef<AffineLaneTuple> operands)
 {
-    if (!operation || !isa<XOp, CNOTOp, HOp>(operation))
+    if (!operation || !isa<XOp, CNOTOp, SWAPOp, HOp>(operation))
         return {
             ineligible(
                 operation,
-                "operation is not handled by the X/CNOT/H helper"),
+                "operation is not handled by the X/CNOT/SWAP/H helper"),
             {}};
     return transferOperation(operation, operands);
 }
