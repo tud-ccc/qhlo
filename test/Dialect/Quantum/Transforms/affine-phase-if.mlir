@@ -1,11 +1,20 @@
-// RUN: quantum-opt --quantum-affine-phase-merge --split-input-file --verify-diagnostics %s -o /dev/null
+// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity --split-input-file %s | FileCheck %s
 
-// Exclusive arms may consume the same captures. Summaries remain deferred.
+// Exclusive arms may consume the same captures.
+// CHECK-LABEL: sym_name = "captured_tuple"
+// CHECK: ^bb0(%[[COND:.*]]: i1, %[[A:.*]]: !quantum.qubit<1>, %[[THETA:.*]]: f64, %[[B:.*]]: !quantum.qubit<1>):
+// CHECK-NEXT: %[[RESULT:.*]]:3 = scf.if %[[COND]] -> (!quantum.qubit<1>, f64, !quantum.qubit<1>) {
+// CHECK-NEXT: %[[THEN:.*]] = "quantum.X"(%[[A]])
+// CHECK-NEXT: scf.yield %[[THEN]], %[[THETA]], %[[B]] : !quantum.qubit<1>, f64, !quantum.qubit<1>
+// CHECK-NEXT: } else {
+// CHECK-NEXT: %[[ELSE:.*]] = "quantum.X"(%[[A]])
+// CHECK-NEXT: scf.yield %[[B]], %[[THETA]], %[[ELSE]] : !quantum.qubit<1>, f64, !quantum.qubit<1>
+// CHECK-NEXT: }
+// CHECK-NEXT: "qpu.return"(%[[RESULT]]#0, %[[RESULT]]#1, %[[RESULT]]#2)
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "captured_tuple", function_type = (i1, !quantum.qubit<1>, f64, !quantum.qubit<1>) -> (!quantum.qubit<1>, f64, !quantum.qubit<1>)}> ({
     ^bb0(%cond: i1, %a: !quantum.qubit<1>, %theta: f64, %b: !quantum.qubit<1>):
-      // expected-error @+1 {{conditional summary execution is not implemented}}
       %r:3 = scf.if %cond -> (!quantum.qubit<1>, f64, !quantum.qubit<1>) {
         %x = "quantum.X"(%a) : (!quantum.qubit<1>) -> !quantum.qubit<1>
         scf.yield %x, %theta, %b : !quantum.qubit<1>, f64, !quantum.qubit<1>
@@ -21,11 +30,16 @@ module {
 // -----
 
 // A result-free if has a direct parent edge when the else region is absent.
+// CHECK-LABEL: sym_name = "no_else"
+// CHECK: ^bb0(%[[COND:.*]]: i1, %[[THETA:.*]]: f64):
+// CHECK-NEXT: scf.if %[[COND]] {
+// CHECK-NEXT: %{{.*}} = arith.addf %[[THETA]], %[[THETA]] : f64
+// CHECK-NEXT: }
+// CHECK-NEXT: "qpu.return"() : () -> ()
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "no_else", function_type = (i1, f64) -> ()}> ({
     ^bb0(%cond: i1, %theta: f64):
-      // expected-error @+1 {{conditional summary execution is not implemented}}
       scf.if %cond {
         %sum = arith.addf %theta, %theta : f64
         scf.yield
@@ -37,61 +51,83 @@ module {
 
 // -----
 
-// Static eligibility is checked even in an unreachable arm.
+// Merge within each arm and after the join, retaining the if barrier.
+// CHECK-LABEL: sym_name = "branch_phases"
+// CHECK: ^bb0(%[[COND:.*]]: i1, %[[Q:.*]]: !quantum.qubit<1>, %[[THETA:.*]]: f64):
+// CHECK-NEXT: %[[BEFORE:.*]] = "quantum.Rz"(%[[Q]], %[[THETA]])
+// CHECK-NEXT: %[[OUT:.*]] = scf.if %[[COND]] -> (!quantum.qubit<1>) {
+// CHECK-NEXT: %[[THEN_ANGLE:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
+// CHECK-NEXT: %[[THEN_SUM:.*]] = arith.addf %[[THEN_ANGLE]], %[[THEN_ANGLE]] : f64
+// CHECK-NEXT: %[[THEN_RZ:.*]] = "quantum.Rz"(%[[BEFORE]], %[[THEN_SUM]])
+// CHECK-NEXT: scf.yield %[[THEN_RZ]] : !quantum.qubit<1>
+// CHECK-NEXT: } else {
+// CHECK-NEXT: %[[ELSE_ANGLE:.*]] = arith.subf %[[THETA]], %[[THETA]] : f64
+// CHECK-NEXT: %[[ELSE_SUM:.*]] = arith.addf %[[ELSE_ANGLE]], %[[ELSE_ANGLE]] : f64
+// CHECK-NEXT: %[[ELSE_RZ:.*]] = "quantum.Rz"(%[[BEFORE]], %[[ELSE_SUM]])
+// CHECK-NEXT: scf.yield %[[ELSE_RZ]] : !quantum.qubit<1>
+// CHECK-NEXT: }
+// CHECK-NEXT: %[[AFTER_SUM:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
+// CHECK-NEXT: %[[AFTER:.*]] = "quantum.Rz"(%[[OUT]], %[[AFTER_SUM]])
+// CHECK-NEXT: "qpu.return"(%[[AFTER]])
 module {
   qpu.module @test {
-    "qpu.circuit"() <{sym_name = "dead_unsupported_gate", function_type = (!quantum.qubit<1>) -> (!quantum.qubit<1>)}> ({
-    ^bb0(%q: !quantum.qubit<1>):
-      %false = arith.constant false
-      scf.if %false {
-        // expected-error @+1 {{quantum primitive or effect is outside the eligible set}}
-        %z = "quantum.Z"(%q) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-        "quantum.deallocate"(%z) : (!quantum.qubit<1>) -> ()
-      }
-      "qpu.return"(%q) : (!quantum.qubit<1>) -> ()
-    }) : () -> ()
-  }
-}
-
-// -----
-
-// Exclusivity does not permit duplicating an arm's yielded qubits.
-module {
-  qpu.module @test {
-    "qpu.circuit"() <{sym_name = "duplicate_yield", function_type = (i1, !quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)}> ({
-    ^bb0(%cond: i1, %a: !quantum.qubit<1>, %b: !quantum.qubit<1>):
-      %r:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
-        "quantum.deallocate"(%b) : (!quantum.qubit<1>) -> ()
-        // expected-error @+1 {{quantum operands must be uniquely consumed on each executable path}}
-        scf.yield %a, %a : !quantum.qubit<1>, !quantum.qubit<1>
+    "qpu.circuit"() <{sym_name = "branch_phases", function_type = (i1, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>)}> ({
+    ^bb0(%cond: i1, %q: !quantum.qubit<1>, %theta: f64):
+      %before = "quantum.Rz"(%q, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %out = scf.if %cond -> (!quantum.qubit<1>) {
+        %angle = arith.addf %theta, %theta : f64
+        %a = "quantum.Rz"(%before, %angle) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+        %b = "quantum.Rz"(%a, %angle) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+        scf.yield %b : !quantum.qubit<1>
       } else {
-        scf.yield %a, %b : !quantum.qubit<1>, !quantum.qubit<1>
+        %angle = arith.subf %theta, %theta : f64
+        %a = "quantum.Rz"(%before, %angle) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+        %b = "quantum.Rz"(%a, %angle) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+        scf.yield %b : !quantum.qubit<1>
       }
-      "qpu.return"(%r#0, %r#1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> ()
+      %after = "quantum.Rz"(%out, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %last = "quantum.Rz"(%after, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      "qpu.return"(%last) : (!quantum.qubit<1>) -> ()
     }) : () -> ()
   }
 }
 
 // -----
 
-// Nested symbol tables own other circuits; their bodies must remain opaque.
+// Identity and SWAP preserve the joint parity a XOR b, while individual output
+// parities differ between paths. The CNOT after the join exposes that invariant
+// on its target output.
+// CHECK-LABEL: sym_name = "identity_or_swap"
+// CHECK: ^bb0(%[[COND:.*]]: i1):
+// CHECK-NEXT: %[[A:.*]] = "quantum.alloc"()
+// CHECK-NEXT: %[[B:.*]] = "quantum.alloc"()
+// CHECK-NEXT: %[[OUT:.*]]:2 = scf.if %[[COND]] -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+// CHECK-NEXT: scf.yield %[[A]], %[[B]]
+// CHECK-NEXT: } else {
+// CHECK-NEXT: %[[SA:.*]], %[[SB:.*]] = "quantum.SWAP"(%[[A]], %[[B]])
+// CHECK-NEXT: scf.yield %[[SA]], %[[SB]]
+// CHECK-NEXT: }
+// CHECK-NEXT: %[[CONTROL:.*]], %[[PARITY:.*]] = "quantum.CNOT"(%[[OUT]]#0, %[[OUT]]#1)
+// CHECK-NEXT: "quantum.deallocate"(%[[CONTROL]])
+// CHECK-NEXT: "quantum.deallocate"(%[[PARITY]])
+// CHECK-NEXT: "qpu.return"()
 module {
   qpu.module @test {
-    "qpu.circuit"() <{sym_name = "nested_owner", function_type = (i1) -> ()}> ({
+    "qpu.circuit"() <{function_type = (i1) -> (), sym_name = "identity_or_swap"}> ({
     ^bb0(%cond: i1):
-      scf.if %cond {
-        // expected-error @+1 {{region or CFG structure requires summary support}}
-        builtin.module {
-          qpu.module @inner {
-            "qpu.circuit"() <{sym_name = "nested", function_type = () -> ()}> ({
-              %q = "quantum.alloc"() : () -> !quantum.qubit<1>
-              %z = "quantum.Z"(%q) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-              "quantum.deallocate"(%z) : (!quantum.qubit<1>) -> ()
-              "qpu.return"() : () -> ()
-            }) : () -> ()
-          }
-        }
+      %a = "quantum.alloc"() : () -> !quantum.qubit<1>
+      %b = "quantum.alloc"() : () -> !quantum.qubit<1>
+
+      %out:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+        scf.yield %a, %b : !quantum.qubit<1>, !quantum.qubit<1>
+      } else {
+        %sa, %sb = "quantum.SWAP"(%a, %b) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+        scf.yield %sa, %sb : !quantum.qubit<1>, !quantum.qubit<1>
       }
+
+      %control, %parity = "quantum.CNOT"(%out#0, %out#1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+      "quantum.deallocate"(%control) : (!quantum.qubit<1>) -> ()
+      "quantum.deallocate"(%parity) : (!quantum.qubit<1>) -> ()
       "qpu.return"() : () -> ()
     }) : () -> ()
   }

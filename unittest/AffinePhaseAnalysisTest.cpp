@@ -426,3 +426,67 @@ TEST_CASE("Affine if interfaces retain captures and complete typed edge order")
     REQUIRE(optional.getParentEdge());
     CHECK(optional.getParentEdge()->getSourcePorts().empty());
 }
+
+TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
+{
+    Fixture fixture;
+    bool knownTrue = false;
+    bool independent = false;
+    SUBCASE("Unknown guard joins both arms") {}
+    SUBCASE("A constant guard selects the identity arm") { knownTrue = true; }
+    SUBCASE("Arm-local H results are independent") { independent = true; }
+    auto condition = knownTrue ? "arith.constant true"
+                               : "arith.cmpf ogt, %alpha, %beta : f64";
+    auto alternate = independent ? R"mlir(
+        %a3 = "quantum.H"(%a) : (!quantum.qubit<1>) -> !quantum.qubit<1>
+        %b3 = "quantum.H"(%b) : (!quantum.qubit<1>) -> !quantum.qubit<1>
+)mlir"
+                                 : R"mlir(
+        %a1, %b1 = "quantum.CNOT"(%a, %b) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+        %b2, %a2 = "quantum.CNOT"(%b1, %a1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+        %a3, %b3 = "quantum.CNOT"(%a2, %b2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+)mlir";
+    std::string thenBody =
+        independent
+            ? std::string(alternate)
+                  + "scf.yield %a3, %b3 : !quantum.qubit<1>, "
+                    "!quantum.qubit<1>\n"
+            : "scf.yield %a, %b : !quantum.qubit<1>, !quantum.qubit<1>\n";
+    std::string body = std::string("%cond = ") + condition + R"mlir(
+      %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+      %out:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+)mlir" + thenBody + R"mlir(
+      } else {
+)mlir" + alternate + R"mlir(
+        scf.yield %a3, %b3 : !quantum.qubit<1>, !quantum.qubit<1>
+      }
+      %r0 = "quantum.Rz"(%out#0, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %r1 = "quantum.Rz"(%out#1, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %result = "quantum.merge"(%r0, %r1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
+      "qpu.return"(%result) : (!quantum.qubit<2>) -> ()
+    )mlir";
+    auto module = fixture.circuit(body);
+    auto circuit = firstCircuit(*module);
+    auto original = print(circuit);
+    AffinePhaseAnalysis analysis(circuit);
+    REQUIRE(mlir::succeeded(analysis.analyze()));
+    auto candidates = analysis.collectPhaseCandidates().candidates;
+    REQUIRE(candidates.size() == 2);
+    const auto &relation = candidates.front().context->relation;
+    auto inputs = analysis.query(circuit.getBody().front().getArgument(0))
+                      .values.front()
+                      .lanes;
+    auto outputParity = checked(
+        candidates[0].predicates[0]->xorWith(*candidates[1].predicates[0]));
+    auto inputParity = checked(inputs[0]->xorWith(*inputs[1]));
+    CHECK(
+        checked(relation.proveEqual(outputParity, inputParity))
+        == (independent ? PredicateProof::NotProven : PredicateProof::Proven));
+    CHECK(
+        checked(relation.proveEqual(*candidates[0].predicates[0], *inputs[0]))
+        == (knownTrue ? PredicateProof::Proven : PredicateProof::NotProven));
+    CHECK(
+        checked(provePhasePredicatesEqual(candidates[0], candidates[1]))
+        == PredicateProof::NotProven);
+    CHECK(print(circuit) == original);
+}

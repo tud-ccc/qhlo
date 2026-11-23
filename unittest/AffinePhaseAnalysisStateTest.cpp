@@ -228,6 +228,20 @@ TEST_CASE("Affine phase joint growth preserves XOR and invalidates versions")
     take(reverse.join(swapped));
     take(reverse.join(identity));
     CHECK(*reverse.getRelation() == *state.getRelation());
+
+    // Restricting after hull admits outputs neither restricted arm admits.
+    auto equalInputs = parity(sig, {0, 1});
+    auto restrictedIdentity = take(identity.restrict({equalInputs}));
+    auto restrictedExchange = take(swapped.restrict({equalInputs}));
+    CHECK(restrictedIdentity == restrictedExchange);
+    auto beforeHull = take(restrictedIdentity.join(restrictedExchange));
+    auto afterHull = take(current->relation.restrict({equalInputs}));
+    CHECK(
+        take(beforeHull.proveEqual(variable(sig, 0), variable(sig, 2)))
+        == PredicateProof::Proven);
+    CHECK(
+        take(afterHull.proveEqual(variable(sig, 0), variable(sig, 2)))
+        == PredicateProof::NotProven);
 }
 
 TEST_CASE("Affine phase alignment preserves semantic versions across renaming")

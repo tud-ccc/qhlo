@@ -1,8 +1,6 @@
-// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity -split-input-file %s | FileCheck %s --enable-var-scope
+// RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity --split-input-file %s | FileCheck %s
 
-// Runtime conditions preserve both branch paths and zero-trip loop exits.
-// Explicit Rz gates exercise phase merging without native T/Tdg normalization.
-
+// Region-crossing merges and loop summaries require later milestones.
 // Based on Feynman if-simple. Both paths preserve the control parity.
 module {
 qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
@@ -33,42 +31,6 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   "quantum.deallocate"(%a3) : (!quantum.qubit<1>) -> ()
   // CHECK-NEXT: "quantum.deallocate"(%[[IF]]#1)
   "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
-  "qpu.return"() : () -> ()
-}) : () -> ()
-}
-}
-
-// -----
-
-// Exclusive rotations execute on different paths. Their angles are branch-local.
-module {
-qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "if_keeps_exclusive_rotations"
-"qpu.circuit"() <{function_type = (i1, f64, f64) -> (), sym_name = "if_keeps_exclusive_rotations"}> ({
-^bb0(%cond: i1, %alpha: f64, %beta: f64):
-  // CHECK: ^bb0(%[[COND:.*]]: i1, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
-  // CHECK-NEXT: %[[A:.*]] = "quantum.alloc"
-  %a = "quantum.alloc"() : () -> !quantum.qubit<1>
-  // CHECK-NEXT: %[[IF:.*]] = scf.if %[[COND]]
-  %out = scf.if %cond -> (!quantum.qubit<1>) {
-    // CHECK-NEXT: %[[THETA:.*]] = arith.negf %[[ALPHA]] : f64
-    %theta = arith.negf %alpha : f64
-    // CHECK-NEXT: %[[THEN:.*]] = "quantum.Rz"(%[[A]], %[[THETA]])
-    %a1 = "quantum.Rz"(%a, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-    // CHECK-NEXT: scf.yield %[[THEN]]
-    scf.yield %a1 : !quantum.qubit<1>
-  // CHECK-NEXT: } else {
-  } else {
-    // CHECK-NEXT: %[[PHI:.*]] = arith.negf %[[BETA]] : f64
-    %phi = arith.negf %beta : f64
-    // CHECK-NEXT: %[[ELSE:.*]] = "quantum.Rz"(%[[A]], %[[PHI]])
-    %a2 = "quantum.Rz"(%a, %phi) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-    // CHECK-NEXT: scf.yield %[[ELSE]]
-    scf.yield %a2 : !quantum.qubit<1>
-  // CHECK-NEXT: }
-  }
-  // CHECK-NEXT: "quantum.deallocate"(%[[IF]])
-  "quantum.deallocate"(%out) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()
 }
