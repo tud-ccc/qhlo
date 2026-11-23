@@ -63,6 +63,9 @@ size_t SymbolEnvironment::addSymbol()
 bool SymbolEnvironment::operator==(const SymbolEnvironment &other) const
 { return state == other.state; }
 
+llvm::hash_code hash_value(const SymbolEnvironment &environment)
+{ return llvm::hash_value(environment.state.get()); }
+
 AffineExpr::AffineExpr(
     const SymbolEnvironment &environment,
     Vector coefficients,

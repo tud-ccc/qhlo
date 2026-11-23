@@ -5,6 +5,7 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/PassManager.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUOps.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseAnalysis.h"
 #include "quantum-mlir/Dialect/Quantum/IR/Quantum.h"
 #include "quantum-mlir/Dialect/Quantum/Transforms/Passes.h"
 
@@ -27,12 +28,16 @@ struct AffinePhaseMergePass : impl::AffinePhaseMergeBase<AffinePhaseMergePass> {
 
 void AffinePhaseMergePass::runOnOperation()
 {
-    // Each qpu::circuit is the root of a quantum circuit
-    // Run analysis on each circuit and collect operations with same-valued
-    // epochs and parity bits
-    getOperation().walk([&](qpu::CircuitOp circOp) {});
-
-    // if (failed(runPipeline(pipeline, getOperation()))) signalPassFailure();
+    size_t circuitIndex = 0;
+    getOperation().walk<WalkOrder::PreOrder>([&](qpu::CircuitOp circuit) {
+        AffinePhaseAnalysis analysis(circuit);
+        if (dumpAnalysis)
+            analysis.print(llvm::errs(), circuitIndex);
+        else
+            analysis.analyze();
+        ++circuitIndex;
+    });
+    markAllAnalysesPreserved();
 }
 
 std::unique_ptr<Pass> createAffinePhaseMergePass()

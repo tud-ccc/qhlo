@@ -74,3 +74,19 @@ TEST_CASE(
         }
     }
 }
+
+TEST_CASE("Adjoint metadata names the declared reciprocal operation")
+{
+    CHECK(
+        mlir::quantum::TOp::getAdjointOperationName()
+        == mlir::quantum::TdgOp::getOperationName());
+    CHECK(
+        mlir::quantum::TdgOp::getAdjointOperationName()
+        == mlir::quantum::TOp::getOperationName());
+    CHECK(
+        mlir::quantum::SOp::getAdjointOperationName()
+        == mlir::quantum::SdgOp::getOperationName());
+    CHECK(
+        mlir::quantum::SdgOp::getAdjointOperationName()
+        == mlir::quantum::SOp::getOperationName());
+}

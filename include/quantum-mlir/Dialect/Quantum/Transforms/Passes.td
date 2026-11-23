@@ -43,10 +43,19 @@ def PhasePolynomialMerge : Pass<"quantum-phase-poly-merge", "mlir::ModuleOp"> {
 }
 
 def AffinePhaseMerge : Pass<"quantum-affine-phase-merge", "mlir::ModuleOp"> {
-  let summary = "Rotation gate merging based on phase polynomial analysis.";
+  let summary = "Read-only affine phase analysis for supported straight-line circuits.";
 
   let description = [{
+    Analyze each qpu.circuit independently without rewriting IR. Unsupported
+    primitives and deferred control-flow/call structure leave circuits unchanged.
+    Native T/Tdg metadata remains separate from actual Rz angle operands.
+    Enable dump-analysis to print deterministic predicates, events and counters.
   }];
+
+  let options = [
+    Option<"dumpAnalysis", "dump-analysis", "bool", "false",
+           "Print affine phase analysis observations without rewriting IR">
+  ];
 
   let constructor = "mlir::quantum::createAffinePhaseMergePass()";
 

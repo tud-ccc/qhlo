@@ -1,4 +1,6 @@
 add_mlir_library(QuantumAnalysis
+    AffinePhaseAnalysis.cpp
+    AffinePhaseAnalysisStorage.cpp
     affine/AffineExpr.cpp
     affine/GF2AffineRelation.cpp
     affine/GF2Backend.cpp
@@ -9,7 +11,15 @@ add_mlir_library(QuantumAnalysis
     ENABLE_AGGREGATION
     DEPENDS
         QuantumIncGen
+        QPUIncGen
 
     LINK_LIBS PUBLIC
         LLVMSupport
+        MLIRIR
+        MLIRCallInterfaces
+        MLIRSideEffectInterfaces
 )
+
+# As with PhasePolynomialAnalysis, dialect implementations are supplied by
+# consuming tools. QuantumIR links QuantumTransforms -> QuantumAnalysis, so
+# linking it here would create an object-library dependency cycle.

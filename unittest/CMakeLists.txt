@@ -8,6 +8,8 @@ find_package(doctest REQUIRED CONFIG)
 include(doctest)
 
 add_executable(quantum-mlir-tests
+  AffinePhaseAnalysisTest.cpp
+  AffinePhaseAnalysisStorageTest.cpp
   AffineExprTest.cpp
   GF2AffineRelationTest.cpp
   GF2BackendTest.cpp
@@ -22,8 +24,14 @@ target_link_libraries(quantum-mlir-tests
     MLIRIR
     MLIRSupport
     QuantumIR
+    QPUIR
     QuantumAnalysis
+    MLIRParser
+    MLIRSCFDialect
 )
+
+target_compile_definitions(quantum-mlir-tests PRIVATE
+  QUANTUM_MLIR_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../test")
 
 doctest_discover_tests(quantum-mlir-tests)
 

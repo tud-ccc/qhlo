@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/Hashing.h>
 #include <llvm/Support/LogicalResult.h>
 #include <memory>
 
@@ -27,6 +28,8 @@ public:
     size_t getNumSymbols() const;
     size_t addSymbol();
     bool operator==(const SymbolEnvironment &other) const;
+    /// Hash scope identity only; append-only extension leaves this unchanged.
+    friend llvm::hash_code hash_value(const SymbolEnvironment &environment);
 
 private:
     struct State;
