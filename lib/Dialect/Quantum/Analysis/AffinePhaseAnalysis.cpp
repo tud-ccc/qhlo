@@ -387,6 +387,13 @@ class AffinePhaseDataFlow : public mlir::dataflow::DenseForwardDataFlowAnalysis<
     using Base =
         mlir::dataflow::DenseForwardDataFlowAnalysis<AffinePhaseLattice>;
 
+    bool isSeededEntry(const AffinePhaseLattice &state, Block &block)
+    {
+        return state.getAnchor().dyn_cast<ProgramPoint*>()
+                   == getProgramPointBefore(&block)
+               && state.isInitialized() && state.getContext()->isTop();
+    }
+
 public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(AffinePhaseDataFlow)
     AffinePhaseDataFlow(DataFlowSolver &solver, AffinePhaseAnalysis &owner)
@@ -435,8 +442,8 @@ public:
             return transferIf(
                 point,
                 conditional,
-                before->getContext()->getSignature(),
-                before->getContext());
+                *before,
+                getOrCreate<AffinePhaseLattice>(point));
         // Formal arms execute independently of the caller's live paths.
         return visitOperation(
             op,
@@ -446,25 +453,40 @@ public:
 
     void setToEntryState(AffinePhaseLattice* state) override
     {
-        assert(
-            state->isInitialized()
-            && "Owned entries were seeded before base initialization");
+        if (!isSeededEntry(*state, owner.circuit.getBody().front()))
+            (void)owner.fail(owner.circuit, "invalid affine circuit entry");
     }
 
     void visitRegionBranchControlFlowTransfer(
-        RegionBranchOpInterface,
-        std::optional<unsigned>,
-        std::optional<unsigned>,
+        RegionBranchOpInterface branch,
+        std::optional<unsigned> regionFrom,
+        std::optional<unsigned> regionTo,
         const AffinePhaseLattice &,
-        AffinePhaseLattice*) override
+        AffinePhaseLattice* after) override
     {
-        // Entries are already formal; never copy caller coordinates into them.
+        auto conditional = dyn_cast<scf::IfOp>(branch.getOperation());
+        if (!conditional
+            || conditional->getParentOfType<qpu::CircuitOp>() != owner.circuit
+            || regionFrom || !regionTo
+            || *regionTo >= conditional->getNumRegions()) {
+            (void)owner.fail(
+                branch.getOperation(),
+                "unsupported affine region transfer; exits require joint "
+                "summary application");
+            return;
+        }
+        auto &region = conditional->getRegion(*regionTo);
+        if (region.empty() || !isSeededEntry(*after, region.front())) {
+            (void)owner.fail(conditional, "invalid affine formal entry");
+            return;
+        }
+        // A live caller edge must not modify the independently seeded entry.
     }
 
     LogicalResult visitOperation(
         Operation* operation,
         const AffinePhaseLattice &before,
-        AffinePhaseLattice*) override
+        AffinePhaseLattice* after) override
     {
         if (owner.circuitFailure) return failure();
         if (!before.isInitialized()) return success();
@@ -489,14 +511,15 @@ public:
                     operands,
                     before.getContext())))
                 return failure();
-            return publish(point, {}, {}, before.getContext());
+            return publish(after, {}, {}, before.getContext());
         }
-        bool quantum = isa<qpu::ReturnOp>(operation)
-                       || llvm::any_of(operation->getResultTypes(), isQubit)
+        if (isa<qpu::ReturnOp>(operation))
+            return publish(after, {}, {}, before.getContext());
+        bool quantum = llvm::any_of(operation->getResultTypes(), isQubit)
                        || !operands.empty();
         if (!quantum)
             return publish(
-                point,
+                after,
                 operation->getResults(),
                 {},
                 before.getContext());
@@ -506,7 +529,7 @@ public:
             operands);
         if (llvm::failed(values)) return failure();
         return publish(
-            point,
+            after,
             operation->getResults(),
             *values,
             before.getContext());
@@ -619,6 +642,7 @@ private:
         const auto* entry = getOrCreateFor<AffinePhaseLattice>(
             point,
             getProgramPointBefore(&block));
+        if (!entry->isInitialized()) return success();
         const auto &signature =
             formalSignatures.find(block.getParentOp())->second;
         AffineLaneTuple inputs, outputs;
@@ -630,7 +654,8 @@ private:
             return owner.fail(block.getParentOp(), "invalid arm summary");
         auto* state = getOrCreate<ArmSummaryState>(point);
         auto changed = state->join(*relation);
-        if (llvm::failed(changed)) return failure();
+        if (llvm::failed(changed))
+            return owner.fail(block.getParentOp(), "incompatible arm summary");
         propagateIfChanged(state, *changed);
         return success();
     }
@@ -638,13 +663,16 @@ private:
     LogicalResult transferIf(
         ProgramPoint* point,
         scf::IfOp operation,
-        const gf2::RelationSignature &scope,
-        AffinePhaseRelationRef context)
+        const AffinePhaseLattice &before,
+        AffinePhaseLattice* after)
     {
+        const auto &context = *before.getContext();
+        const auto &scope = context.getSignature();
         const auto &signature = formalSignatures.find(operation)->second;
+        bool actual = operation->getParentOp() == owner.circuit;
         std::optional<bool> condition;
         // Caller constants select applications, never reusable arm summaries.
-        if (operation->getParentOp() == owner.circuit) {
+        if (actual) {
             auto* lattice = getOrCreateFor<
                 mlir::dataflow::Lattice<mlir::dataflow::ConstantValue>>(
                 point,
@@ -659,7 +687,7 @@ private:
             if (region.empty()) continue;
             bool thenArm = &region == &operation.getThenRegion();
             if (condition && *condition != thenArm) continue;
-            if (operation->getParentOp() == owner.circuit) {
+            if (actual) {
                 auto* executable = getOrCreateFor<mlir::dataflow::Executable>(
                     point,
                     getProgramPointBefore(&region.front()));
@@ -670,18 +698,25 @@ private:
                 getProgramPointAfter(region.front().getTerminator()));
             if (!summary->getRelation()) return success();
             auto hull = joined.join(*summary->getRelation());
-            if (llvm::failed(hull)) return failure();
+            if (llvm::failed(hull))
+                return owner.fail(
+                    operation,
+                    "incompatible conditional summaries");
             joined = std::move(*hull);
         }
         if (operation.getElseRegion().empty() && (!condition || !*condition)) {
             auto hull = joined.join(gf2::GF2AffineRelation::top(signature));
-            if (llvm::failed(hull)) return failure();
+            if (llvm::failed(hull))
+                return owner.fail(
+                    operation,
+                    "incompatible conditional summaries");
             joined = std::move(*hull);
         }
         llvm::SmallVector<gf2::AffineExpr> incoming;
         const auto* formalEntry = getOrCreateFor<AffinePhaseLattice>(
             point,
             getProgramPointBefore(&operation.getThenRegion().front()));
+        if (!formalEntry->isInitialized()) return success();
         for (const auto &binding : formalEntry->getBindings()) {
             Value capture = binding.value;
             if (!isQubit(capture.getType())) continue;
@@ -707,36 +742,38 @@ private:
             if (!llvm::is_contained(outputs, symbol))
                 retained.push_back(symbol);
         // Keep all history; only these unused result coordinates are fresh.
-        auto caller = context->project(retained, {});
+        auto caller = context.project(retained, {});
         auto resultSignature = gf2::RelationSignature::create(
             scope.getEnvironment(),
             retained,
             outputs);
         if (llvm::failed(caller) || llvm::failed(resultSignature))
-            return failure();
+            return owner.fail(
+                operation,
+                "invalid conditional caller interface");
         auto application = joined.apply(incoming, *caller, *resultSignature);
         if (llvm::failed(application))
             return owner.fail(operation, "invalid conditional application");
         auto relation = gf2::GF2AffineRelation::fromEquations(
             scope,
             application->relation.getConstraints());
-        if (llvm::failed(relation)) return failure();
+        if (llvm::failed(relation))
+            return owner.fail(operation, "invalid conditional result relation");
         auto contextAfter = std::make_shared<const gf2::GF2AffineRelation>(
             std::move(*relation));
         return publish(
-            point,
+            after,
             operation.getResults(),
             values,
             std::move(contextAfter));
     }
 
     LogicalResult publish(
-        ProgramPoint* point,
+        AffinePhaseLattice* state,
         ValueRange outputs,
         llvm::ArrayRef<AffineQuantumValueState> values,
         AffinePhaseRelationRef context)
     {
-        auto* state = getOrCreate<AffinePhaseLattice>(point);
         auto changed = state->join(std::move(context), outputs, values);
         if (llvm::failed(changed))
             return owner.fail(
@@ -799,10 +836,10 @@ LogicalResult AffinePhaseAnalysis::analyze()
     solver->load<mlir::dataflow::SparseConstantPropagation>();
     auto* ownership =
         solver->load<mlir::quantum::dataflow::LinearUseAnalysis>();
-    if (failed(solver->initializeAndRun(circuit))) {
-        if (!circuitFailure) return fail(circuit, "dataflow solver failed");
-        return failure();
-    }
+    if (failed(solver->initializeAndRun(circuit)))
+        return fail(circuit, "dataflow solver failed");
+    // Entry and edge hooks return void and retain their failures here.
+    if (circuitFailure) return failure();
     if (ownership->hasViolations())
         return fail(
             ownership->getViolations().front()->getOwner(),

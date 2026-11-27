@@ -340,9 +340,13 @@ TEST_CASE("Affine Rz merge leaves a failed circuit unchanged")
     REQUIRE(analysis.getFailure());
     CHECK(mlir::isa<mlir::quantum::ZOp>(analysis.getFailure()->operation));
     CHECK_FALSE(analysis.getFailure()->reason.empty());
+    auto firstFailure = *analysis.getFailure();
+    CHECK(mlir::failed(analysis.analyze()));
     CHECK(
         mlir::failed(analysis.query(circuit.getBody().front().getArgument(0))));
     CHECK(mlir::failed(analysis.collectPhaseCandidates()));
+    CHECK(analysis.getFailure()->operation == firstFailure.operation);
+    CHECK(analysis.getFailure()->reason == firstFailure.reason);
     CHECK(diagnostics == 0);
     mlir::PassManager manager(&fixture.context);
     manager.addPass(mlir::quantum::createAffinePhaseMergePass());
@@ -390,9 +394,15 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
     Fixture fixture;
     bool knownTrue = false;
     bool independent = false;
+    bool nested = false;
     SUBCASE("Unknown guard joins both arms") {}
     SUBCASE("A constant guard selects the identity arm") { knownTrue = true; }
     SUBCASE("Arm-local H results are independent") { independent = true; }
+    SUBCASE("A caller-known guard does not specialize a nested formal summary")
+    {
+        knownTrue = true;
+        nested = true;
+    }
     auto condition = knownTrue ? "arith.constant true"
                                : "arith.cmpf ogt, %alpha, %beta : f64";
     auto alternate = independent ? R"mlir(
@@ -410,6 +420,15 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
                   + "scf.yield %a3, %b3 : !quantum.qubit<1>, "
                     "!quantum.qubit<1>\n"
             : "scf.yield %a, %b : !quantum.qubit<1>, !quantum.qubit<1>\n";
+    if (nested)
+        thenBody = R"mlir(
+        %inner:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+          scf.yield %a, %b : !quantum.qubit<1>, !quantum.qubit<1>
+        } else {
+          scf.yield %b, %a : !quantum.qubit<1>, !quantum.qubit<1>
+        }
+        scf.yield %inner#0, %inner#1 : !quantum.qubit<1>, !quantum.qubit<1>
+)mlir";
     std::string body = std::string("%cond = ") + condition + R"mlir(
       %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
       %out:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
@@ -435,6 +454,13 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
         checked(analysis.query(circuit.getBody().front().getArgument(0)))
             .front()
             .lanes;
+    auto conditional =
+        *circuit.getBody().front().getOps<mlir::scf::IfOp>().begin();
+    auto armValue = conditional.getElseRegion().front().front().getResult(0);
+    auto formal = checked(analysis.query(armValue)).front().lanes;
+    // Even a caller-dead arm keeps its independently seeded coordinates.
+    CHECK_FALSE(
+        formal.front()->getEnvironment() == inputs.front()->getEnvironment());
     auto outputParity = checked(
         candidates[0].predicates[0]->xorWith(*candidates[1].predicates[0]));
     auto inputParity = checked(inputs[0]->xorWith(*inputs[1]));
@@ -443,7 +469,8 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
         == (independent ? PredicateProof::NotProven : PredicateProof::Proven));
     CHECK(
         checked(relation.proveEqual(*candidates[0].predicates[0], *inputs[0]))
-        == (knownTrue ? PredicateProof::Proven : PredicateProof::NotProven));
+        == (knownTrue && !nested ? PredicateProof::Proven
+                                 : PredicateProof::NotProven));
     CHECK(
         checked(provePhasePredicatesEqual(candidates[0], candidates[1]))
         == PredicateProof::NotProven);

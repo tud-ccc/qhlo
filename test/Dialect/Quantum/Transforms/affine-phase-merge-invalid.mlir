@@ -90,3 +90,17 @@ module {
     }) : () -> ()
   }
 }
+
+// -----
+
+// Reject CFGs before the dense framework can process their edges.
+module {
+  qpu.module @test {
+    // expected-error @+1 {{execution requires a single straight-line block}}
+    "qpu.circuit"() <{sym_name = "unsupported_cfg", function_type = () -> ()}> ({
+      cf.br ^exit
+    ^exit:
+      "qpu.return"() : () -> ()
+    }) : () -> ()
+  }
+}
