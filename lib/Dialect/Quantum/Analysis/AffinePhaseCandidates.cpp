@@ -15,7 +15,7 @@ static bool validPhaseCandidate(const AffinePhaseCandidate &candidate)
         || candidate.predicates.empty())
         return false;
     if (!candidate.operation->getParentOfType<qpu::CircuitOp>()
-        || !isa<RzOp, TOp, TdgOp, SOp>(candidate.operation))
+        || !isa<RzOp, TOp, TdgOp, SOp, SdgOp>(candidate.operation))
         return false;
     if (candidate.predicates.size()
         != static_cast<size_t>(

@@ -51,10 +51,12 @@ module {
 
 // -----
 
-// Merge within each arm and after the join, retaining the if barrier.
+// Merge outer phases across the if, keeping each arm-local group separate.
 // CHECK-LABEL: sym_name = "branch_phases"
 // CHECK: ^bb0(%[[COND:.*]]: i1, %[[Q:.*]]: !quantum.qubit<1>, %[[THETA:.*]]: f64):
-// CHECK-NEXT: %[[BEFORE:.*]] = "quantum.Rz"(%[[Q]], %[[THETA]])
+// CHECK-NEXT: %[[SUM:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
+// CHECK-NEXT: %[[TOTAL:.*]] = arith.addf %[[SUM]], %[[THETA]] : f64
+// CHECK-NEXT: %[[BEFORE:.*]] = "quantum.Rz"(%[[Q]], %[[TOTAL]])
 // CHECK-NEXT: %[[OUT:.*]] = scf.if %[[COND]] -> (!quantum.qubit<1>) {
 // CHECK-NEXT: %[[THEN_ANGLE:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
 // CHECK-NEXT: %[[THEN_SUM:.*]] = arith.addf %[[THEN_ANGLE]], %[[THEN_ANGLE]] : f64
@@ -66,9 +68,7 @@ module {
 // CHECK-NEXT: %[[ELSE_RZ:.*]] = "quantum.Rz"(%[[BEFORE]], %[[ELSE_SUM]])
 // CHECK-NEXT: scf.yield %[[ELSE_RZ]] : !quantum.qubit<1>
 // CHECK-NEXT: }
-// CHECK-NEXT: %[[AFTER_SUM:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
-// CHECK-NEXT: %[[AFTER:.*]] = "quantum.Rz"(%[[OUT]], %[[AFTER_SUM]])
-// CHECK-NEXT: "qpu.return"(%[[AFTER]])
+// CHECK-NEXT: "qpu.return"(%[[OUT]])
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "branch_phases", function_type = (i1, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>)}> ({
@@ -199,6 +199,115 @@ module {
       %a = "quantum.Rz"(%q, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       %b = "quantum.Rz"(%a, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       "qpu.return"(%b) : (!quantum.qubit<1>) -> ()
+    }) : () -> ()
+  }
+}
+
+// -----
+
+// Based on Feynman if-simple. Both paths preserve the control parity.
+module {
+qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
+// CHECK-LABEL: sym_name = "if_preserves_control_parity"
+"qpu.circuit"() <{function_type = (i1, f64, f64) -> (), sym_name = "if_preserves_control_parity"}> ({
+^bb0(%cond: i1, %alpha: f64, %beta: f64):
+  // CHECK: ^bb0(%[[COND:.*]]: i1, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
+  // CHECK: %[[A:.*]] = "quantum.alloc"
+  %a = "quantum.alloc"() : () -> !quantum.qubit<1>
+  // CHECK: %[[B:.*]] = "quantum.alloc"
+  %b = "quantum.alloc"() : () -> !quantum.qubit<1>
+  // CHECK: %[[SUM:.*]] = arith.addf %[[ALPHA]], %[[BETA]] : f64
+  // CHECK-NEXT: %[[RZ:.*]] = "quantum.Rz"(%[[A]], %[[SUM]])
+  %a1 = "quantum.Rz"(%a, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+  // CHECK-NEXT: %[[IF:.*]]:2 = scf.if %[[COND]]
+  %out:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+    // CHECK-NEXT: %[[CXA:.*]], %[[CXB:.*]] = "quantum.CNOT"(%[[RZ]], %[[B]])
+    %a2, %b2 = "quantum.CNOT"(%a1, %b) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+    // CHECK-NEXT: scf.yield %[[CXA]], %[[CXB]]
+    scf.yield %a2, %b2 : !quantum.qubit<1>, !quantum.qubit<1>
+  } else {
+    // CHECK: scf.yield %[[RZ]], %[[B]]
+    scf.yield %a1, %b : !quantum.qubit<1>, !quantum.qubit<1>
+  }
+  // CHECK-NOT: "quantum.Rz"
+  %a3 = "quantum.Rz"(%out#0, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+  // CHECK: "quantum.deallocate"(%[[IF]]#0)
+  "quantum.deallocate"(%a3) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: "quantum.deallocate"(%[[IF]]#1)
+  "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
+  "qpu.return"() : () -> ()
+}) : () -> ()
+}
+}
+
+// -----
+
+// One changing arm prevents merging for an unknown guard.
+// CHECK-LABEL: sym_name = "changing_arm"
+// CHECK-COUNT-2: "quantum.Rz"
+// CHECK-NOT: "quantum.Rz"
+// CHECK: "qpu.return"
+module {
+  qpu.module @test {
+    "qpu.circuit"() <{sym_name = "changing_arm", function_type = (i1, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>)}> ({
+    ^bb0(%cond: i1, %q: !quantum.qubit<1>, %theta: f64):
+      %first = "quantum.Rz"(%q, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %out = scf.if %cond -> (!quantum.qubit<1>) {
+        %x = "quantum.X"(%first) : (!quantum.qubit<1>) -> !quantum.qubit<1>
+        scf.yield %x : !quantum.qubit<1>
+      } else {
+        scf.yield %first : !quantum.qubit<1>
+      }
+      %last = "quantum.Rz"(%out, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      "qpu.return"(%last) : (!quantum.qubit<1>) -> ()
+    }) : () -> ()
+  }
+}
+
+// -----
+
+// The selected angle is unavailable at the earlier gate.
+// CHECK-LABEL: sym_name = "conditional_angle"
+// CHECK-COUNT-2: "quantum.Rz"
+// CHECK-NOT: "quantum.Rz"
+// CHECK: "qpu.return"
+module {
+  qpu.module @test {
+    "qpu.circuit"() <{sym_name = "conditional_angle", function_type = (i1, !quantum.qubit<1>, f64, f64) -> (!quantum.qubit<1>)}> ({
+    ^bb0(%cond: i1, %q: !quantum.qubit<1>, %alpha: f64, %beta: f64):
+      %first = "quantum.Rz"(%q, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %out:2 = scf.if %cond -> (!quantum.qubit<1>, f64) {
+        scf.yield %first, %alpha : !quantum.qubit<1>, f64
+      } else {
+        scf.yield %first, %beta : !quantum.qubit<1>, f64
+      }
+      %last = "quantum.Rz"(%out#0, %out#1) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      "qpu.return"(%last) : (!quantum.qubit<1>) -> ()
+    }) : () -> ()
+  }
+}
+
+// -----
+
+// Non-unitary operations remain barriers even on an unrelated ancilla.
+// CHECK-LABEL: sym_name = "ancilla_barrier"
+// CHECK-COUNT-2: "quantum.Rz"
+// CHECK-NOT: "quantum.Rz"
+// CHECK: "qpu.return"
+module {
+  qpu.module @test {
+    "qpu.circuit"() <{sym_name = "ancilla_barrier", function_type = (i1, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>)}> ({
+    ^bb0(%cond: i1, %q: !quantum.qubit<1>, %theta: f64):
+      %first = "quantum.Rz"(%q, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %out = scf.if %cond -> (!quantum.qubit<1>) {
+        %ancilla = "quantum.alloc"() : () -> !quantum.qubit<1>
+        "quantum.deallocate"(%ancilla) : (!quantum.qubit<1>) -> ()
+        scf.yield %first : !quantum.qubit<1>
+      } else {
+        scf.yield %first : !quantum.qubit<1>
+      }
+      %last = "quantum.Rz"(%out, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      "qpu.return"(%last) : (!quantum.qubit<1>) -> ()
     }) : () -> ()
   }
 }

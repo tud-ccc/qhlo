@@ -42,8 +42,10 @@ std::unique_ptr<Pass> createScfToRVSDGPass();
 
 std::unique_ptr<Pass> createPhasePolynomialMergePass();
 
-/// Constructs the affine Rz merge pass.
+/// Constructs the affine phase merge pass (Rz by default).
 std::unique_ptr<Pass> createAffinePhaseMergePass();
+std::unique_ptr<Pass>
+createAffinePhaseMergePass(const AffinePhaseMergeOptions &options);
 
 std::unique_ptr<Pass> createVerifyLinearityPass();
 

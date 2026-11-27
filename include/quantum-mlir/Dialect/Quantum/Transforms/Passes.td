@@ -43,19 +43,19 @@ def PhasePolynomialMerge : Pass<"quantum-phase-poly-merge", "mlir::ModuleOp"> {
 }
 
 def AffinePhaseMerge : Pass<"quantum-affine-phase-merge", "mlir::ModuleOp"> {
-  let summary = "Merge Rz gates using straight-line affine phase analysis.";
+  let summary = "Merge Rz or native T phases using affine support analysis.";
 
   let description = [{
-    Analyze each qpu.circuit independently and merge Rz gates with equal
-    complete affine predicate tuples when their angles dominate the first gate.
-    Add angles with ordinary arith.addf in lexical order, following the dialect's
-    rotation canonicalization convention; use no fast-math flags or modular
-    reduction. Preserve complemented predicates and Rz scalar phases.
-    Native T/Tdg/S gates remain unchanged. Unsupported primitives and deferred
-    control-flow/calls fail before rewriting the affected circuit.
-    Use --debug-only=quantum-affine-phase-merge to print the original converged
-    predicates and counters before rewriting in builds with debug logging.
+    Merge gates with equal affine predicates within each qpu.circuit.
+    target=rz adds available angles in lexical order; target=t folds T/Tdg
+    exponents modulo eight into native gates. Both preserve scalar phase.
+    Groups stay in one block and may cross supported unitary scf.if operations.
   }];
+
+  let options = [
+    Option<"target", "target", "std::string", "\"rz\"",
+           "Phase family to optimize: rz or t">
+  ];
 
   let constructor = "mlir::quantum::createAffinePhaseMergePass()";
 

@@ -131,4 +131,10 @@ llvm::FailureOr<llvm::SmallVector<AffineSupportTuple>> SOp::inferAffineSupport(
     llvm::ArrayRef<AffineSupportTuple>)
 { return llvm::SmallVector<AffineSupportTuple>{operands.front()}; }
 
+llvm::FailureOr<llvm::SmallVector<AffineSupportTuple>>
+SdgOp::inferAffineSupport(
+    const gf2::SymbolEnvironment &,
+    llvm::ArrayRef<AffineSupportTuple> operands,
+    llvm::ArrayRef<AffineSupportTuple>)
+{ return llvm::SmallVector<AffineSupportTuple>{operands.front()}; }
 } // namespace mlir::quantum

@@ -1,42 +1,6 @@
 // RUN: quantum-opt --quantum-affine-phase-merge --quantum-verify-linearity --split-input-file %s | FileCheck %s
 
-// Region-crossing merges and loop summaries require later milestones.
-// Based on Feynman if-simple. Both paths preserve the control parity.
-module {
-qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "if_preserves_control_parity"
-"qpu.circuit"() <{function_type = (i1, f64, f64) -> (), sym_name = "if_preserves_control_parity"}> ({
-^bb0(%cond: i1, %alpha: f64, %beta: f64):
-  // CHECK: ^bb0(%[[COND:.*]]: i1, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
-  // CHECK: %[[A:.*]] = "quantum.alloc"
-  %a = "quantum.alloc"() : () -> !quantum.qubit<1>
-  // CHECK: %[[B:.*]] = "quantum.alloc"
-  %b = "quantum.alloc"() : () -> !quantum.qubit<1>
-  // CHECK: %[[SUM:.*]] = arith.addf %[[ALPHA]], %[[BETA]] : f64
-  // CHECK-NEXT: %[[RZ:.*]] = "quantum.Rz"(%[[A]], %[[SUM]])
-  %a1 = "quantum.Rz"(%a, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK-NEXT: %[[IF:.*]]:2 = scf.if %[[COND]]
-  %out:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
-    // CHECK-NEXT: %[[CXA:.*]], %[[CXB:.*]] = "quantum.CNOT"(%[[RZ]], %[[B]])
-    %a2, %b2 = "quantum.CNOT"(%a1, %b) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-    // CHECK-NEXT: scf.yield %[[CXA]], %[[CXB]]
-    scf.yield %a2, %b2 : !quantum.qubit<1>, !quantum.qubit<1>
-  } else {
-    // CHECK: scf.yield %[[RZ]], %[[B]]
-    scf.yield %a1, %b : !quantum.qubit<1>, !quantum.qubit<1>
-  }
-  // CHECK-NOT: "quantum.Rz"
-  %a3 = "quantum.Rz"(%out#0, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK: "quantum.deallocate"(%[[IF]]#0)
-  "quantum.deallocate"(%a3) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: "quantum.deallocate"(%[[IF]]#1)
-  "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
-  "qpu.return"() : () -> ()
-}) : () -> ()
-}
-}
-
-// -----
+// Loop summaries require a later milestone.
 
 // Based on Feynman loop-simple, loop-h and loop-null. Only outer phases merge.
 module {

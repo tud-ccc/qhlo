@@ -5,12 +5,11 @@
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/Transforms/Passes.h"
 
-#include <cmath>
-#include <complex>
 #include <doctest/doctest.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/raw_ostream.h>
 #include <memory>
+#include <mlir/Analysis/DataFlow/DeadCodeAnalysis.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/IR/BuiltinOps.h>
@@ -98,111 +97,6 @@ struct ObserveAnalysis : mlir::PassWrapper<
     std::vector<bool>* cached;
 };
 
-/// Small unitary oracle, independent of affine predicates and transfers.
-std::vector<std::complex<double>> unitary(mlir::qpu::CircuitOp circuit)
-{
-    auto &block = circuit.getBody().front();
-    llvm::DenseMap<mlir::Value, llvm::SmallVector<size_t>> wires;
-    llvm::DenseMap<mlir::Value, double> angles;
-    size_t width = 0, angle = 0;
-    const double samples[] = {0.37, -0.81, 1.13};
-    for (auto argument : block.getArguments()) {
-        if (auto type =
-                mlir::dyn_cast<mlir::quantum::QubitType>(argument.getType())) {
-            auto &lanes = wires[argument];
-            for (int64_t i = 0; i < type.getSize(); ++i)
-                lanes.push_back(width++);
-        } else {
-            REQUIRE(angle < 3);
-            angles[argument] = samples[angle++];
-        }
-    }
-    REQUIRE(width <= 3);
-    size_t dimension = size_t(1) << width;
-    std::vector<std::complex<double>> matrix(dimension * dimension);
-    for (size_t input = 0; input < dimension; ++input) {
-        std::vector<std::complex<double>> state(dimension);
-        state[input] = 1;
-        for (mlir::Operation &operation : block) {
-            if (auto add = mlir::dyn_cast<mlir::arith::AddFOp>(operation)) {
-                REQUIRE(angles.contains(add.getLhs()));
-                REQUIRE(angles.contains(add.getRhs()));
-                angles[add.getResult()] =
-                    angles.lookup(add.getLhs()) + angles.lookup(add.getRhs());
-            } else if (
-                auto split =
-                    mlir::dyn_cast<mlir::quantum::SplitOp>(operation)) {
-                auto incoming = wires.lookup(split.getInput());
-                size_t offset = 0;
-                for (auto result : split.getResult()) {
-                    size_t count =
-                        mlir::cast<mlir::quantum::QubitType>(result.getType())
-                            .getSize();
-                    wires[result] = llvm::SmallVector<size_t>(
-                        incoming.begin() + offset,
-                        incoming.begin() + offset + count);
-                    offset += count;
-                }
-            } else if (
-                auto merge =
-                    mlir::dyn_cast<mlir::quantum::MergeOp>(operation)) {
-                auto &lanes = wires[merge.getResult()];
-                lanes.clear();
-                for (auto operand : merge->getOperands())
-                    llvm::append_range(lanes, wires.lookup(operand));
-            } else if (
-                auto cnot = mlir::dyn_cast<mlir::quantum::CNOTOp>(operation)) {
-                auto control = wires.lookup(cnot.getInput());
-                auto target = wires.lookup(cnot.getTarget());
-                for (auto [c, t] : llvm::zip_equal(control, target))
-                    for (size_t basis = 0; basis < dimension; ++basis)
-                        if (((basis >> c) & 1) && !((basis >> t) & 1))
-                            std::swap(
-                                state[basis],
-                                state[basis ^ (size_t(1) << t)]);
-                wires[cnot.getControlOut()] = control;
-                wires[cnot.getTargetOut()] = target;
-            } else if (mlir::isa<mlir::qpu::ReturnOp>(operation)) {
-                llvm::SmallVector<size_t> outputs;
-                for (auto operand : operation.getOperands())
-                    llvm::append_range(outputs, wires.lookup(operand));
-                REQUIRE(outputs.size() == width);
-                for (size_t basis = 0; basis < dimension; ++basis) {
-                    size_t output = 0;
-                    for (auto [lane, wire] : llvm::enumerate(outputs))
-                        output |= ((basis >> wire) & 1) << lane;
-                    matrix[input * dimension + output] = state[basis];
-                }
-            } else {
-                REQUIRE(
-                    mlir::isa<mlir::quantum::HOp, mlir::quantum::RzOp>(
-                        operation));
-                auto lanes = wires.lookup(operation.getOperand(0));
-                for (size_t wire : lanes) {
-                    size_t bit = size_t(1) << wire;
-                    for (size_t basis = 0; basis < dimension; ++basis) {
-                        if (mlir::isa<mlir::quantum::RzOp>(operation)) {
-                            REQUIRE(angles.contains(operation.getOperand(1)));
-                            double theta =
-                                angles.lookup(operation.getOperand(1));
-                            state[basis] *= std::polar(
-                                1.0,
-                                theta * ((basis & bit) ? 0.5 : -0.5));
-                        } else if (!(basis & bit)) {
-                            auto &other = state[basis ^ bit];
-                            auto zero = state[basis], one = other;
-                            state[basis] = (zero + one) / std::sqrt(2.0);
-                            other = (zero - one) / std::sqrt(2.0);
-                        }
-                    }
-                }
-                wires[operation.getResult(0)] = lanes;
-            }
-        }
-    }
-    return matrix;
-}
-
 } // namespace
 
 TEST_CASE("Affine phase lookups borrow complete dense tuples")
@@ -217,6 +111,7 @@ TEST_CASE("Affine phase lookups borrow complete dense tuples")
     auto split =
         *circuit.getBody().front().getOps<mlir::quantum::SplitOp>().begin();
     AffinePhaseAnalysis analysis(circuit);
+    CHECK(analysis.getSolver() == nullptr);
     CHECK(analysis.getStateAfter(split) == nullptr);
     REQUIRE(mlir::succeeded(analysis.analyze()));
     auto &block = circuit.getBody().front();
@@ -345,6 +240,7 @@ TEST_CASE("Affine Rz merge leaves a failed circuit unchanged")
     CHECK_FALSE(analysis.getFailure()->reason.empty());
     auto firstFailure = *analysis.getFailure();
     CHECK(mlir::failed(analysis.analyze()));
+    CHECK(analysis.getSolver() == nullptr);
     CHECK(analysis.getEntryState(&circuit.getBody().front()) == nullptr);
     CHECK(mlir::failed(analysis.collectPhaseCandidates()));
     CHECK(analysis.getFailure()->operation == firstFailure.operation);
@@ -355,40 +251,6 @@ TEST_CASE("Affine Rz merge leaves a failed circuit unchanged")
     CHECK(mlir::failed(manager.run(*module)));
     CHECK(diagnostics > 0);
     CHECK(print(*module) == before);
-}
-
-TEST_CASE(
-    "Affine Rz merge preserves amplitudes and scalar phase through wire "
-    "exchange")
-{
-    Fixture fixture;
-    auto module = fixture.circuit(R"(
-      %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-      %h = "quantum.H"(%a) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-      %r0 = "quantum.Rz"(%b, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-      %c0, %t0 = "quantum.CNOT"(%h, %r0) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-      %c1, %t1 = "quantum.CNOT"(%t0, %c0) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-      %c2, %t2 = "quantum.CNOT"(%t1, %c1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-      %r1 = "quantum.Rz"(%c2, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-      %r = "quantum.merge"(%r1, %t2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
-      "qpu.return"(%r) : (!quantum.qubit<2>) -> ()
-    )");
-    auto circuit = firstCircuit(*module);
-    auto expected = unitary(circuit);
-    mlir::PassManager manager(&fixture.context);
-    manager.addPass(mlir::quantum::createAffinePhaseMergePass());
-    REQUIRE(mlir::succeeded(manager.run(*module)));
-    REQUIRE(mlir::succeeded(mlir::verify(*module)));
-    CHECK(
-        llvm::range_size(
-            circuit.getBody().front().getOps<mlir::quantum::RzOp>())
-        == 1);
-    auto actual = unitary(circuit);
-    REQUIRE(actual.size() == expected.size());
-    bool equal = true;
-    for (size_t i = 0; i < expected.size(); ++i)
-        equal &= std::abs(expected[i] - actual[i]) < 1e-12;
-    CHECK(equal);
 }
 
 TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
@@ -461,6 +323,19 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
     auto inputs = entry->lookup(block.getArgument(0))->lanes;
     auto conditional =
         *circuit.getBody().front().getOps<mlir::scf::IfOp>().begin();
+    for (auto [index, region] : llvm::enumerate(conditional->getRegions())) {
+        auto* formalEntry = analysis.getEntryState(&region.front());
+        REQUIRE(formalEntry);
+        CHECK(formalEntry->getContext()->isTop());
+        auto* end = analysis.getStateAfter(region.front().getTerminator());
+        REQUIRE(end);
+        CHECK(end->isInitialized());
+        auto* executable =
+            analysis.getSolver()->lookupState<mlir::dataflow::Executable>(
+                formalEntry->getAnchor());
+        REQUIRE(executable);
+        CHECK(executable->isLive() == (index == 0 ? !knownFalse : !knownTrue));
+    }
     auto armValue = conditional.getElseRegion().front().front().getResult(0);
     auto* formalState = analysis.getStateAfter(armValue.getDefiningOp());
     REQUIRE(formalState);

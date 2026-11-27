@@ -104,3 +104,21 @@ module {
     }) : () -> ()
   }
 }
+
+// -----
+
+// RegionBranchOpInterface alone does not make loops eligible.
+module {
+  qpu.module @test {
+    "qpu.circuit"() <{sym_name = "unsupported_while", function_type = () -> ()}> ({
+      // expected-error @+1 {{region or CFG structure requires summary support}}
+      scf.while : () -> () {
+        %false = arith.constant false
+        scf.condition(%false)
+      } do {
+        scf.yield
+      }
+      "qpu.return"() : () -> ()
+    }) : () -> ()
+  }
+}

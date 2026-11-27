@@ -11,6 +11,7 @@ include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.td"
+include "quantum-mlir/Dialect/Quantum/Interfaces/NativePhaseOpInterface.td"
 include "mlir/Interfaces/CastInterfaces.td"
 include "mlir/Interfaces/ControlFlowInterfaces.td"
 include "mlir/IR/SymbolInterfaces.td"
@@ -484,6 +485,7 @@ def Quantum_SOp : PrimitiveGate_Op<
   "S",
   [
     DeclareOpInterfaceMethods<InferAffineSupportInterface>,
+    DeclareOpInterfaceMethods<NativePhaseOpInterface>,
     Unitary,
     AdjointTo<"SdgOp">,
     NoMemoryEffect,
@@ -521,6 +523,7 @@ def Quantum_TOp : PrimitiveGate_Op<
   "T",
   [
     DeclareOpInterfaceMethods<InferAffineSupportInterface>,
+    DeclareOpInterfaceMethods<NativePhaseOpInterface>,
     Unitary,
     AdjointTo<"TdgOp">,
     NoMemoryEffect,
@@ -539,6 +542,8 @@ def Quantum_TOp : PrimitiveGate_Op<
 def Quantum_SdgOp : PrimitiveGate_Op<
   "Sdg",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
+    DeclareOpInterfaceMethods<NativePhaseOpInterface>,
     Unitary,
     AdjointTo<"SOp">,
     NoMemoryEffect,
@@ -558,6 +563,7 @@ def Quantum_TdgOp : PrimitiveGate_Op<
   "Tdg",
   [
     DeclareOpInterfaceMethods<InferAffineSupportInterface>,
+    DeclareOpInterfaceMethods<NativePhaseOpInterface>,
     Unitary,
     AdjointTo<"TOp">,
     NoMemoryEffect,

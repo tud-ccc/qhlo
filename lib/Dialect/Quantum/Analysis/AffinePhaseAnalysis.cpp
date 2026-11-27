@@ -144,7 +144,8 @@ LogicalResult AffinePhaseAnalysis::checkOperation(Operation* operation)
             RzOp,
             TOp,
             TdgOp,
-            SOp>(operation)) {
+            SOp,
+            SdgOp>(operation)) {
         if (!isa<InferAffineSupportInterface>(operation))
             return fail(
                 operation,
@@ -848,7 +849,7 @@ AffinePhaseAnalysis::collectPhaseCandidates()
     if (failed(analyze())) return failure();
     llvm::SmallVector<AffinePhaseCandidate> candidates;
     circuit.walk<WalkOrder::PreOrder>([&](Operation* operation) {
-        if (!isa<RzOp, TOp, TdgOp, SOp>(operation)) return;
+        if (!isa<RzOp, TOp, TdgOp, SOp, SdgOp>(operation)) return;
         auto* block = operation->getBlock();
         auto* live = solver->lookupState<mlir::dataflow::Executable>(
             solver->getProgramPointBefore(block));

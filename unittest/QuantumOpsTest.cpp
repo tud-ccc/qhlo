@@ -5,6 +5,8 @@
 
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 
+#include "quantum-mlir/Dialect/Quantum/Interfaces/NativePhaseOpInterface.h"
+
 #include <doctest/doctest.h>
 #include <llvm/ADT/SmallVector.h>
 #include <mlir/IR/BuiltinOps.h>
@@ -89,4 +91,45 @@ TEST_CASE("Adjoint metadata names the declared reciprocal operation")
     CHECK(
         mlir::quantum::SdgOp::getAdjointOperationName()
         == mlir::quantum::SOp::getOperationName());
+}
+
+TEST_CASE("Native phase construction normalizes exponents on registers")
+{
+    mlir::MLIRContext context;
+    context.loadDialect<mlir::quantum::QuantumDialect>();
+    mlir::OpBuilder builder(&context);
+    auto loc = builder.getUnknownLoc();
+    mlir::OwningOpRef<mlir::ModuleOp> module = mlir::ModuleOp::create(loc);
+    builder.setInsertionPointToEnd(module->getBody());
+    mlir::Value qubits = mlir::quantum::AllocOp::create(
+        builder,
+        loc,
+        mlir::quantum::QubitType::get(&context, 3));
+    auto size = module->getBody()->getOperations().size();
+    for (unsigned exponent : {0u, 8u})
+        CHECK(
+            mlir::quantum::createNativePhase(
+                builder,
+                loc,
+                qubits,
+                llvm::APInt(4, exponent))
+            == qubits);
+    CHECK(module->getBody()->getOperations().size() == size);
+
+    for (unsigned exponent : {1u, 2u, 6u, 7u}) {
+        auto result = mlir::quantum::createNativePhase(
+            builder,
+            loc,
+            qubits,
+            llvm::APInt(4, exponent + 8));
+        auto phase = mlir::dyn_cast<mlir::quantum::NativePhaseOpInterface>(
+            result.getDefiningOp());
+        REQUIRE(phase);
+        CHECK(phase.getExponent().getBitWidth() == 3);
+        CHECK(phase.getExponent() == exponent);
+        CHECK(result.getType() == qubits.getType());
+        qubits = result;
+    }
+    mlir::quantum::DeallocateOp::create(builder, loc, qubits);
+    CHECK(mlir::succeeded(mlir::verify(*module)));
 }

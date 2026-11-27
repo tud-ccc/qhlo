@@ -65,6 +65,9 @@ public:
     /// diagnostics.
     const std::optional<AffinePhaseFailure> &getFailure() const
     { return circuitFailure; }
+    /// Read-only framework access; null until analysis succeeds.
+    const DataFlowSolver* getSolver() const
+    { return completed && !circuitFailure ? solver.get() : nullptr; }
     /// Borrowed framework states; null before success or outside this circuit.
     /// The IR must remain fixed for the lifetime of the analysis.
     const AffinePhaseLattice* getStateAfter(Operation* operation) const;

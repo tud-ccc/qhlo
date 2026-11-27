@@ -1,3 +1,4 @@
 mlir_gen_iface(Quantum InferRegisterRangesInterface op)
 mlir_gen_iface(Quantum InferPhasePolynomialInterface op)
 mlir_gen_iface(Quantum InferAffineSupportInterface op)
+mlir_gen_iface(Quantum NativePhaseOpInterface op)

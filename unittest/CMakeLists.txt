@@ -11,6 +11,7 @@ add_executable(quantum-mlir-tests
   AffinePhaseAnalysisTest.cpp
   AffinePhaseAnalysisStateTest.cpp
   AffinePhaseAnalysisStorageTest.cpp
+  AffinePhaseMergeTest.cpp
   AffineExprTest.cpp
   GF2AffineRelationTest.cpp
   GF2BackendTest.cpp
