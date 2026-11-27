@@ -6,6 +6,7 @@
 
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
 
+#include <cassert>
 #include <limits>
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/STLExtras.h>
@@ -73,7 +74,29 @@ static llvm::FailureOr<size_t> quantumWidth(Type type)
     return llvm::failure();
 }
 
-llvm::FailureOr<ChangeResult> PhaseTupleState::join(
+void AffinePhaseLattice::prepareBindings(
+    llvm::ArrayRef<AffineQuantumValueState> bindings)
+{
+    assert(
+        !context && values.empty()
+        && "Bindings are prepared once before solving");
+    values.assign(bindings.begin(), bindings.end());
+}
+
+ChangeResult AffinePhaseLattice::join(const AbstractDenseLattice &incoming)
+{
+    const auto &other = static_cast<const AffinePhaseLattice &>(incoming);
+    if (!other.isInitialized()) return ChangeResult::NoChange;
+    llvm::SmallVector<Value> outputs;
+    for (const auto &value : other.values) outputs.push_back(value.value);
+    auto changed = join(other.context, outputs, other.values);
+    assert(
+        llvm::succeeded(changed)
+        && "Dense joins require aligned bindings and signatures");
+    return *changed;
+}
+
+llvm::FailureOr<ChangeResult> AffinePhaseLattice::join(
     AffinePhaseRelationRef incoming,
     ValueRange outputs,
     llvm::ArrayRef<AffineQuantumValueState> incomingValues)
@@ -96,6 +119,16 @@ llvm::FailureOr<ChangeResult> PhaseTupleState::join(
     }
     if (index != incomingValues.size()) return llvm::failure();
     if (!context) {
+        // Setup may reserve only the results declared fresh by the interface.
+        for (const auto &prepared : values) {
+            auto binding =
+                llvm::find_if(incomingValues, [&](const auto &value) {
+                    return value.value == prepared.value;
+                });
+            if (binding == incomingValues.end()
+                || binding->lanes != prepared.lanes)
+                return llvm::failure();
+        }
         values.assign(incomingValues.begin(), incomingValues.end());
         context = std::move(incoming);
         return ChangeResult::Change;
@@ -109,15 +142,16 @@ llvm::FailureOr<ChangeResult> PhaseTupleState::join(
     return joinRelation(context, *incoming);
 }
 
-const AffineQuantumValueState* PhaseTupleState::lookup(Value value) const
+const AffineQuantumValueState* AffinePhaseLattice::lookup(Value value) const
 {
+    if (!context) return nullptr;
     auto found = llvm::find_if(values, [&](const auto &state) {
         return state.value == value;
     });
     return found == values.end() ? nullptr : &*found;
 }
 
-void PhaseTupleState::print(llvm::raw_ostream &stream) const
+void AffinePhaseLattice::print(llvm::raw_ostream &stream) const
 {
     if (!context)
         stream << "uninitialized";

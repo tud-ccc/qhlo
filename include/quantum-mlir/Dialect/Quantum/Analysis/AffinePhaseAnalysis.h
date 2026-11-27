@@ -122,31 +122,34 @@ public:
     const gf2::SymbolEnvironment &getEnvironment() const { return environment; }
 
 private:
-    struct FreshLaneRecord {
-        AffineLaneTuple lanes;
-        /// Symbols in lane order, for stable printing.
-        llvm::SmallVector<size_t> symbols;
-    };
     friend class AffinePhaseDataFlow;
-    const PhaseTupleState* lookupTuple(Value value) const;
+    const AffinePhaseLattice* lookupTuple(Value value) const;
     LogicalResult fail(Operation* operation, std::string reason);
-    /// Validates operands and dispatches a complete tuple transfer.
+    /// Validates operands and infers a complete tuple transfer.
     llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
     transferOperation(
         Operation* operation,
         llvm::ArrayRef<AffineLaneTuple> operands);
     LogicalResult checkOperation(Operation* operation);
-    LogicalResult validateLaneOperands(
+    llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
+    inferPrimitiveSupport(
         Operation* operation,
+        const gf2::SymbolEnvironment &scope,
         llvm::ArrayRef<AffineLaneTuple> operands);
 
-    /// Gets stable symbols for an entry, allocation, or H result.
-    AffineLaneTuple getOrCreateFreshLanes(Value value);
+    LogicalResult prepareBlock(
+        Block &block,
+        ValueRange inputs,
+        gf2::SymbolEnvironment &scope);
+    AffineLaneTuple freshLanes(
+        const AffinePhaseLattice &state,
+        gf2::SymbolEnvironment &scope,
+        Value value);
+    AffineLaneTuple getPreparedLanes(Value value);
 
     qpu::CircuitOp circuit;
     gf2::SymbolEnvironment environment;
     AffinePhaseAnalysisStorage storage;
-    llvm::DenseMap<Value, FreshLaneRecord> freshLanes;
     std::unique_ptr<DataFlowSolver> solver;
     std::optional<AffinePhaseFailure> circuitFailure;
     bool completed = false;

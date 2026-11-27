@@ -8,6 +8,7 @@
 #include <cassert>
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/STLExtras.h>
+#include <mlir/Dialect/SCF/IR/SCF.h>
 
 namespace mlir::quantum {
 
@@ -93,9 +94,18 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
         }
     // Name symbols by IR origin, independently of query order.
     for (Value value : quantumValues) {
-        auto record = freshLanes.find(value);
-        if (record == freshLanes.end()) continue;
-        for (auto [lane, symbol] : llvm::enumerate(record->second.symbols)) {
+        auto* producer = value.getDefiningOp();
+        if (producer && !isa<AllocOp, HOp, scf::IfOp>(producer)) continue;
+        auto* state = lookupTuple(value);
+        for (auto [lane, predicate] :
+             llvm::enumerate(state->lookup(value)->lanes)) {
+            size_t symbol = 0;
+            while (symbol < getEnvironment().getNumSymbols()
+                   && !*predicate->getCoefficient(symbol))
+                ++symbol;
+            assert(
+                symbol < getEnvironment().getNumSymbols()
+                && "Origin is a variable");
             stream << "  symbol s" << symbols.size() << " = "
                    << names.lookup(value) << "[" << lane << "] (";
             if (auto* operation = value.getDefiningOp())
@@ -142,7 +152,7 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
     stream << "  stats visits=" << statistics.visits
            << " state-changes=" << statistics.stateChanges
            << " lookups=" << statistics.lookups
-           << " symbols=" << environment.getNumSymbols()
+           << " symbols=" << getEnvironment().getNumSymbols()
            << " expressions=" << storage.getStatistics().uniqueExpressions
            << " candidates=" << candidates.size()
            << " predicate-refs=" << references

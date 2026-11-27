@@ -10,7 +10,7 @@
 
 #include <cstddef>
 #include <memory>
-#include <mlir/Analysis/DataFlowFramework.h>
+#include <mlir/Analysis/DataFlow/DenseAnalysis.h>
 #include <mlir/IR/TypeRange.h>
 #include <mlir/IR/Value.h>
 
@@ -37,10 +37,16 @@ llvm::FailureOr<gf2::GF2AffineRelation> alignAffinePhaseRelation(
 using AffinePhaseRelationRef = std::shared_ptr<const gf2::GF2AffineRelation>;
 
 /// Atomic producer tuple under an immutable joint relation.
-class PhaseTupleState : public AnalysisState {
+class AffinePhaseLattice : public mlir::dataflow::AbstractDenseLattice {
 public:
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(PhaseTupleState)
-    using AnalysisState::AnalysisState;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(AffinePhaseLattice)
+    using AbstractDenseLattice::AbstractDenseLattice;
+
+    /// Reserved bindings are metadata until the relation is initialized.
+    llvm::ArrayRef<AffineQuantumValueState> getBindings() const
+    { return values; }
+    void prepareBindings(llvm::ArrayRef<AffineQuantumValueState> bindings);
+    ChangeResult join(const AbstractDenseLattice &incoming) override;
 
     bool isInitialized() const { return bool(context); }
     const AffinePhaseRelationRef &getContext() const { return context; }

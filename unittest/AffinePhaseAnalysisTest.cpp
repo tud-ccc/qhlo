@@ -2,7 +2,6 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseAnalysis.h"
 
-#include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseRegionInterfaces.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/Transforms/Passes.h"
 
@@ -13,6 +12,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <memory>
 #include <mlir/Dialect/Arith/IR/Arith.h>
+#include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/Verifier.h>
@@ -385,60 +385,6 @@ TEST_CASE(
     CHECK(equal);
 }
 
-TEST_CASE("Affine if interfaces retain captures and complete typed edge order")
-{
-    Fixture fixture;
-    auto module = fixture.circuit(R"(
-      %cond = arith.cmpf olt, %alpha, %beta : f64
-      %r:3 = scf.if %cond -> (!quantum.qubit<1>, f64, !quantum.qubit<1>) {
-        %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-        scf.yield %a, %alpha, %b : !quantum.qubit<1>, f64, !quantum.qubit<1>
-      } else {
-        %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-        scf.yield %b, %beta, %a : !quantum.qubit<1>, f64, !quantum.qubit<1>
-      }
-      %out = "quantum.merge"(%r#0, %r#2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
-      "qpu.return"(%out) : (!quantum.qubit<2>) -> ()
-    )");
-    auto &block = firstCircuit(*module).getBody().front();
-    auto conditional = *block.getOps<mlir::scf::IfOp>().begin();
-    auto interface =
-        checked(mlir::quantum::AffinePhaseIfInterface::create(conditional));
-    CHECK(interface.getInputs().front() == conditional.getCondition());
-    CHECK(
-        interface.getCaptures()
-        == llvm::ArrayRef<mlir::Value>(
-            {block.getArgument(0),
-             block.getArgument(1),
-             block.getArgument(2)}));
-    REQUIRE(interface.getArms().size() == 2);
-    CHECK_FALSE(interface.getParentEdge());
-    for (const auto &arm : interface.getArms()) {
-        CHECK(arm.entry.getSourcePorts() == llvm::ArrayRef<size_t>({1, 2, 3}));
-        CHECK(arm.entry.getSourceLanes() == llvm::ArrayRef<size_t>({0, 1}));
-        CHECK(arm.exit.getSourcePorts() == llvm::ArrayRef<size_t>({0, 1, 2}));
-        CHECK(arm.exit.getSourceLanes() == llvm::ArrayRef<size_t>({0, 1}));
-    }
-    auto empty = fixture.circuit(R"(
-      %cond = arith.cmpf olt, %alpha, %beta : f64
-      scf.if %cond {
-        %sum = arith.addf %alpha, %beta : f64
-        scf.yield
-      }
-      "qpu.return"(%q) : (!quantum.qubit<2>) -> ()
-    )");
-    auto noElse = *firstCircuit(*empty)
-                       .getBody()
-                       .front()
-                       .getOps<mlir::scf::IfOp>()
-                       .begin();
-    auto optional =
-        checked(mlir::quantum::AffinePhaseIfInterface::create(noElse));
-    CHECK(optional.getArms().size() == 1);
-    REQUIRE(optional.getParentEdge());
-    CHECK(optional.getParentEdge()->getSourcePorts().empty());
-}
-
 TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
 {
     Fixture fixture;
@@ -502,4 +448,43 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
         checked(provePhasePredicatesEqual(candidates[0], candidates[1]))
         == PredicateProof::NotProven);
     CHECK(print(circuit) == original);
+}
+
+TEST_CASE("Affine support interfaces preserve fresh origins and joint outputs")
+{
+    Fixture fixture;
+    auto module = fixture.circuit(R"mlir(
+      %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+      %h = "quantum.H"(%a) : (!quantum.qubit<1>) -> !quantum.qubit<1>
+      %c, %t = "quantum.CNOT"(%h, %b) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+      %r = "quantum.merge"(%c, %t) : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
+      "qpu.return"(%r) : (!quantum.qubit<2>) -> ()
+    )mlir");
+    auto &block = firstCircuit(*module).getBody().front();
+    auto h = mlir::cast<mlir::quantum::InferAffineSupportInterface>(
+        (*block.getOps<mlir::quantum::HOp>().begin()).getOperation());
+    auto cnot = mlir::cast<mlir::quantum::InferAffineSupportInterface>(
+        (*block.getOps<mlir::quantum::CNOTOp>().begin()).getOperation());
+    CHECK(h.getFreshQuantumResultIndices() == llvm::ArrayRef<unsigned>({0}));
+    CHECK(cnot.getFreshQuantumResultIndices().empty());
+    mlir::quantum::gf2::SymbolEnvironment environment;
+    for (unsigned i = 0; i < 3; ++i) environment.addSymbol();
+    auto a = checked(mlir::quantum::gf2::AffineExpr::variable(environment, 0));
+    auto b = checked(mlir::quantum::gf2::AffineExpr::variable(environment, 1));
+    auto fresh =
+        checked(mlir::quantum::gf2::AffineExpr::variable(environment, 2));
+    auto first = checked(h.inferAffineSupport(environment, {{a}}, {{fresh}}));
+    auto repeated =
+        checked(h.inferAffineSupport(environment, {{a}}, {{fresh}}));
+    REQUIRE(first.size() == 1);
+    CHECK(first == repeated);
+    CHECK(first[0] == mlir::quantum::AffineSupportTuple{fresh});
+    auto pair =
+        checked(cnot.inferAffineSupport(environment, {first[0], {b}}, {}));
+    REQUIRE(pair.size() == 2);
+    CHECK(pair[0] == first[0]);
+    CHECK(
+        pair[1]
+        == mlir::quantum::AffineSupportTuple{checked(fresh.xorWith(b))});
+    CHECK(environment.getNumSymbols() == 3);
 }

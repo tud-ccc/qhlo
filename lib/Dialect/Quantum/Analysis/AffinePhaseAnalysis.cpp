@@ -4,19 +4,20 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseAnalysis.h"
 
-#include "quantum-mlir/Dialect/Quantum/Analysis/AffinePhaseRegionInterfaces.h"
 #include "quantum-mlir/Dialect/Quantum/Analysis/LinearUseAnalysis.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
+#include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.h"
 
 #include <algorithm>
 #include <cassert>
 #include <llvm/ADT/STLExtras.h>
-#include <llvm/ADT/STLFunctionalExtras.h>
-#include <llvm/ADT/TypeSwitch.h>
+#include <llvm/ADT/SetVector.h>
 #include <mlir/Analysis/DataFlow/ConstantPropagationAnalysis.h>
 #include <mlir/Analysis/DataFlow/DeadCodeAnalysis.h>
+#include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/Interfaces/CallInterfaces.h>
 #include <mlir/Interfaces/SideEffectInterfaces.h>
+#include <mlir/Transforms/RegionUtils.h>
 #include <optional>
 #include <utility>
 
@@ -34,189 +35,92 @@ static bool isQubit(Type type)
 static bool isBoundaryType(Type type)
 { return isQubit(type) || isClassicalScalar(type); }
 
-namespace {
-
-/// Dispatches a primitive to its typed visitor overload.
-template<typename Visitor>
-auto dispatchPrimitive(Operation* operation, Visitor &&visitor)
+/// Fresh declarations use full result indices, including classical ports.
+static llvm::FailureOr<llvm::SmallVector<unsigned>>
+freshResultIndices(Operation* op)
 {
-    using Result = decltype(visitor.visit(operation));
-    if (!operation) return visitor.visit(operation);
-    return llvm::TypeSwitch<Operation*, Result>(operation)
-        .template Case<
-            AllocOp,
-            SplitOp,
-            MergeOp,
-            DeallocateOp,
-            qpu::ReturnOp,
-            XOp,
-            CNOTOp,
-            SWAPOp,
-            HOp,
-            RzOp,
-            TOp,
-            TdgOp,
-            SOp>([&](auto op) { return visitor.visit(op); })
-        .Default([&](Operation* op) { return visitor.visit(op); });
+    llvm::SmallVector<unsigned> indices;
+    if (isa<scf::IfOp>(op)) {
+        for (auto [index, value] : llvm::enumerate(op->getResults()))
+            if (isQubit(value.getType())) indices.push_back(index);
+    } else if (auto interface = dyn_cast<InferAffineSupportInterface>(op))
+        indices = interface.getFreshQuantumResultIndices();
+    for (auto [index, result] : llvm::enumerate(indices))
+        if (result >= op->getNumResults()
+            || !isQubit(op->getResult(result).getType())
+            || (index && indices[index - 1] >= result))
+            return llvm::failure();
+    return indices;
 }
 
-struct PrimitiveSupport {
-    llvm::function_ref<LogicalResult(Operation*, std::string)> fail;
-
-    template<typename Op>
-    LogicalResult visit(Op) const
-    { return success(); }
-
-    LogicalResult visit(Operation* op) const
-    {
-        if (!op) return fail(nullptr, "missing operation");
-        if (isa<qpu::CircuitOp, qpu::QPUModuleOp>(op))
-            return fail(op, "nested circuit ownership is analyzed separately");
-        if (isa<GateOp, GateCallOp, ReturnOp, CallOpInterface>(op))
-            return fail(
-                op,
-                "gate definitions, calls, and returns require summary support");
-        auto dialect = op->getName().getDialectNamespace();
-        if (dialect == "quantum" || dialect == "qpu")
-            return fail(
-                op,
-                "quantum primitive or effect is outside the eligible set");
-        if (op->getNumRegions() || op->getNumSuccessors()
-            || op->hasTrait<OpTrait::IsTerminator>())
-            return fail(op, "region or CFG structure requires summary support");
-        if (!llvm::all_of(op->getOperandTypes(), isClassicalScalar)
-            || !llvm::all_of(op->getResultTypes(), isClassicalScalar))
-            return fail(
-                op,
-                "classical operation has unsupported operand/result types");
-        if (!isPure(op))
-            return fail(
-                op,
-                "classical operation is not provably pure and speculatable");
-        return success();
-    }
-};
-
-/// Transfers checked lane tuples using supplied storage and freshness.
-///
-/// @pre Operand tuples match the operation's quantum operands and scope.
-/// @post All result lanes are returned together.
-struct LaneTransfer {
-    using Values = llvm::SmallVector<AffineQuantumValueState>;
-    using Result = llvm::FailureOr<Values>;
-
-    const gf2::SymbolEnvironment &environment;
-    AffinePhaseAnalysisStorage &storage;
-    llvm::function_ref<AffineLaneTuple(Value)> freshLanes;
-    llvm::ArrayRef<AffineLaneTuple> operands;
-
-    Result fresh(Value value) const
-    {
-        return Values{
-            {value, freshLanes(value)}
-        };
-    }
-
-    Result forward(Value value) const
-    {
-        return Values{
-            {value, operands.front()}
-        };
-    }
-
-    Result visit(AllocOp op) const { return fresh(op.getResult()); }
-    Result visit(HOp op) const { return fresh(op.getResult()); }
-
-    Result visit(SplitOp op) const
-    {
-        Values values;
-        size_t offset = 0;
-        for (auto value : op.getResult()) {
-            size_t width =
-                static_cast<size_t>(cast<QubitType>(value.getType()).getSize());
-            auto slice = llvm::ArrayRef<AffineExprRef>(operands.front())
-                             .slice(offset, width);
-            values.push_back(
-                {value, AffineLaneTuple(slice.begin(), slice.end())});
-            offset += width;
-        }
-        return values;
-    }
-
-    Result visit(MergeOp op) const
-    {
-        AffineLaneTuple lanes;
-        for (const auto &operand : operands) llvm::append_range(lanes, operand);
-        return Values{
-            {op.getResult(), std::move(lanes)}
-        };
-    }
-
-    Result visit(XOp op) const
-    {
-        AffineLaneTuple lanes;
-        auto one = gf2::AffineExpr::one(environment);
-        for (const auto &input : operands.front()) {
-            auto expression = input->xorWith(one);
-            assert(
-                llvm::succeeded(expression) && "Operand scopes were validated");
-            lanes.push_back(storage.intern(*expression));
-        }
-        return Values{
-            {op.getResult(), std::move(lanes)}
-        };
-    }
-
-    Result visit(CNOTOp op) const
-    {
-        AffineLaneTuple targets;
-        for (size_t lane = 0; lane < operands[0].size(); ++lane) {
-            auto expression = operands[1][lane]->xorWith(*operands[0][lane]);
-            assert(
-                llvm::succeeded(expression) && "Operand scopes were validated");
-            targets.push_back(storage.intern(*expression));
-        }
-        return Values{
-            {op.getControlOut(),        operands[0]},
-            { op.getTargetOut(), std::move(targets)}
-        };
-    }
-
-    Result visit(SWAPOp op) const
-    {
-        return Values{
-            {op.getResultLhs(), operands[1]},
-            {op.getResultRhs(), operands[0]}
-        };
-    }
-
-    Result visit(RzOp op) const { return forward(op.getResult()); }
-    Result visit(TOp op) const { return forward(op.getResult()); }
-    Result visit(TdgOp op) const { return forward(op.getResult()); }
-    Result visit(SOp op) const { return forward(op.getResult()); }
-    Result visit(DeallocateOp) const { return Values{}; }
-    Result visit(qpu::ReturnOp) const { return Values{}; }
-    Result visit(Operation*) const { return llvm::failure(); }
-};
-
-} // namespace
-
-AffineLaneTuple AffinePhaseAnalysis::getOrCreateFreshLanes(Value value)
+AffineLaneTuple AffinePhaseAnalysis::freshLanes(
+    const AffinePhaseLattice &state,
+    gf2::SymbolEnvironment &scope,
+    Value value)
 {
-    auto found = freshLanes.find(value);
-    if (found != freshLanes.end()) return found->second.lanes;
-    FreshLaneRecord record;
-    auto width = cast<QubitType>(value.getType()).getSize();
-    for (int64_t lane = 0; lane < width; ++lane) {
-        auto symbol = environment.addSymbol();
-        record.symbols.push_back(symbol);
-        auto expression = gf2::AffineExpr::variable(environment, symbol);
-        assert(llvm::succeeded(expression) && "Newly appended symbol is valid");
-        record.lanes.push_back(storage.intern(*expression));
+    for (const auto &binding : state.getBindings())
+        if (binding.value == value) return binding.lanes;
+    AffineLaneTuple lanes;
+    for (int64_t lane = 0; lane < cast<QubitType>(value.getType()).getSize();
+         ++lane) {
+        auto expression = gf2::AffineExpr::variable(scope, scope.addSymbol());
+        assert(llvm::succeeded(expression));
+        lanes.push_back(storage.intern(*expression));
     }
-    auto lanes = record.lanes;
-    freshLanes.try_emplace(value, std::move(record));
     return lanes;
+}
+
+LogicalResult AffinePhaseAnalysis::prepareBlock(
+    Block &block,
+    ValueRange inputs,
+    gf2::SymbolEnvironment &scope)
+{
+    auto* entry = solver->getOrCreateState<AffinePhaseLattice>(
+        solver->getProgramPointBefore(&block));
+    if (entry->isInitialized()) return success();
+    llvm::SmallVector<AffineQuantumValueState> values;
+    for (Value input : inputs)
+        if (isQubit(input.getType()))
+            values.push_back({input, freshLanes(*entry, scope, input)});
+    entry->prepareBindings(values);
+    for (Operation &op : block) {
+        auto indices = freshResultIndices(&op);
+        if (llvm::failed(indices))
+            return fail(&op, "invalid affine fresh-result declaration");
+        if (indices->empty()) continue;
+        auto* state = solver->getOrCreateState<AffinePhaseLattice>(
+            solver->getProgramPointAfter(&op));
+        if (!state->getBindings().empty()) continue;
+        llvm::SmallVector<AffineQuantumValueState> origins;
+        for (unsigned index : *indices) {
+            Value result = op.getResult(index);
+            origins.push_back({result, freshLanes(*state, scope, result)});
+        }
+        state->prepareBindings(origins);
+    }
+    llvm::SmallVector<size_t> symbols;
+    for (size_t i = 0; i < scope.getNumSymbols(); ++i) symbols.push_back(i);
+    auto signature = gf2::RelationSignature::create(scope, symbols, {});
+    assert(llvm::succeeded(signature));
+    auto changed = entry->join(
+        std::make_shared<const gf2::GF2AffineRelation>(
+            gf2::GF2AffineRelation::top(*signature)),
+        inputs,
+        values);
+    if (llvm::failed(changed))
+        return fail(block.getParentOp(), "invalid formal entry");
+    solver->propagateIfChanged(entry, *changed);
+    return success();
+}
+
+AffineLaneTuple AffinePhaseAnalysis::getPreparedLanes(Value value)
+{
+    auto* state = solver->lookupState<AffinePhaseLattice>(
+        solver->getProgramPointAfter(value.getDefiningOp()));
+    assert(state && "Producer origins were prepared");
+    for (const auto &binding : state->getBindings())
+        if (binding.value == value) return binding.lanes;
+    llvm_unreachable("Missing prepared origin");
 }
 
 llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
@@ -230,11 +134,15 @@ AffinePhaseAnalysis::seedEntry()
     if (!llvm::all_of(type.getInputs(), isBoundaryType)
         || !llvm::all_of(type.getResults(), isBoundaryType))
         return fail(circuit, "unsupported circuit boundary types");
-    llvm::SmallVector<AffineQuantumValueState> values;
-    for (BlockArgument argument : circuit.getBody().front().getArguments())
-        if (isa<QubitType>(argument.getType()))
-            values.push_back({argument, getOrCreateFreshLanes(argument)});
-    return values;
+    if (!solver)
+        solver = std::make_unique<DataFlowSolver>(
+            DataFlowConfig().setInterprocedural(false));
+    auto &block = circuit.getBody().front();
+    if (failed(prepareBlock(block, block.getArguments(), environment)))
+        return failure();
+    const auto* entry = solver->lookupState<AffinePhaseLattice>(
+        solver->getProgramPointBefore(&block));
+    return llvm::SmallVector<AffineQuantumValueState>(entry->getBindings());
 }
 
 LogicalResult AffinePhaseAnalysis::checkOperation(Operation* operation)
@@ -244,36 +152,139 @@ LogicalResult AffinePhaseAnalysis::checkOperation(Operation* operation)
         return fail(
             operation ? operation : circuit.getOperation(),
             "operation is outside this circuit");
-    auto reportFailure = [&](Operation* op, std::string reason) {
-        return fail(op, std::move(reason));
-    };
-    return dispatchPrimitive(operation, PrimitiveSupport{reportFailure});
+    if (isa<qpu::ReturnOp>(operation)) return success();
+    // Support inference alone does not establish phase/effect eligibility.
+    if (isa<AllocOp,
+            SplitOp,
+            MergeOp,
+            DeallocateOp,
+            XOp,
+            CNOTOp,
+            SWAPOp,
+            HOp,
+            RzOp,
+            TOp,
+            TdgOp,
+            SOp>(operation)) {
+        if (!isa<InferAffineSupportInterface>(operation))
+            return fail(
+                operation,
+                "eligible primitive has no affine support interface");
+        return success();
+    }
+    if (isa<qpu::CircuitOp, qpu::QPUModuleOp>(operation))
+        return fail(
+            operation,
+            "nested circuit ownership is analyzed separately");
+    if (isa<GateOp, GateCallOp, ReturnOp, CallOpInterface>(operation))
+        return fail(
+            operation,
+            "gate definitions, calls, and returns require summary support");
+    auto dialect = operation->getName().getDialectNamespace();
+    if (dialect == "quantum" || dialect == "qpu")
+        return fail(
+            operation,
+            "quantum primitive or effect is outside the eligible set");
+    if (operation->getNumRegions() || operation->getNumSuccessors()
+        || operation->hasTrait<OpTrait::IsTerminator>())
+        return fail(
+            operation,
+            "region or CFG structure requires summary support");
+    if (!llvm::all_of(operation->getOperandTypes(), isClassicalScalar)
+        || !llvm::all_of(operation->getResultTypes(), isClassicalScalar))
+        return fail(
+            operation,
+            "classical operation has unsupported operand/result types");
+    if (!isPure(operation))
+        return fail(
+            operation,
+            "classical operation is not provably pure and speculatable");
+    return success();
 }
 
-LogicalResult AffinePhaseAnalysis::validateLaneOperands(
+llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
+AffinePhaseAnalysis::inferPrimitiveSupport(
     Operation* operation,
+    const gf2::SymbolEnvironment &scope,
     llvm::ArrayRef<AffineLaneTuple> operands)
 {
+    if (!llvm::all_of(operation->getOperandTypes(), isBoundaryType)
+        || !llvm::all_of(operation->getResultTypes(), isBoundaryType))
+        return fail(operation, "unsupported affine support interface types");
+    llvm::SmallVector<AffineSupportTuple> inputs;
     size_t index = 0;
-    for (Value operand : operation->getOperands()) {
-        if (!isa<QubitType>(operand.getType())) continue;
+    for (Value value : operation->getOperands()) {
+        if (!isQubit(value.getType())) continue;
         if (index >= operands.size()
             || operands[index].size()
                    != static_cast<size_t>(
-                       cast<QubitType>(operand.getType()).getSize()))
+                       cast<QubitType>(value.getType()).getSize()))
             return fail(
                 operation,
                 "quantum operand tuple arity or lane width is invalid");
-        for (const auto &lane : operands[index])
-            if (!lane || !(lane->getEnvironment() == environment))
+        AffineSupportTuple tuple;
+        for (const auto &lane : operands[index++]) {
+            if (!lane || !(lane->getEnvironment() == scope))
                 return fail(
                     operation,
                     "lane handle is null or belongs to an incompatible scope");
-        ++index;
+            tuple.push_back(*lane);
+        }
+        inputs.push_back(std::move(tuple));
     }
     if (index != operands.size())
         return fail(operation, "too many quantum operand tuples");
-    return success();
+    if (isa<qpu::ReturnOp>(operation))
+        return llvm::SmallVector<AffineQuantumValueState>{};
+    auto interface = dyn_cast<InferAffineSupportInterface>(operation);
+    if (!interface)
+        return fail(operation, "operation has no affine support interface");
+    auto indices = freshResultIndices(operation);
+    if (llvm::failed(indices))
+        return fail(operation, "invalid affine fresh-result declaration");
+    llvm::SmallVector<AffineSupportTuple> fresh;
+    for (unsigned result : *indices) {
+        AffineSupportTuple tuple;
+        for (const auto &lane : getPreparedLanes(operation->getResult(result)))
+            tuple.push_back(*lane);
+        fresh.push_back(std::move(tuple));
+    }
+    size_t symbols = scope.getNumSymbols();
+    auto inferred = interface.inferAffineSupport(scope, inputs, fresh);
+    if (llvm::failed(inferred))
+        return fail(operation, "affine support inference failed");
+    if (scope.getNumSymbols() != symbols)
+        return fail(operation, "affine support inference allocated symbols");
+    llvm::SmallVector<AffineQuantumValueState> values;
+    size_t quantum = 0, freshIndex = 0;
+    for (auto [resultIndex, value] : llvm::enumerate(operation->getResults())) {
+        if (!isQubit(value.getType())) continue;
+        if (quantum >= inferred->size()
+            || (*inferred)[quantum].size()
+                   != static_cast<size_t>(
+                       cast<QubitType>(value.getType()).getSize()))
+            return fail(operation, "incomplete affine support result tuple");
+        const auto &tuple = (*inferred)[quantum++];
+        if (freshIndex < indices->size()
+            && (*indices)[freshIndex] == resultIndex) {
+            if (tuple != fresh[freshIndex++])
+                return fail(
+                    operation,
+                    "affine support inference changed prepared origins");
+        }
+        AffineLaneTuple lanes;
+        for (const auto &expression : tuple) {
+            if (!(expression.getEnvironment() == scope))
+                return fail(
+                    operation,
+                    "affine support result has an incompatible scope");
+            lanes.push_back(storage.intern(expression));
+        }
+        values.push_back({value, std::move(lanes)});
+    }
+    if (quantum != inferred->size())
+        return fail(operation, "too many affine support result tuples");
+    return values;
 }
 
 llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
@@ -282,16 +293,9 @@ AffinePhaseAnalysis::transferOperation(
     llvm::ArrayRef<AffineLaneTuple> operands)
 {
     if (circuitFailure) return failure();
-    if (failed(checkOperation(operation))
-        || failed(validateLaneOperands(operation, operands)))
-        return failure();
-    auto fresh = [&](Value value) { return getOrCreateFreshLanes(value); };
-    auto values = dispatchPrimitive(
-        operation,
-        LaneTransfer{environment, storage, fresh, operands});
-    if (llvm::failed(values))
-        return fail(operation, "operation has no quantum lane transfer");
-    return values;
+    if (failed(checkOperation(operation))) return failure();
+    if (failed(seedEntry())) return failure();
+    return inferPrimitiveSupport(operation, getEnvironment(), operands);
 }
 
 llvm::FailureOr<llvm::SmallVector<AffineQuantumValueState>>
@@ -321,29 +325,6 @@ AffinePhaseAnalysis::transferGate(
 }
 
 namespace {
-
-/// Formal coordinates for one lexical block.
-class PhaseScopeState : public AnalysisState {
-public:
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(PhaseScopeState)
-    using AnalysisState::AnalysisState;
-    gf2::SymbolEnvironment environment;
-    llvm::SmallVector<Value> inputs;
-    llvm::DenseMap<Value, AffineLaneTuple> origins;
-    std::optional<gf2::RelationSignature> signature;
-    void print(llvm::raw_ostream &stream) const override
-    { stream << "scope: " << environment.getNumSymbols() << " coordinates"; }
-};
-
-class IfInterfaceState : public AnalysisState {
-public:
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(IfInterfaceState)
-    using AnalysisState::AnalysisState;
-    std::optional<AffinePhaseIfInterface> interface;
-    std::optional<gf2::RelationSignature> signature;
-    void print(llvm::raw_ostream &stream) const override
-    { stream << "conditional interface: " << bool(interface); }
-};
 
 /// Renames a projected interface, preserving its coordinate order.
 static llvm::FailureOr<gf2::GF2AffineRelation> renameInterface(
@@ -401,42 +382,96 @@ static llvm::FailureOr<gf2::GF2AffineRelation> summarizeArm(
 
 } // namespace
 
-class AffinePhaseDataFlow : public DataFlowAnalysis {
+class AffinePhaseDataFlow : public mlir::dataflow::DenseForwardDataFlowAnalysis<
+                                AffinePhaseLattice> {
+    using Base =
+        mlir::dataflow::DenseForwardDataFlowAnalysis<AffinePhaseLattice>;
+
 public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(AffinePhaseDataFlow)
     AffinePhaseDataFlow(DataFlowSolver &solver, AffinePhaseAnalysis &owner)
-            : DataFlowAnalysis(solver),
+            : Base(solver),
               owner(owner)
     {}
 
+    void initializeEquivalentLatticeAnchor(Operation*) override {}
+
     LogicalResult initialize(Operation* top) override
     {
-        assert(top == owner.circuit.getOperation());
-        auto entry = owner.seedEntry();
-        if (failed(entry)) return failure();
-        auto &block = owner.circuit.getBody().front();
-        if (failed(registerBlock(block))) return failure();
-        if (failed(initializeScope(block, block.getArguments(), true)))
-            return failure();
-        return visitBlock(block);
+        if (top == owner.circuit.getOperation()) {
+            if (!owner.circuit.getBody().hasOneBlock())
+                return owner.fail(
+                    owner.circuit,
+                    "execution requires a single straight-line block");
+            auto &block = owner.circuit.getBody().front();
+            if (failed(registerBlock(block))) return failure();
+            if (failed(owner.seedEntry())) return failure();
+            if (failed(initializeScope(block, block.getArguments())))
+                return failure();
+        }
+        return Base::initialize(top);
     }
 
-    LogicalResult visit(ProgramPoint* point) override
+    LogicalResult processOperation(Operation* op) override
     {
         if (owner.circuitFailure) return failure();
-        if (point->isBlockStart()) return success();
-        auto* operation = point->getPrevOp();
-        ++owner.statistics.visits;
-        auto &block = *operation->getBlock();
-        auto* scope =
-            getOrCreate<PhaseScopeState>(getProgramPointBefore(&block));
-        auto* before = getOrCreateFor<PhaseTupleState>(
-            point,
-            getProgramPointBefore(operation));
-        if (!before->isInitialized()) return success();
-        if (auto conditional = dyn_cast<scf::IfOp>(operation))
-            return transferIf(point, conditional, *scope, before->getContext());
+        if (op == owner.circuit.getOperation()) return success();
+        bool formal = op->getParentOp() != owner.circuit;
+        auto conditional = dyn_cast<scf::IfOp>(op);
+        if (!formal && !conditional) return Base::processOperation(op);
 
+        auto* point = getProgramPointAfter(op);
+        if (!formal
+            && !getOrCreateFor<mlir::dataflow::Executable>(
+                    point,
+                    getProgramPointBefore(op->getBlock()))
+                    ->isLive())
+            return success();
+        auto* before = getOrCreateFor<AffinePhaseLattice>(
+            point,
+            getProgramPointBefore(op));
+        if (!before->isInitialized()) return success();
+        if (conditional)
+            return transferIf(
+                point,
+                conditional,
+                before->getContext()->getSignature(),
+                before->getContext());
+        // Formal arms execute independently of the caller's live paths.
+        return visitOperation(
+            op,
+            *before,
+            getOrCreate<AffinePhaseLattice>(point));
+    }
+
+    void setToEntryState(AffinePhaseLattice* state) override
+    {
+        assert(
+            state->isInitialized()
+            && "Owned entries were seeded before base initialization");
+    }
+
+    void visitRegionBranchControlFlowTransfer(
+        RegionBranchOpInterface,
+        std::optional<unsigned>,
+        std::optional<unsigned>,
+        const AffinePhaseLattice &,
+        AffinePhaseLattice*) override
+    {
+        // Entries are already formal; never copy caller coordinates into them.
+    }
+
+    LogicalResult visitOperation(
+        Operation* operation,
+        const AffinePhaseLattice &before,
+        AffinePhaseLattice*) override
+    {
+        if (owner.circuitFailure) return failure();
+        if (!before.isInitialized()) return success();
+        ++owner.statistics.visits;
+        auto* point = getProgramPointAfter(operation);
+        auto &block = *operation->getBlock();
+        const auto &scope = before.getContext()->getSignature();
         llvm::SmallVector<AffineLaneTuple> operands;
         for (Value value : operation->getOperands()) {
             if (!isQubit(value.getType())) continue;
@@ -452,9 +487,9 @@ public:
                     point,
                     block,
                     operands,
-                    before->getContext())))
+                    before.getContext())))
                 return failure();
-            return publish(point, {}, {}, before->getContext());
+            return publish(point, {}, {}, before.getContext());
         }
         bool quantum = isa<qpu::ReturnOp>(operation)
                        || llvm::any_of(operation->getResultTypes(), isQubit)
@@ -464,24 +499,21 @@ public:
                 point,
                 operation->getResults(),
                 {},
-                before->getContext());
-        auto fresh = [&](Value value) { return scope->origins.lookup(value); };
-        auto values = dispatchPrimitive(
+                before.getContext());
+        auto values = owner.inferPrimitiveSupport(
             operation,
-            LaneTransfer{scope->environment, owner.storage, fresh, operands});
-        if (llvm::failed(values))
-            return owner.fail(
-                operation,
-                "operation has no quantum lane transfer");
+            scope.getEnvironment(),
+            operands);
+        if (llvm::failed(values)) return failure();
         return publish(
             point,
             operation->getResults(),
             *values,
-            before->getContext());
+            before.getContext());
     }
 
 private:
-    const PhaseTupleState*
+    const AffinePhaseLattice*
     operandTuple(ProgramPoint* dependent, Block &block, Value value)
     {
         auto* source = value.getParentBlock() == &block
@@ -489,31 +521,45 @@ private:
                                   ? getProgramPointBefore(&block)
                                   : getProgramPointAfter(value.getDefiningOp()))
                            : getProgramPointBefore(&block);
-        auto* state = getOrCreateFor<PhaseTupleState>(dependent, source);
+        auto* state = getOrCreateFor<AffinePhaseLattice>(dependent, source);
         return state->isInitialized() ? state : nullptr;
     }
 
     LogicalResult registerBlock(Block &block)
     {
         for (Operation &operation : block) {
-            getOrCreate<PhaseTupleState>(getProgramPointAfter(&operation));
             if (auto conditional = dyn_cast<scf::IfOp>(operation)) {
+                if (!conditional.getThenRegion().hasOneBlock()
+                    || (conditional.getElseRegion().empty()
+                        && conditional.getNumResults())
+                    || !llvm::all_of(
+                        conditional.getResultTypes(),
+                        isBoundaryType))
+                    return owner.fail(
+                        conditional,
+                        "invalid conditional interface");
                 for (Region &region : conditional->getRegions()) {
                     if (region.empty()) continue;
                     if (!region.hasOneBlock())
                         return owner.fail(
                             conditional,
                             "if interfaces require single-block regions");
-                    if (failed(registerBlock(region.front()))) return failure();
+                    auto &body = region.front();
+                    auto yield =
+                        body.empty()
+                            ? scf::YieldOp()
+                            : dyn_cast<scf::YieldOp>(body.getTerminator());
+                    // Check the complete interface before selecting quantum
+                    // lanes.
+                    if (body.getNumArguments() || !yield
+                        || !llvm::equal(
+                            yield.getOperandTypes(),
+                            conditional.getResultTypes()))
+                        return owner.fail(
+                            conditional,
+                            "invalid conditional interface");
+                    if (failed(registerBlock(body))) return failure();
                 }
-                auto interface = AffinePhaseIfInterface::create(conditional);
-                if (llvm::failed(interface))
-                    return owner.fail(
-                        conditional,
-                        "invalid conditional interface");
-                auto* state = getOrCreate<IfInterfaceState>(
-                    getProgramPointAfter(&operation));
-                state->interface = std::move(*interface);
                 continue;
             }
             if (isa<scf::YieldOp>(operation)
@@ -524,49 +570,20 @@ private:
         return success();
     }
 
-    LogicalResult
-    initializeScope(Block &block, ValueRange inputs, bool root = false)
+    LogicalResult initializeScope(Block &block, ValueRange inputs)
     {
-        auto* start = getProgramPointBefore(&block);
-        auto* scope = getOrCreate<PhaseScopeState>(start);
-        if (root) scope->environment = owner.environment;
-        scope->inputs.assign(inputs.begin(), inputs.end());
-        auto fresh = [&](Value value) {
-            if (!isQubit(value.getType())) return;
-            AffineLaneTuple lanes;
-            if (root)
-                lanes = owner.getOrCreateFreshLanes(value);
-            else
-                for (int64_t i = 0;
-                     i < cast<QubitType>(value.getType()).getSize();
-                     ++i) {
-                    auto symbol = scope->environment.addSymbol();
-                    lanes.push_back(
-                        owner.storage.intern(*gf2::AffineExpr::variable(
-                            scope->environment,
-                            symbol)));
-                }
-            scope->origins.try_emplace(value, std::move(lanes));
-        };
-        for (Value input : inputs) fresh(input);
-        for (Operation &operation : block)
-            if (isa<AllocOp, HOp, scf::IfOp>(operation))
-                for (Value value : operation.getResults()) fresh(value);
-        llvm::SmallVector<size_t> symbols;
-        for (size_t i = 0; i < scope->environment.getNumSymbols(); ++i)
-            symbols.push_back(i);
-        scope->signature =
-            *gf2::RelationSignature::create(scope->environment, symbols, {});
-        auto context = std::make_shared<const gf2::GF2AffineRelation>(
-            gf2::GF2AffineRelation::top(*scope->signature));
-        llvm::SmallVector<AffineQuantumValueState> values;
-        for (Value input : inputs)
-            if (isQubit(input.getType()))
-                values.push_back({input, scope->origins.lookup(input)});
-        if (failed(publish(start, inputs, values, context))) return failure();
+        gf2::SymbolEnvironment formalScope;
+        auto &scope = block.getParentOp() == owner.circuit ? owner.environment
+                                                           : formalScope;
+        if (failed(owner.prepareBlock(block, inputs, scope))) return failure();
         for (auto conditional : block.getOps<scf::IfOp>()) {
-            auto* state = getOrCreate<IfInterfaceState>(
-                getProgramPointAfter(conditional));
+            llvm::SetVector<Value> captures;
+            // Body eligibility was checked before discovering captures.
+            getUsedValuesDefinedAbove(conditional->getRegions(), captures);
+            if (!llvm::all_of(captures, [](Value value) {
+                    return isBoundaryType(value.getType());
+                }))
+                return owner.fail(conditional, "invalid conditional interface");
             gf2::SymbolEnvironment formal;
             llvm::SmallVector<size_t> in, out;
             auto append = [&](ValueRange ports,
@@ -578,28 +595,17 @@ private:
                              ++i)
                             coordinates.push_back(formal.addSymbol());
             };
-            append(state->interface->getCaptures(), in);
+            append(captures.getArrayRef(), in);
             append(conditional.getResults(), out);
-            state->signature = *gf2::RelationSignature::create(formal, in, out);
-            for (const auto &arm : state->interface->getArms()) {
-                auto &body = arm.region->front();
-                if (failed(
-                        initializeScope(body, state->interface->getCaptures())))
+            formalSignatures.try_emplace(
+                conditional,
+                *gf2::RelationSignature::create(formal, in, out));
+            for (Region &region : conditional->getRegions())
+                if (!region.empty()
+                    && failed(initializeScope(
+                        region.front(),
+                        captures.getArrayRef())))
                     return failure();
-            }
-        }
-        return success();
-    }
-
-    LogicalResult visitBlock(Block &block)
-    {
-        for (Operation &operation : block) {
-            if (auto conditional = dyn_cast<scf::IfOp>(operation))
-                for (Region &region : conditional->getRegions())
-                    if (!region.empty() && failed(visitBlock(region.front())))
-                        return failure();
-            if (failed(visit(getProgramPointAfter(&operation))))
-                return failure();
         }
         return success();
     }
@@ -610,17 +616,16 @@ private:
         llvm::ArrayRef<AffineLaneTuple> operands,
         AffinePhaseRelationRef context)
     {
-        auto* scope =
-            getOrCreate<PhaseScopeState>(getProgramPointBefore(&block));
-        auto* interface = getOrCreate<IfInterfaceState>(
-            getProgramPointAfter(block.getParentOp()));
+        const auto* entry = getOrCreateFor<AffinePhaseLattice>(
+            point,
+            getProgramPointBefore(&block));
+        const auto &signature =
+            formalSignatures.find(block.getParentOp())->second;
         AffineLaneTuple inputs, outputs;
-        for (Value input : scope->inputs)
-            if (isQubit(input.getType()))
-                llvm::append_range(inputs, scope->origins.lookup(input));
+        for (const auto &input : entry->getBindings())
+            llvm::append_range(inputs, input.lanes);
         for (const auto &tuple : operands) llvm::append_range(outputs, tuple);
-        auto relation =
-            summarizeArm(*context, inputs, outputs, *interface->signature);
+        auto relation = summarizeArm(*context, inputs, outputs, signature);
         if (llvm::failed(relation))
             return owner.fail(block.getParentOp(), "invalid arm summary");
         auto* state = getOrCreate<ArmSummaryState>(point);
@@ -633,10 +638,10 @@ private:
     LogicalResult transferIf(
         ProgramPoint* point,
         scf::IfOp operation,
-        PhaseScopeState &scope,
+        const gf2::RelationSignature &scope,
         AffinePhaseRelationRef context)
     {
-        auto* state = getOrCreate<IfInterfaceState>(point);
+        const auto &signature = formalSignatures.find(operation)->second;
         std::optional<bool> condition;
         // Caller constants select applications, never reusable arm summaries.
         if (operation->getParentOp() == owner.circuit) {
@@ -649,32 +654,36 @@ private:
                     lattice->getValue().getConstantValue()))
                 condition = !value.getValue().isZero();
         }
-        auto joined = gf2::GF2AffineRelation::bottom(*state->signature);
-        for (const auto &arm : state->interface->getArms()) {
-            bool thenArm = arm.region == &operation.getThenRegion();
+        auto joined = gf2::GF2AffineRelation::bottom(signature);
+        for (Region &region : operation->getRegions()) {
+            if (region.empty()) continue;
+            bool thenArm = &region == &operation.getThenRegion();
             if (condition && *condition != thenArm) continue;
             if (operation->getParentOp() == owner.circuit) {
                 auto* executable = getOrCreateFor<mlir::dataflow::Executable>(
                     point,
-                    getProgramPointBefore(&arm.region->front()));
+                    getProgramPointBefore(&region.front()));
                 if (!executable->isLive()) return success();
             }
             auto* summary = getOrCreateFor<ArmSummaryState>(
                 point,
-                getProgramPointAfter(arm.region->front().getTerminator()));
+                getProgramPointAfter(region.front().getTerminator()));
             if (!summary->getRelation()) return success();
             auto hull = joined.join(*summary->getRelation());
             if (llvm::failed(hull)) return failure();
             joined = std::move(*hull);
         }
-        if (state->interface->getParentEdge() && (!condition || !*condition)) {
-            auto hull =
-                joined.join(gf2::GF2AffineRelation::top(*state->signature));
+        if (operation.getElseRegion().empty() && (!condition || !*condition)) {
+            auto hull = joined.join(gf2::GF2AffineRelation::top(signature));
             if (llvm::failed(hull)) return failure();
             joined = std::move(*hull);
         }
         llvm::SmallVector<gf2::AffineExpr> incoming;
-        for (Value capture : state->interface->getCaptures()) {
+        const auto* formalEntry = getOrCreateFor<AffinePhaseLattice>(
+            point,
+            getProgramPointBefore(&operation.getThenRegion().front()));
+        for (const auto &binding : formalEntry->getBindings()) {
+            Value capture = binding.value;
             if (!isQubit(capture.getType())) continue;
             auto* bundle = operandTuple(point, *operation->getBlock(), capture);
             if (!bundle) return success();
@@ -687,28 +696,29 @@ private:
         llvm::SmallVector<size_t> outputs, retained;
         for (Value result : operation.getResults()) {
             if (!isQubit(result.getType())) continue;
-            auto lanes = scope.origins.lookup(result);
+            auto lanes = owner.getPreparedLanes(result);
             for (const auto &lane : lanes)
-                for (size_t symbol : scope.signature->getSymbols())
+                for (size_t symbol : scope.getSymbols())
                     if (*lane->getCoefficient(symbol))
                         outputs.push_back(symbol);
             values.push_back({result, std::move(lanes)});
         }
-        for (size_t symbol : scope.signature->getSymbols())
+        for (size_t symbol : scope.getSymbols())
             if (!llvm::is_contained(outputs, symbol))
                 retained.push_back(symbol);
         // Keep all history; only these unused result coordinates are fresh.
         auto caller = context->project(retained, {});
-        auto signature = gf2::RelationSignature::create(
-            scope.environment,
+        auto resultSignature = gf2::RelationSignature::create(
+            scope.getEnvironment(),
             retained,
             outputs);
-        if (llvm::failed(caller) || llvm::failed(signature)) return failure();
-        auto application = joined.apply(incoming, *caller, *signature);
+        if (llvm::failed(caller) || llvm::failed(resultSignature))
+            return failure();
+        auto application = joined.apply(incoming, *caller, *resultSignature);
         if (llvm::failed(application))
             return owner.fail(operation, "invalid conditional application");
         auto relation = gf2::GF2AffineRelation::fromEquations(
-            *scope.signature,
+            scope,
             application->relation.getConstraints());
         if (llvm::failed(relation)) return failure();
         auto contextAfter = std::make_shared<const gf2::GF2AffineRelation>(
@@ -726,7 +736,7 @@ private:
         llvm::ArrayRef<AffineQuantumValueState> values,
         AffinePhaseRelationRef context)
     {
-        auto* state = getOrCreate<PhaseTupleState>(point);
+        auto* state = getOrCreate<AffinePhaseLattice>(point);
         auto changed = state->join(std::move(context), outputs, values);
         if (llvm::failed(changed))
             return owner.fail(
@@ -738,6 +748,9 @@ private:
     }
 
     AffinePhaseAnalysis &owner;
+    // Transitional schema until arm summaries are read directly from dense end
+    // states.
+    llvm::DenseMap<Operation*, gf2::RelationSignature> formalSignatures;
 };
 
 AffinePhaseAnalysis::AffinePhaseAnalysis(qpu::CircuitOp circuit)
@@ -754,7 +767,7 @@ AffinePhaseAnalysis::fail(Operation* operation, std::string reason)
     return llvm::failure();
 }
 
-const PhaseTupleState* AffinePhaseAnalysis::lookupTuple(Value value) const
+const AffinePhaseLattice* AffinePhaseAnalysis::lookupTuple(Value value) const
 {
     if (!solver || !value || !isQubit(value.getType()) || !circuit
         || !circuit->getRegion(0).hasOneBlock())
@@ -768,7 +781,7 @@ const PhaseTupleState* AffinePhaseAnalysis::lookupTuple(Value value) const
     auto* point = isa<BlockArgument>(value)
                       ? solver->getProgramPointBefore(block)
                       : solver->getProgramPointAfter(value.getDefiningOp());
-    auto* state = solver->lookupState<PhaseTupleState>(point);
+    auto* state = solver->lookupState<AffinePhaseLattice>(point);
     return state && state->isInitialized() ? state : nullptr;
 }
 
@@ -777,8 +790,9 @@ LogicalResult AffinePhaseAnalysis::analyze()
     if (completed || circuitFailure) return success(!circuitFailure);
     completed = true;
     if (!circuit) return fail(nullptr, "missing circuit root");
-    solver = std::make_unique<DataFlowSolver>(
-        DataFlowConfig().setInterprocedural(false));
+    if (!solver)
+        solver = std::make_unique<DataFlowSolver>(
+            DataFlowConfig().setInterprocedural(false));
     // Scope validation must precede the framework analyses' recursive setup.
     solver->load<AffinePhaseDataFlow>(*this);
     solver->load<mlir::dataflow::DeadCodeAnalysis>();
@@ -796,7 +810,7 @@ LogicalResult AffinePhaseAnalysis::analyze()
             "path");
     auto unresolved = circuit.walk([&](Operation* operation) {
         if (operation == circuit.getOperation()) return WalkResult::advance();
-        auto* state = solver->lookupState<PhaseTupleState>(
+        auto* state = solver->lookupState<AffinePhaseLattice>(
             solver->getProgramPointAfter(operation));
         if (!state || !state->isInitialized()) {
             (void)fail(operation, "unresolved quantum program point");
@@ -836,9 +850,9 @@ AffinePhaseAnalysis::collectPhaseCandidates()
         auto value = operation->getOperand(0);
         auto* input = value.getParentBlock() == block
                           ? lookupTuple(value)
-                          : solver->lookupState<PhaseTupleState>(
+                          : solver->lookupState<AffinePhaseLattice>(
                                 solver->getProgramPointBefore(block));
-        auto* final = solver->lookupState<PhaseTupleState>(
+        auto* final = solver->lookupState<AffinePhaseLattice>(
             solver->getProgramPointAfter(block->getTerminator()));
         AffineLaneTuple predicates;
         for (const auto &lane : input->lookup(value)->lanes) {

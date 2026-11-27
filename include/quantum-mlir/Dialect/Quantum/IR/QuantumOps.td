@@ -8,6 +8,7 @@
 #define QUANTUM_OPS
 
 include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.td"
+include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.td"
 include "mlir/Interfaces/CastInterfaces.td"
@@ -230,6 +231,7 @@ def Quantum_ReturnOp : Quantum_Op<
 def Quantum_AllocOp : Memory_Op<
   "alloc",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface, ["getFreshQuantumResultIndices"]>,
     MemoryEffects<[
       MemRead
     ]>,
@@ -256,6 +258,7 @@ def Quantum_AllocOp : Memory_Op<
 def Quantum_DeallocateOp : Memory_Op<
   "deallocate",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     MemoryEffects<[
       MemRead,
       MemWrite
@@ -318,6 +321,7 @@ def Quantum_ResetOp : Memory_Op<
 def Quantum_SplitOp : Memory_Op<
   "split",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     MemoryEffects<[
       MemRead,
       MemWrite
@@ -350,6 +354,7 @@ def Quantum_SplitOp : Memory_Op<
 def Quantum_MergeOp : Memory_Op<
   "merge",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     MemoryEffects<[
       MemRead,
       MemWrite
@@ -412,6 +417,7 @@ def Quantum_IdOp : PrimitiveGate_Op<
 def Quantum_HOp : PrimitiveGate_Op<
   "H",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface, ["getFreshQuantumResultIndices"]>,
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
@@ -433,6 +439,7 @@ def Quantum_HOp : PrimitiveGate_Op<
 def Quantum_XOp : PrimitiveGate_Op<
   "X",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
@@ -476,6 +483,7 @@ def Quantum_ZOp : PrimitiveGate_Op<
 def Quantum_SOp : PrimitiveGate_Op<
   "S",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     Unitary,
     AdjointTo<"SdgOp">,
     NoMemoryEffect,
@@ -512,6 +520,7 @@ def Quantum_SXOp : PrimitiveGate_Op<
 def Quantum_TOp : PrimitiveGate_Op<
   "T",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     Unitary,
     AdjointTo<"TdgOp">,
     NoMemoryEffect,
@@ -548,6 +557,7 @@ def Quantum_SdgOp : PrimitiveGate_Op<
 def Quantum_TdgOp : PrimitiveGate_Op<
   "Tdg",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     Unitary,
     AdjointTo<"TOp">,
     NoMemoryEffect,
@@ -569,6 +579,7 @@ def Quantum_TdgOp : PrimitiveGate_Op<
 def Quantum_CNOTOp : PrimitiveGate_Op<
   "CNOT",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "target", "control_out", "target_out"]>,
@@ -615,6 +626,7 @@ def Quantum_CZOp : PrimitiveGate_Op<
 def Quantum_SWAPOp : PrimitiveGate_Op<
   "SWAP",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<[ "lhs", "rhs","result_lhs", "result_rhs"]>,
@@ -689,6 +701,7 @@ def Quantum_RyOp : PrimitiveGate_Op<
 def Quantum_RzOp : PrimitiveGate_Op<
   "Rz",
   [
+    DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,

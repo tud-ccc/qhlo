@@ -132,3 +132,46 @@ module {
     }) : () -> ()
   }
 }
+
+// -----
+
+// Nested arms retain register lane order and interleaved classical results.
+// CHECK-LABEL: sym_name = "captured_register"
+// CHECK: ^bb0(%[[COND:.*]]: i1, %[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64):
+// CHECK-NEXT: %[[OUT:.*]]:3 = scf.if %[[COND]] -> (!quantum.qubit<1>, f64, !quantum.qubit<1>) {
+// CHECK-NEXT: %[[NESTED:.*]]:2 = scf.if %[[COND]] -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+// CHECK-NEXT: %[[THEN:.*]]:2 = "quantum.split"(%[[Q]])
+// CHECK-NEXT: scf.yield %[[THEN]]#0, %[[THEN]]#1
+// CHECK-NEXT: } else {
+// CHECK-NEXT: %[[INNER_ELSE:.*]]:2 = "quantum.split"(%[[Q]])
+// CHECK-NEXT: scf.yield %[[INNER_ELSE]]#1, %[[INNER_ELSE]]#0
+// CHECK-NEXT: }
+// CHECK-NEXT: scf.yield %[[NESTED]]#0, %[[THETA]], %[[NESTED]]#1
+// CHECK-NEXT: } else {
+// CHECK-NEXT: %[[ELSE:.*]]:2 = "quantum.split"(%[[Q]])
+// CHECK-NEXT: scf.yield %[[ELSE]]#1, %[[THETA]], %[[ELSE]]#0
+// CHECK-NEXT: }
+// CHECK-NEXT: %[[MERGED:.*]] = "quantum.merge"(%[[OUT]]#0, %[[OUT]]#2)
+// CHECK-NEXT: "qpu.return"(%[[MERGED]], %[[OUT]]#1)
+module {
+  qpu.module @test {
+    "qpu.circuit"() <{sym_name = "captured_register", function_type = (i1, !quantum.qubit<2>, f64) -> (!quantum.qubit<2>, f64)}> ({
+    ^bb0(%cond: i1, %q: !quantum.qubit<2>, %theta: f64):
+      %out:3 = scf.if %cond -> (!quantum.qubit<1>, f64, !quantum.qubit<1>) {
+        %nested:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+          %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+          scf.yield %a, %b : !quantum.qubit<1>, !quantum.qubit<1>
+        } else {
+          %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+          scf.yield %b, %a : !quantum.qubit<1>, !quantum.qubit<1>
+        }
+        scf.yield %nested#0, %theta, %nested#1 : !quantum.qubit<1>, f64, !quantum.qubit<1>
+      } else {
+        %a, %b = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+        scf.yield %b, %theta, %a : !quantum.qubit<1>, f64, !quantum.qubit<1>
+      }
+      %merged = "quantum.merge"(%out#0, %out#2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
+      "qpu.return"(%merged, %out#1) : (!quantum.qubit<2>, f64) -> ()
+    }) : () -> ()
+  }
+}

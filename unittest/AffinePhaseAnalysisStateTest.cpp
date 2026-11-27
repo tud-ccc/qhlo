@@ -16,7 +16,7 @@ namespace {
 
 using mlir::quantum::AffinePhaseEdgeMapping;
 using mlir::quantum::ArmSummaryState;
-using mlir::quantum::PhaseTupleState;
+using mlir::quantum::AffinePhaseLattice;
 using mlir::quantum::AffinePhaseAnalysisStorage;
 using mlir::quantum::AffineLaneTuple;
 using mlir::quantum::AffineQuantumValueState;
@@ -250,8 +250,11 @@ TEST_CASE("Affine phase tuple updates are atomic and retain immutable contexts")
         {b, {storage.intern(variable(sig, 3))}}
     };
     llvm::SmallVector<mlir::Value> outputs{a, classical, b};
-    PhaseTupleState state(types.point());
+    AffinePhaseLattice state(types.point());
+    state.prepareBindings({values[1]});
     CHECK_FALSE(state.isInitialized());
+    CHECK(state.lookup(a) == nullptr);
+    CHECK(state.getBindings()[0].lanes == values[1].lanes);
     CHECK(llvm::failed(state.join(identity, outputs, {values[0]})));
     CHECK_FALSE(state.isInitialized());
     CHECK(
