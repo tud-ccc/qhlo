@@ -7,7 +7,6 @@
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
 
 #include <cassert>
-#include <limits>
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/STLExtras.h>
 #include <mlir/IR/BuiltinTypes.h>
@@ -36,31 +35,6 @@ llvm::FailureOr<gf2::GF2AffineRelation> alignAffinePhaseRelation(
         form.getDirections());
     if (llvm::failed(aligned)) return llvm::failure();
     return gf2::GF2AffineRelation::fromGenerators(*aligned);
-}
-
-static llvm::FailureOr<ChangeResult> joinRelation(
-    AffinePhaseRelationRef &current,
-    const gf2::GF2AffineRelation &incoming)
-{
-    auto next = current ? current->join(incoming)
-                        : llvm::FailureOr<gf2::GF2AffineRelation>(incoming);
-    if (llvm::failed(next)) return llvm::failure();
-    if (current && *current == *next) return ChangeResult::NoChange;
-    current = std::make_shared<const gf2::GF2AffineRelation>(std::move(*next));
-    return ChangeResult::Change;
-}
-
-llvm::FailureOr<ChangeResult>
-ArmSummaryState::join(const gf2::GF2AffineRelation &incoming)
-{ return joinRelation(relation, incoming); }
-
-void ArmSummaryState::print(llvm::raw_ostream &stream) const
-{
-    if (!relation)
-        stream << "uninitialized";
-    else
-        stream << "arm summary: " << relation->getNumConstraints()
-               << " constraints";
 }
 
 static llvm::FailureOr<size_t> quantumWidth(Type type)
@@ -101,7 +75,7 @@ llvm::FailureOr<ChangeResult> AffinePhaseLattice::join(
     ValueRange outputs,
     llvm::ArrayRef<AffineQuantumValueState> incomingValues)
 {
-    if (!incoming || incoming->isBottom()) return llvm::failure();
+    if (!incoming) return llvm::failure();
     llvm::DenseSet<Value> seen;
     size_t index = 0;
     for (Value output : outputs) {
@@ -139,7 +113,11 @@ llvm::FailureOr<ChangeResult> AffinePhaseLattice::join(
         if (left.value != right.value || left.lanes != right.lanes)
             return llvm::failure();
     if (context == incoming) return ChangeResult::NoChange;
-    return joinRelation(context, *incoming);
+    auto next = context->join(*incoming);
+    if (llvm::failed(next)) return llvm::failure();
+    if (*context == *next) return ChangeResult::NoChange;
+    context = std::make_shared<const gf2::GF2AffineRelation>(std::move(*next));
+    return ChangeResult::Change;
 }
 
 const AffineQuantumValueState* AffinePhaseLattice::lookup(Value value) const
@@ -157,49 +135,6 @@ void AffinePhaseLattice::print(llvm::raw_ostream &stream) const
         stream << "uninitialized";
     else
         stream << "quantum tuple: " << values.size() << " values";
-}
-
-llvm::FailureOr<AffinePhaseEdgeMapping> AffinePhaseEdgeMapping::create(
-    TypeRange sourceTypes,
-    TypeRange targetTypes,
-    llvm::ArrayRef<size_t> sourceForTarget)
-{
-    if (targetTypes.size() != sourceForTarget.size()) return llvm::failure();
-    llvm::SmallVector<size_t> offsets;
-    size_t count = 0;
-    for (Type type : sourceTypes) {
-        auto width = quantumWidth(type);
-        if (llvm::failed(width)
-            || *width > std::numeric_limits<size_t>::max() - count)
-            return llvm::failure();
-        offsets.push_back(count);
-        count += *width;
-    }
-    for (auto [target, source] : llvm::zip_equal(targetTypes, sourceForTarget))
-        if (source >= sourceTypes.size() || target != sourceTypes[source])
-            return llvm::failure();
-    llvm::SmallVector<size_t> mapping;
-    for (auto [target, source] :
-         llvm::zip_equal(targetTypes, sourceForTarget)) {
-        auto width = quantumWidth(target);
-        if (llvm::failed(width)) return llvm::failure();
-        for (size_t lane = 0; lane < *width; ++lane)
-            mapping.push_back(offsets[source] + lane);
-    }
-    return AffinePhaseEdgeMapping(count, sourceForTarget, mapping);
-}
-
-llvm::FailureOr<AffineLaneTuple>
-AffinePhaseEdgeMapping::map(llvm::ArrayRef<AffineExprRef> lanes) const
-{
-    if (lanes.size() != numSourceLanes) return llvm::failure();
-    for (const auto &lane : lanes)
-        if (!lane
-            || !(lane->getEnvironment() == lanes.front()->getEnvironment()))
-            return llvm::failure();
-    AffineLaneTuple result;
-    for (size_t source : sourceLanes) result.push_back(lanes[source]);
-    return result;
 }
 
 } // namespace mlir::quantum

@@ -87,8 +87,6 @@ private:
 /// bottom.
 enum class PredicateProof { Proven, NotProven, Unreachable };
 
-struct AffineRelationApplication;
-
 /// Affine relation R(X,Y) represented by canonical equations p(X,Y) = 0.
 ///
 /// Top and bottom are initialized relations. Inconsistent equations yield
@@ -161,7 +159,7 @@ public:
     /// and listed symbols. Caller restrictions remain in the returned relation.
     ///
     /// @retval failure Invalid predicates, scope, signature, or arities.
-    llvm::FailureOr<AffineRelationApplication> apply(
+    llvm::FailureOr<GF2AffineRelation> apply(
         llvm::ArrayRef<AffineExpr> incoming,
         const GF2AffineRelation &callerContext,
         const RelationSignature &resultSignature) const;
@@ -205,26 +203,6 @@ private:
     RelationSignature signature;
     Matrix constraints;
     bool unreachable;
-};
-
-/// Output expressions in a fresh scope for one relation application.
-///
-/// callerSymbols[i] names caller input slot i in this scope. localSymbols are
-/// independent choices shared by all outputs. Outputs are conditional on the
-/// joint relation; its caller constraints must also be retained.
-struct AffineOutputParameterization {
-    SymbolEnvironment environment;
-    llvm::SmallVector<size_t> callerSymbols;
-    llvm::SmallVector<size_t> localSymbols;
-    llvm::SmallVector<AffineExpr> outputs;
-};
-
-struct AffineRelationApplication {
-    /// Inputs retain caller/history coordinates; outputs name the applied
-    /// tuple. Projecting away outputs yields the exact caller constraints.
-    GF2AffineRelation relation;
-    /// Absent exactly for bottom, including zero-output applications.
-    std::optional<AffineOutputParameterization> parameterization;
 };
 
 } // namespace mlir::quantum::gf2

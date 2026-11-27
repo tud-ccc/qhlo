@@ -205,7 +205,7 @@ std::vector<std::complex<double>> unitary(mlir::qpu::CircuitOp circuit)
 
 } // namespace
 
-TEST_CASE("Affine phase queries share complete tuples without re-solving")
+TEST_CASE("Affine phase lookups borrow complete dense tuples")
 {
     Fixture fixture;
     auto module = fixture.circuit(R"(
@@ -217,16 +217,19 @@ TEST_CASE("Affine phase queries share complete tuples without re-solving")
     auto split =
         *circuit.getBody().front().getOps<mlir::quantum::SplitOp>().begin();
     AffinePhaseAnalysis analysis(circuit);
-    auto a = checked(analysis.query(split.getResult()[0]));
-    auto statistics = analysis.getStatistics();
-    auto b = checked(analysis.query(split.getResult()[1]));
-    auto entry =
-        checked(analysis.query(circuit.getBody().front().getArgument(0)));
-    CHECK(a[0].lanes[0] == entry[0].lanes[0]);
-    CHECK(b[0].lanes[0] == entry[0].lanes[1]);
+    CHECK(analysis.getStateAfter(split) == nullptr);
+    REQUIRE(mlir::succeeded(analysis.analyze()));
+    auto &block = circuit.getBody().front();
+    auto* state = analysis.getStateAfter(split);
+    REQUIRE(state);
+    auto* entry = analysis.getEntryState(&block);
+    REQUIRE(entry);
+    auto* input = entry->lookup(block.getArgument(0));
+    REQUIRE(input);
+    CHECK(state->lookup(split.getResult()[0])->lanes[0] == input->lanes[0]);
+    CHECK(state->lookup(split.getResult()[1])->lanes[0] == input->lanes[1]);
     CHECK(mlir::succeeded(analysis.analyze()));
-    CHECK(analysis.getStatistics().visits == statistics.visits);
-    CHECK(analysis.getStatistics().stateChanges == statistics.stateChanges);
+    CHECK(analysis.getStateAfter(split) == state);
 }
 
 TEST_CASE(
@@ -342,8 +345,7 @@ TEST_CASE("Affine Rz merge leaves a failed circuit unchanged")
     CHECK_FALSE(analysis.getFailure()->reason.empty());
     auto firstFailure = *analysis.getFailure();
     CHECK(mlir::failed(analysis.analyze()));
-    CHECK(
-        mlir::failed(analysis.query(circuit.getBody().front().getArgument(0))));
+    CHECK(analysis.getEntryState(&circuit.getBody().front()) == nullptr);
     CHECK(mlir::failed(analysis.collectPhaseCandidates()));
     CHECK(analysis.getFailure()->operation == firstFailure.operation);
     CHECK(analysis.getFailure()->reason == firstFailure.reason);
@@ -450,14 +452,22 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
     auto candidates = checked(analysis.collectPhaseCandidates());
     REQUIRE(candidates.size() == 2);
     const auto &relation = *candidates.front().context;
-    auto inputs =
-        checked(analysis.query(circuit.getBody().front().getArgument(0)))
-            .front()
-            .lanes;
+    auto &block = circuit.getBody().front();
+    auto* entry = analysis.getEntryState(&block);
+    REQUIRE(entry);
+    auto inputs = entry->lookup(block.getArgument(0))->lanes;
     auto conditional =
         *circuit.getBody().front().getOps<mlir::scf::IfOp>().begin();
     auto armValue = conditional.getElseRegion().front().front().getResult(0);
-    auto formal = checked(analysis.query(armValue)).front().lanes;
+    auto* formalState = analysis.getStateAfter(armValue.getDefiningOp());
+    REQUIRE(formalState);
+    const auto &formal = formalState->lookup(armValue)->lanes;
+    auto &thenBlock = conditional.getThenRegion().front();
+    auto split = *block.getOps<mlir::quantum::SplitOp>().begin();
+    auto* capture = analysis.lookup(split.getResult()[0], thenBlock);
+    REQUIRE(capture);
+    CHECK_FALSE(
+        capture->lanes[0]->getEnvironment() == inputs[0]->getEnvironment());
     // Even a caller-dead arm keeps its independently seeded coordinates.
     CHECK_FALSE(
         formal.front()->getEnvironment() == inputs.front()->getEnvironment());

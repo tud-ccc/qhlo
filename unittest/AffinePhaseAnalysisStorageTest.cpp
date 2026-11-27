@@ -42,13 +42,10 @@ SymbolEnvironment makeEnvironment(size_t count)
 
 } // namespace
 
-TEST_CASE("Affine phase storage shares structural values and counts requests")
+TEST_CASE("Affine phase storage shares structural values")
 {
     AffinePhaseAnalysisStorage storage;
-    auto initial = storage.getStatistics();
-    CHECK(initial.internRequests == 0);
-    CHECK(initial.internHits == 0);
-    CHECK(initial.uniqueExpressions == 0);
+    CHECK(storage.size() == 0);
     auto environment = makeEnvironment(1);
     auto zero = storage.intern(AffineExpr::zero(environment));
     auto one = storage.intern(AffineExpr::one(environment));
@@ -59,10 +56,7 @@ TEST_CASE("Affine phase storage shares structural values and counts requests")
     CHECK(storage.intern(*x) == x);
     CHECK(storage.intern(takeValue(x->xorWith(*x))) == zero);
     CHECK(storage.intern(takeValue(complement->xorWith(*one))) == x);
-    auto statistics = storage.getStatistics();
-    CHECK(statistics.internRequests == 7);
-    CHECK(statistics.internHits == 3);
-    CHECK(statistics.uniqueExpressions == 4);
+    CHECK(storage.size() == 4);
 }
 
 TEST_CASE("Affine phase storage distinguishes scopes and independent owners")
@@ -85,8 +79,8 @@ TEST_CASE("Affine phase storage distinguishes scopes and independent owners")
     CHECK(otherOwner != reference);
     CHECK(*otherOwner == *reference);
     CHECK(second.intern(value) == otherOwner);
-    CHECK(first.getStatistics().uniqueExpressions == 4);
-    CHECK(second.getStatistics().uniqueExpressions == 1);
+    CHECK(first.size() == 4);
+    CHECK(second.size() == 1);
 }
 
 TEST_CASE(
@@ -121,7 +115,7 @@ TEST_CASE(
         CHECK(storage.intern(high) == interned);
         CHECK(takeValue(interned->getCoefficient(bit)));
     }
-    CHECK(storage.getStatistics().uniqueExpressions == 7);
+    CHECK(storage.size() == 7);
 }
 
 TEST_CASE(
@@ -149,10 +143,7 @@ TEST_CASE(
     CHECK(references[0] == zero);
     for (const auto &reference : references)
         CHECK(storage.intern(*reference) == reference);
-    auto statistics = storage.getStatistics();
-    CHECK(statistics.uniqueExpressions == 512);
-    CHECK(statistics.internRequests == 1025);
-    CHECK(statistics.internHits == 513);
+    CHECK(storage.size() == 512);
 }
 
 TEST_CASE(
@@ -172,7 +163,7 @@ TEST_CASE(
     auto grown = takeValue(identity.join(GF2AffineRelation::top(signature)));
     CHECK(takeValue(grown.proveEqual(*x, *y)) == PredicateProof::NotProven);
     CHECK(x != y);
-    CHECK(storage.getStatistics().uniqueExpressions == 2);
+    CHECK(storage.size() == 2);
 }
 
 TEST_CASE(

@@ -29,20 +29,12 @@ size_t AffinePhaseAnalysisStorage::ExpressionHash::operator()(
 AffineExprRef
 AffinePhaseAnalysisStorage::intern(const gf2::AffineExpr &expression)
 {
-    ++internRequests;
     // Avoid allocation on an intern hit.
     auto found = expressions.find(expression);
-    if (found != expressions.end()) {
-        ++internHits;
-        return *found;
-    }
+    if (found != expressions.end()) return *found;
     auto owned = std::make_shared<const gf2::AffineExpr>(expression);
     expressions.insert(owned);
     return owned;
 }
-
-AffinePhaseAnalysisStorage::Statistics
-AffinePhaseAnalysisStorage::getStatistics() const
-{ return {internRequests, internHits, expressions.size()}; }
 
 } // namespace mlir::quantum

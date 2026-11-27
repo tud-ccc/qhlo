@@ -11,7 +11,6 @@
 #include <cstddef>
 #include <memory>
 #include <mlir/Analysis/DataFlow/DenseAnalysis.h>
-#include <mlir/IR/TypeRange.h>
 #include <mlir/IR/Value.h>
 
 namespace mlir::quantum {
@@ -62,52 +61,6 @@ public:
 private:
     AffinePhaseRelationRef context;
     llvm::SmallVector<AffineQuantumValueState> values;
-};
-
-/// U is null; the first relation fixes the interface.
-/// Initialized relations grow by affine hull, including bottom.
-class ArmSummaryState : public AnalysisState {
-public:
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ArmSummaryState)
-    using AnalysisState::AnalysisState;
-
-    const AffinePhaseRelationRef &getRelation() const { return relation; }
-    llvm::FailureOr<ChangeResult> join(const gf2::GF2AffineRelation &incoming);
-    void print(llvm::raw_ostream &stream) const override;
-
-private:
-    AffinePhaseRelationRef relation;
-};
-
-/// Complete typed edge mapping, including classical ports and captures.
-class AffinePhaseEdgeMapping {
-public:
-    /// Binds target port i to source port sourceForTarget[i].
-    /// Quantum lane mappings are derived after validating the complete edge.
-    static llvm::FailureOr<AffinePhaseEdgeMapping> create(
-        TypeRange sourceTypes,
-        TypeRange targetTypes,
-        llvm::ArrayRef<size_t> sourceForTarget);
-
-    size_t getNumSourceLanes() const { return numSourceLanes; }
-    llvm::ArrayRef<size_t> getSourcePorts() const { return sourcePorts; }
-    llvm::ArrayRef<size_t> getSourceLanes() const { return sourceLanes; }
-    llvm::FailureOr<AffineLaneTuple>
-    map(llvm::ArrayRef<AffineExprRef> lanes) const;
-
-private:
-    AffinePhaseEdgeMapping(
-        size_t count,
-        llvm::ArrayRef<size_t> ports,
-        llvm::ArrayRef<size_t> lanes)
-            : numSourceLanes(count),
-              sourcePorts(ports),
-              sourceLanes(lanes)
-    {}
-
-    size_t numSourceLanes;
-    llvm::SmallVector<size_t> sourcePorts;
-    llvm::SmallVector<size_t> sourceLanes;
 };
 
 } // namespace mlir::quantum

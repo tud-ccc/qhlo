@@ -98,64 +98,6 @@ static GF2AffineRelation mapRelation(
     return checkedValue(GF2AffineRelation::fromEquations(target, equations));
 }
 
-static AffineOutputParameterization
-parameterizeOutputs(const GF2AffineRelation &relation)
-{
-    assert(!relation.isBottom());
-    const auto &signature = relation.getSignature();
-    // Put outputs first so RREF solves them in terms of the original caller
-    // coordinates and free output choices, instead of changing caller basis.
-    auto outputFirstSignature = checkedValue(
-        RelationSignature::create(
-            signature.getEnvironment(),
-            signature.getOutputSymbols(),
-            signature.getInputSymbols()));
-    auto outputFirst = checkedValue(
-        GF2AffineRelation::fromEquations(
-            outputFirstSignature,
-            relation.getConstraints()));
-    llvm::SmallVector<std::optional<AffineExpr>> definitions(
-        signature.getNumOutputs());
-    for (const auto &equation : outputFirst.getConstraints())
-        for (auto [slot, symbol] :
-             llvm::enumerate(signature.getOutputSymbols())) {
-            if (!checkedValue(equation.getCoefficient(symbol))) continue;
-            definitions[slot] = equation;
-            break;
-        }
-
-    AffineOutputParameterization result;
-    llvm::SmallVector<AffineExpr> replacements(
-        signature.getEnvironment().getNumSymbols(),
-        AffineExpr::zero(result.environment));
-    for (size_t symbol : signature.getInputSymbols()) {
-        size_t mapped = result.environment.addSymbol();
-        result.callerSymbols.push_back(mapped);
-        replacements[symbol] =
-            checkedValue(AffineExpr::variable(result.environment, mapped));
-    }
-    result.outputs.assign(
-        signature.getNumOutputs(),
-        AffineExpr::zero(result.environment));
-    for (auto [slot, symbol] : llvm::enumerate(signature.getOutputSymbols())) {
-        if (definitions[slot]) continue;
-        size_t local = result.environment.addSymbol();
-        result.localSymbols.push_back(local);
-        result.outputs[slot] =
-            checkedValue(AffineExpr::variable(result.environment, local));
-        replacements[symbol] = result.outputs[slot];
-    }
-    // Every other pivot output has coefficient zero in an RREF row. Replacing
-    // the row's own pivot by zero therefore leaves precisely its solved RHS.
-    for (size_t slot = 0; slot < definitions.size(); ++slot)
-        if (definitions[slot])
-            result.outputs[slot] = checkedValue(
-                definitions[slot]->substitute(
-                    result.environment,
-                    replacements));
-    return result;
-}
-
 RelationSignature::RelationSignature(
     const SymbolEnvironment &environment,
     llvm::ArrayRef<size_t> inputSymbols,
@@ -499,7 +441,7 @@ llvm::FailureOr<GF2AffineRelation> GF2AffineRelation::compose(
         resultSignature.getSymbols());
 }
 
-llvm::FailureOr<AffineRelationApplication> GF2AffineRelation::apply(
+llvm::FailureOr<GF2AffineRelation> GF2AffineRelation::apply(
     llvm::ArrayRef<AffineExpr> incoming,
     const GF2AffineRelation &callerContext,
     const RelationSignature &resultSignature) const
@@ -540,12 +482,7 @@ llvm::FailureOr<AffineRelationApplication> GF2AffineRelation::apply(
             AffineExpr::variable(environment, inputSymbols[slot])))));
     }
     graph = checkedValue(graph.restrict(equations));
-    auto relation = checkedValue(graph.compose(*this, resultSignature));
-    std::optional<AffineOutputParameterization> parameterization;
-    if (!relation.isBottom()) parameterization = parameterizeOutputs(relation);
-    return AffineRelationApplication{
-        std::move(relation),
-        std::move(parameterization)};
+    return graph.compose(*this, resultSignature);
 }
 
 llvm::FailureOr<GF2AffineRelation>

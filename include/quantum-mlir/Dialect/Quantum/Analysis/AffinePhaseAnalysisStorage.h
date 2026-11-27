@@ -25,12 +25,6 @@ using AffineExprRef = std::shared_ptr<const gf2::AffineExpr>;
 /// lifetime. Separate tables have independent sharing identities.
 class AffinePhaseAnalysisStorage {
 public:
-    struct Statistics {
-        size_t internRequests;
-        size_t internHits;
-        size_t uniqueExpressions;
-    };
-
     AffinePhaseAnalysisStorage() = default;
     AffinePhaseAnalysisStorage(const AffinePhaseAnalysisStorage &) = delete;
     AffinePhaseAnalysisStorage &
@@ -44,7 +38,7 @@ public:
     /// @post Equal keys in this table yield the same handle.
     /// Scopes are preserved on insertion.
     AffineExprRef intern(const gf2::AffineExpr &expression);
-    Statistics getStatistics() const;
+    size_t size() const { return expressions.size(); }
 
 private:
     struct ExpressionHash {
@@ -68,8 +62,6 @@ private:
 
     std::unordered_set<AffineExprRef, ExpressionHash, ExpressionEqual>
         expressions;
-    size_t internRequests = 0;
-    size_t internHits = 0;
 };
 
 } // namespace mlir::quantum

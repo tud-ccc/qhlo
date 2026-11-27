@@ -78,6 +78,8 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
     llvm::SmallVector<Value> quantumValues;
     llvm::SmallVector<size_t> symbols;
     auto &block = root.getBody().front();
+    const auto &environment =
+        getEntryState(&block)->getContext()->getSignature().getEnvironment();
     for (auto [index, argument] : llvm::enumerate(block.getArguments())) {
         names.try_emplace(argument, "%arg" + std::to_string(index));
         if (isa<QubitType>(argument.getType()))
@@ -96,16 +98,14 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
     for (Value value : quantumValues) {
         auto* producer = value.getDefiningOp();
         if (producer && !isa<AllocOp, HOp, scf::IfOp>(producer)) continue;
-        auto* state = lookupTuple(value);
-        for (auto [lane, predicate] :
-             llvm::enumerate(state->lookup(value)->lanes)) {
+        auto* state = lookup(value, block);
+        for (auto [lane, predicate] : llvm::enumerate(state->lanes)) {
             size_t symbol = 0;
-            while (symbol < getEnvironment().getNumSymbols()
+            while (symbol < environment.getNumSymbols()
                    && !*predicate->getCoefficient(symbol))
                 ++symbol;
             assert(
-                symbol < getEnvironment().getNumSymbols()
-                && "Origin is a variable");
+                symbol < environment.getNumSymbols() && "Origin is a variable");
             stream << "  symbol s" << symbols.size() << " = "
                    << names.lookup(value) << "[" << lane << "] (";
             if (auto* operation = value.getDefiningOp())
@@ -117,7 +117,7 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
         }
     }
     for (Value value : quantumValues) {
-        const auto* state = lookupTuple(value)->lookup(value);
+        const auto* state = lookup(value, block);
         assert(state && "Complete analysis populated each quantum value");
         stream << "  value " << names.lookup(value) << " (";
         if (auto* operation = value.getDefiningOp())
@@ -149,11 +149,8 @@ void AffinePhaseAnalysis::print(llvm::raw_ostream &stream, size_t circuitIndex)
         }
         stream << "\n";
     }
-    stream << "  stats visits=" << statistics.visits
-           << " state-changes=" << statistics.stateChanges
-           << " lookups=" << statistics.lookups
-           << " symbols=" << getEnvironment().getNumSymbols()
-           << " expressions=" << storage.getStatistics().uniqueExpressions
+    stream << "  symbols=" << environment.getNumSymbols()
+           << " expressions=" << storage.size()
            << " candidates=" << candidates.size()
            << " predicate-refs=" << references
            << " unique-predicates=" << unique.size() << "\n";
