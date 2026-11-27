@@ -395,18 +395,21 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
 {
     Fixture fixture;
     bool knownTrue = false;
+    bool knownFalse = false;
     bool independent = false;
     bool nested = false;
     SUBCASE("Unknown guard joins both arms") {}
     SUBCASE("A constant guard selects the identity arm") { knownTrue = true; }
+    SUBCASE("A false guard selects the exchange arm") { knownFalse = true; }
     SUBCASE("Arm-local H results are independent") { independent = true; }
     SUBCASE("A caller-known guard does not specialize a nested formal summary")
     {
         knownTrue = true;
         nested = true;
     }
-    auto condition = knownTrue ? "arith.constant true"
-                               : "arith.cmpf ogt, %alpha, %beta : f64";
+    auto condition = knownTrue    ? "arith.constant true"
+                     : knownFalse ? "arith.constant false"
+                                  : "arith.cmpf ogt, %alpha, %beta : f64";
     auto alternate = independent ? R"mlir(
         %a3 = "quantum.H"(%a) : (!quantum.qubit<1>) -> !quantum.qubit<1>
         %b3 = "quantum.H"(%b) : (!quantum.qubit<1>) -> !quantum.qubit<1>
@@ -481,6 +484,9 @@ TEST_CASE("Affine if summaries preserve joint parity and historical predicates")
         checked(relation.proveEqual(*candidates[0].predicates[0], *inputs[0]))
         == (knownTrue && !nested ? PredicateProof::Proven
                                  : PredicateProof::NotProven));
+    CHECK(
+        checked(relation.proveEqual(*candidates[0].predicates[0], *inputs[1]))
+        == (knownFalse ? PredicateProof::Proven : PredicateProof::NotProven));
     CHECK(
         checked(provePhasePredicatesEqual(candidates[0], candidates[1]))
         == PredicateProof::NotProven);

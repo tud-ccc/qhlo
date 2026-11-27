@@ -16,6 +16,7 @@
 #include <mlir/Analysis/DataFlow/DeadCodeAnalysis.h>
 #include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/Interfaces/CallInterfaces.h>
+#include <mlir/Interfaces/ControlFlowInterfaces.h>
 #include <mlir/Interfaces/SideEffectInterfaces.h>
 #include <mlir/Transforms/RegionUtils.h>
 #include <optional>
@@ -40,7 +41,7 @@ static llvm::FailureOr<llvm::SmallVector<unsigned>>
 freshResultIndices(Operation* op)
 {
     llvm::SmallVector<unsigned> indices;
-    if (isa<scf::IfOp>(op)) {
+    if (isa<RegionBranchOpInterface>(op)) {
         for (auto [index, value] : llvm::enumerate(op->getResults()))
             if (isQubit(value.getType())) indices.push_back(index);
     } else if (auto interface = dyn_cast<InferAffineSupportInterface>(op))
@@ -319,6 +320,21 @@ static llvm::FailureOr<gf2::GF2AffineRelation> summarizeArm(
     return renameInterface(*projected, signature);
 }
 
+static bool hasCompleteForwarding(
+    RegionBranchOpInterface branch,
+    RegionBranchPoint source,
+    RegionSuccessor target)
+{
+    auto operands = branch.getSuccessorOperands(source, target);
+    auto inputs = branch.getSuccessorInputs(target);
+    ValueRange expected =
+        target.isOperation()
+            ? branch->getResults()
+            : ValueRange(target.getSuccessor()->front().getArguments());
+    return llvm::equal(inputs, expected)
+           && llvm::equal(operands.getTypes(), inputs.getTypes());
+}
+
 } // namespace
 
 class AffinePhaseDataFlow : public mlir::dataflow::DenseForwardDataFlowAnalysis<
@@ -368,7 +384,7 @@ public:
         if (owner.circuitFailure) return failure();
         if (op == owner.circuit.getOperation()) return success();
         bool formal = op->getParentOp() != owner.circuit;
-        auto conditional = dyn_cast<scf::IfOp>(op);
+        auto conditional = dyn_cast<RegionBranchOpInterface>(op);
         if (!formal && !conditional) return Base::processOperation(op);
 
         auto* point = getProgramPointAfter(op);
@@ -383,7 +399,7 @@ public:
             getProgramPointBefore(op));
         if (!before->isInitialized()) return success();
         if (conditional)
-            return transferIf(
+            return transferConditional(
                 point,
                 conditional,
                 *before,
@@ -408,20 +424,20 @@ public:
         const AffinePhaseLattice &,
         AffinePhaseLattice* after) override
     {
-        auto conditional = dyn_cast<scf::IfOp>(branch.getOperation());
-        if (!conditional
-            || conditional->getParentOfType<qpu::CircuitOp>() != owner.circuit
+        if (branch->getParentOfType<qpu::CircuitOp>() != owner.circuit
             || regionFrom || !regionTo
-            || *regionTo >= conditional->getNumRegions()) {
+            || *regionTo >= branch->getNumRegions()) {
             (void)owner.fail(
                 branch.getOperation(),
                 "unsupported affine region transfer; exits require joint "
                 "summary application");
             return;
         }
-        auto &region = conditional->getRegion(*regionTo);
+        auto &region = branch->getRegion(*regionTo);
         if (region.empty() || !isSeededEntry(*after, region.front())) {
-            (void)owner.fail(conditional, "invalid affine formal entry");
+            (void)owner.fail(
+                branch.getOperation(),
+                "invalid affine formal entry");
             return;
         }
         // A live caller edge must not modify the independently seeded entry.
@@ -438,7 +454,12 @@ public:
         auto &block = *operation->getBlock();
         const auto &scope = before.getContext()->getSignature();
         llvm::SmallVector<AffineLaneTuple> operands;
-        for (Value value : operation->getOperands()) {
+        ValueRange forwarded = operation->getOperands();
+        if (auto terminator =
+                dyn_cast<RegionBranchTerminatorOpInterface>(operation))
+            forwarded = terminator.getSuccessorOperands(
+                RegionSuccessor(operation->getParentOp()));
+        for (Value value : forwarded) {
             if (!isQubit(value.getType())) continue;
             auto* input = operandTuple(point, block, value);
             if (!input) return success();
@@ -447,7 +468,7 @@ public:
                 return owner.fail(operation, "missing quantum tuple member");
             operands.push_back(member->lanes);
         }
-        if (isa<scf::YieldOp, qpu::ReturnOp>(operation))
+        if (isa<RegionBranchTerminatorOpInterface, qpu::ReturnOp>(operation))
             return publish(after, {}, {}, before.getContext());
         bool quantum = llvm::any_of(operation->getResultTypes(), isQubit)
                        || !operands.empty();
@@ -485,42 +506,63 @@ private:
     LogicalResult registerBlock(Block &block)
     {
         for (Operation &operation : block) {
-            if (auto conditional = dyn_cast<scf::IfOp>(operation)) {
-                if (!conditional.getThenRegion().hasOneBlock()
-                    || (conditional.getElseRegion().empty()
-                        && conditional.getNumResults())
+            // Interface plumbing does not broaden affine eligibility.
+            if (isa<scf::IfOp>(operation)) {
+                auto branch = cast<RegionBranchOpInterface>(&operation);
+                if (!operation.getRegion(0).hasOneBlock()
                     || !llvm::all_of(
-                        conditional.getResultTypes(),
+                        operation.getResultTypes(),
                         isBoundaryType))
                     return owner.fail(
-                        conditional,
+                        &operation,
                         "invalid conditional interface");
-                for (Region &region : conditional->getRegions()) {
+                llvm::SmallVector<RegionSuccessor> entries;
+                branch.getSuccessorRegions(
+                    RegionBranchPoint::parent(),
+                    entries);
+                for (auto entry : entries)
+                    if (!hasCompleteForwarding(
+                            branch,
+                            RegionBranchPoint::parent(),
+                            entry))
+                        return owner.fail(
+                            &operation,
+                            "invalid conditional interface");
+                for (Region &region : operation.getRegions()) {
                     if (region.empty()) continue;
                     if (!region.hasOneBlock())
                         return owner.fail(
-                            conditional,
+                            &operation,
                             "if interfaces require single-block regions");
                     auto &body = region.front();
-                    auto yield =
+                    auto terminator =
                         body.empty()
-                            ? scf::YieldOp()
-                            : dyn_cast<scf::YieldOp>(body.getTerminator());
-                    // Check the complete interface before selecting quantum
-                    // lanes.
-                    if (body.getNumArguments() || !yield
-                        || !llvm::equal(
-                            yield.getOperandTypes(),
-                            conditional.getResultTypes()))
+                            ? RegionBranchTerminatorOpInterface()
+                            : dyn_cast<RegionBranchTerminatorOpInterface>(
+                                  body.back());
+                    if (body.getNumArguments() || !terminator)
                         return owner.fail(
-                            conditional,
+                            &operation,
                             "invalid conditional interface");
+                    llvm::SmallVector<RegionSuccessor> exits;
+                    branch.getSuccessorRegions(
+                        RegionBranchPoint(terminator),
+                        exits);
+                    for (auto exit : exits)
+                        if (exit != &operation
+                            || !hasCompleteForwarding(
+                                branch,
+                                RegionBranchPoint(terminator),
+                                exit))
+                            return owner.fail(
+                                &operation,
+                                "invalid conditional interface");
                     if (failed(registerBlock(body))) return failure();
                 }
                 continue;
             }
-            if (isa<scf::YieldOp>(operation)
-                && isa<scf::IfOp>(operation.getParentOp()))
+            if (isa<RegionBranchTerminatorOpInterface>(operation)
+                && isa<RegionBranchOpInterface>(operation.getParentOp()))
                 continue;
             if (failed(owner.checkOperation(&operation))) return failure();
         }
@@ -531,14 +573,18 @@ private:
     {
         gf2::SymbolEnvironment scope;
         if (failed(owner.prepareBlock(block, inputs, scope))) return failure();
-        for (auto conditional : block.getOps<scf::IfOp>()) {
+        for (Operation &operation : block) {
+            auto conditional = dyn_cast<RegionBranchOpInterface>(&operation);
+            if (!conditional) continue;
             llvm::SetVector<Value> captures;
             // Body eligibility was checked before discovering captures.
             getUsedValuesDefinedAbove(conditional->getRegions(), captures);
             if (!llvm::all_of(captures, [](Value value) {
                     return isBoundaryType(value.getType());
                 }))
-                return owner.fail(conditional, "invalid conditional interface");
+                return owner.fail(
+                    conditional.getOperation(),
+                    "invalid conditional interface");
             for (Region &region : conditional->getRegions())
                 if (!region.empty()
                     && failed(initializeScope(
@@ -549,55 +595,69 @@ private:
         return success();
     }
 
-    LogicalResult transferIf(
+    LogicalResult transferConditional(
         ProgramPoint* point,
-        scf::IfOp operation,
+        RegionBranchOpInterface branch,
         const AffinePhaseLattice &before,
         AffinePhaseLattice* after)
     {
+        auto* operation = branch.getOperation();
+        auto destination = RegionSuccessor(operation);
+        auto results = branch.getSuccessorInputs(destination);
         const auto &context = *before.getContext();
         const auto &scope = context.getSignature();
         const auto* entry = getOrCreateFor<AffinePhaseLattice>(
             point,
-            getProgramPointBefore(&operation.getThenRegion().front()));
+            getProgramPointBefore(&operation->getRegion(0).front()));
         if (!entry->isInitialized()) return success();
         gf2::SymbolEnvironment temporary;
         llvm::SmallVector<size_t> in, out;
         for (const auto &binding : entry->getBindings())
             for (size_t i = 0; i < binding.lanes.size(); ++i)
                 in.push_back(temporary.addSymbol());
-        for (Type type : operation.getResultTypes())
+        for (Type type : results.getTypes())
             if (isQubit(type))
                 for (int64_t i = 0; i < cast<QubitType>(type).getSize(); ++i)
                     out.push_back(temporary.addSymbol());
         auto signature = gf2::RelationSignature::create(temporary, in, out);
         if (llvm::failed(signature))
             return owner.fail(operation, "invalid conditional interface");
-        bool actual = operation->getParentOp() == owner.circuit;
-        std::optional<bool> condition;
-        // Caller constants select applications, never reusable arm summaries.
-        if (actual) {
-            auto* lattice = getOrCreateFor<
-                mlir::dataflow::Lattice<mlir::dataflow::ConstantValue>>(
-                point,
-                operation.getCondition());
-            if (lattice->getValue().isUninitialized()) return success();
-            if (auto value = dyn_cast_or_null<IntegerAttr>(
-                    lattice->getValue().getConstantValue()))
-                condition = !value.getValue().isZero();
+        llvm::SmallVector<RegionBranchPoint> predecessors;
+        if (operation->getParentOp() == owner.circuit) {
+            auto* live =
+                getOrCreateFor<mlir::dataflow::PredecessorState>(point, point);
+            if (!live->allPredecessorsKnown())
+                return owner.fail(
+                    operation,
+                    "unknown conditional predecessors");
+            for (Operation* predecessor : live->getKnownPredecessors())
+                predecessors.push_back(
+                    predecessor == operation
+                        ? RegionBranchPoint::parent()
+                        : RegionBranchPoint(
+                              cast<RegionBranchTerminatorOpInterface>(
+                                  predecessor)));
+            if (predecessors.empty()) return success();
+        } else {
+            // Structural predecessors keep formal summaries caller-independent.
+            branch.getPredecessors(destination, predecessors);
         }
         auto joined = gf2::GF2AffineRelation::bottom(*signature);
-        for (Region &region : operation->getRegions()) {
-            if (region.empty()) continue;
-            bool thenArm = &region == &operation.getThenRegion();
-            if (condition && *condition != thenArm) continue;
-            if (actual) {
-                auto* executable = getOrCreateFor<mlir::dataflow::Executable>(
-                    point,
-                    getProgramPointBefore(&region.front()));
-                if (!executable->isLive()) return success();
+        for (auto predecessor : predecessors) {
+            if (predecessor.isParent()) {
+                // An absent else bypasses the regions without changing
+                // captures.
+                auto hull =
+                    joined.join(gf2::GF2AffineRelation::top(*signature));
+                if (llvm::failed(hull))
+                    return owner.fail(
+                        operation,
+                        "incompatible conditional summaries");
+                joined = std::move(*hull);
+                continue;
             }
-            auto &block = region.front();
+            auto terminator = predecessor.getTerminatorPredecessorOrNull();
+            auto &block = *terminator->getBlock();
             auto* end = getOrCreateFor<AffinePhaseLattice>(
                 point,
                 getProgramPointAfter(block.getTerminator()));
@@ -609,7 +669,8 @@ private:
             AffineLaneTuple armInputs, outputs;
             for (const auto &binding : armEntry->getBindings())
                 llvm::append_range(armInputs, binding.lanes);
-            for (Value yielded : block.getTerminator()->getOperands()) {
+            for (Value yielded :
+                 branch.getSuccessorOperands(predecessor, destination)) {
                 if (!isQubit(yielded.getType())) continue;
                 auto* producer = operandTuple(point, block, yielded);
                 if (!producer) return success();
@@ -632,14 +693,6 @@ private:
                     "incompatible conditional summaries");
             joined = std::move(*hull);
         }
-        if (operation.getElseRegion().empty() && (!condition || !*condition)) {
-            auto hull = joined.join(gf2::GF2AffineRelation::top(*signature));
-            if (llvm::failed(hull))
-                return owner.fail(
-                    operation,
-                    "incompatible conditional summaries");
-            joined = std::move(*hull);
-        }
         llvm::SmallVector<gf2::AffineExpr> incoming;
         for (const auto &binding : entry->getBindings()) {
             Value capture = binding.value;
@@ -653,7 +706,7 @@ private:
         }
         llvm::SmallVector<AffineQuantumValueState> values;
         llvm::SmallVector<size_t> outputs, retained;
-        for (Value result : operation.getResults()) {
+        for (Value result : results) {
             if (!isQubit(result.getType())) continue;
             auto lanes = owner.getPreparedLanes(result);
             for (const auto &lane : lanes)
@@ -685,11 +738,7 @@ private:
             return owner.fail(operation, "invalid conditional result relation");
         auto contextAfter = std::make_shared<const gf2::GF2AffineRelation>(
             std::move(*relation));
-        return publish(
-            after,
-            operation.getResults(),
-            values,
-            std::move(contextAfter));
+        return publish(after, results, values, std::move(contextAfter));
     }
 
     LogicalResult publish(

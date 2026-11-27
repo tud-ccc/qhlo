@@ -175,3 +175,30 @@ module {
     }) : () -> ()
   }
 }
+
+// -----
+
+// A false guard takes the bypass edge and analysis resumes after the if.
+// CHECK-LABEL: sym_name = "false_bypass"
+// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<1>, %[[THETA:.*]]: f64):
+// CHECK-NEXT: %[[FALSE:.*]] = arith.constant false
+// CHECK-NEXT: scf.if %[[FALSE]] {
+// CHECK-NEXT: %{{.*}} = arith.addf %[[THETA]], %[[THETA]] : f64
+// CHECK-NEXT: }
+// CHECK-NEXT: %[[ANGLE:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
+// CHECK-NEXT: %[[R:.*]] = "quantum.Rz"(%[[Q]], %[[ANGLE]])
+// CHECK-NEXT: "qpu.return"(%[[R]])
+module {
+  qpu.module @test {
+    "qpu.circuit"() <{sym_name = "false_bypass", function_type = (!quantum.qubit<1>, f64) -> (!quantum.qubit<1>)}> ({
+    ^bb0(%q: !quantum.qubit<1>, %theta: f64):
+      %false = arith.constant false
+      scf.if %false {
+        %unused = arith.addf %theta, %theta : f64
+      }
+      %a = "quantum.Rz"(%q, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      %b = "quantum.Rz"(%a, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
+      "qpu.return"(%b) : (!quantum.qubit<1>) -> ()
+    }) : () -> ()
+  }
+}
