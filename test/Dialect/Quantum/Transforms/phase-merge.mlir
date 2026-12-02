@@ -1,4 +1,4 @@
-// RUN: quantum-opt --canonicalize %s --split-input-file | FileCheck %s
+// RUN: quantum-opt --canonicalize %s --split-input-file | FileCheck %s --implicit-check-not='"quantum.CRy"'
 
 // CHECK-LABEL: func.func @merge_phase_x_vars(
 // CHECK: %[[Q:.+]]: {{.*}}, %[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}})
@@ -62,10 +62,10 @@ func.func @merge_phase_y_const(%q : !quantum.qubit<1>) -> !quantum.qubit<1> {
 // CHECK-LABEL: func.func @merge_controlled_phase(
 // CHECK: %[[C:.+]]: {{.*}}, %[[Q:.+]]: {{.*}}, %[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}})
 func.func @merge_controlled_phase(%c : !quantum.qubit<1>, %q : !quantum.qubit<1>, %theta1 : f64, %theta2 : f64) -> (!quantum.qubit<1>, !quantum.qubit<1>) {
-  // CHECK-DAG: %[[P:.+]] = arith.addf %[[T1]], %[[T2]] : f64
-  // CHECK-DAG: %[[C1:.+]], %[[Q1:.+]] = "quantum.CRy"(%[[C]], %[[Q]], %[[P]]) : (!quantum.qubit<1>, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+  // CHECK: %[[P:.+]] = arith.addf %[[T1]], %[[T2]] : f64
+  // CHECK-NEXT: %[[C1:.+]], %[[Q1:.+]] = "quantum.CRy"(%[[C]], %[[Q]], %[[P]]) : (!quantum.qubit<1>, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>, !quantum.qubit<1>)
   %c1, %qz = "quantum.CRy"(%c, %q, %theta1) : (!quantum.qubit<1>, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-  // CHECK-NOT: "quantum.Ry"
+  // CHECK-NOT: "quantum.CRy"
   %c2, %qzz = "quantum.CRy"(%c1, %qz, %theta2) : (!quantum.qubit<1>, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>, !quantum.qubit<1>)
   // CHECK: return %[[C1]], %[[Q1]]
   return %c2, %qzz : !quantum.qubit<1>, !quantum.qubit<1>

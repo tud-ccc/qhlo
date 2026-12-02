@@ -44,6 +44,9 @@ def add_runtime(name):
     return ToolSubst(f"%{name}", find_runtime(config.llvm_lib_dir, name))
 
 
+if config.enable_cpp_tests:
+    config.available_features.add("quantum-test-passes")
+
 # excludes: A list of directories to exclude from the testsuite. The 'Inputs'
 # subdirectories contain auxiliary inputs for various tests in their parent
 # directories.

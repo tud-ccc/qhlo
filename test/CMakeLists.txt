@@ -7,6 +7,7 @@
 project(check-quantum-mlir)
 
 llvm_canonicalize_cmake_booleans(
+        BUILD_TESTING
         MLIR_ENABLE_BINDINGS_PYTHON
         BACKEND_QIR
         FRONTEND_QASM

@@ -5,6 +5,7 @@ module {
     "qpu.circuit"() <{function_type = () -> tensor<32xi1>, sym_name = "main"}> ({
 // CHECK: OPENQASM 2.0;
 // CHECK-NEXT: include "qelib1.inc";
+// CHECK: qreg [[Q:q[0-9]+]][32];
       %cst = arith.constant dense<[false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true]> : tensor<32xi1>
       %c1 = arith.constant 1 : index
       %c32 = arith.constant 32 : index
@@ -74,6 +75,10 @@ module {
       "qillr.CNOT"(%0, %0) <{controlIndex = [28], operandSegmentSizes = array<i32: 1, 1>, targetIndex = [31]}> : (!qillr.qreg<32>, !qillr.qreg<32>) -> ()
       "qillr.CNOT"(%0, %0) <{controlIndex = [29], operandSegmentSizes = array<i32: 1, 1>, targetIndex = [31]}> : (!qillr.qreg<32>, !qillr.qreg<32>) -> ()
       "qillr.CNOT"(%0, %0) <{controlIndex = [30], operandSegmentSizes = array<i32: 1, 1>, targetIndex = [31]}> : (!qillr.qreg<32>, !qillr.qreg<32>) -> ()
+      // Check the parallel equality reduction controls the correct qubit.
+      // CHECK: creg [[C:c[0-9]+]][32];
+      // CHECK-NEXT: measure [[Q]][31] -> [[C]][31];
+      // CHECK-NEXT: if([[C]]==0) x [[Q]][31];
       %1 = "qillr.ralloc"() : () -> !qillr.rreg<32>
       "qillr.measure"(%0, %1) <{inputIndex = [31], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [31]}> : (!qillr.qreg<32>, !qillr.rreg<32>) -> ()
       %2 = "qpu.to_bits"(%1) : (!qillr.rreg<32>) -> tensor<32xi1>

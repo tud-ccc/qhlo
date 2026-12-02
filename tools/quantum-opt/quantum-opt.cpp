@@ -17,6 +17,11 @@
 
 using namespace mlir;
 
+#ifdef QUANTUM_INCLUDE_TESTS
+void registerTestRegisterMappingPass();
+void registerTestAffinePhasePasses();
+#endif
+
 int main(int argc, char* argv[])
 {
     DialectRegistry registry;
@@ -31,6 +36,11 @@ int main(int argc, char* argv[])
     quantum::registerQuantumPasses();
     quantum::registerConversionPasses();
     qillr::registerQILLRPasses();
+
+#ifdef QUANTUM_INCLUDE_TESTS
+    registerTestRegisterMappingPass();
+    registerTestAffinePhasePasses();
+#endif
 
     registerAllExtensions(registry);
 

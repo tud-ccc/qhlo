@@ -11,17 +11,16 @@ add_executable(quantum-mlir-tests
   AffinePhaseAnalysisTest.cpp
   AffinePhaseAnalysisStateTest.cpp
   AffinePhaseAnalysisStorageTest.cpp
-  AffinePhaseMergeTest.cpp
   AffineExprTest.cpp
   GF2AffineRelationTest.cpp
   GF2BackendTest.cpp
   QuantumOpsTest.cpp
-  RegisterMappingAnalysisTest.cpp
+  RegisterMappingInterfaceTest.cpp
   RegisterMappingTest.cpp
   main.cpp
 )
 
-# Test passes derive from MLIR classes and must match their RTTI setting.
+# MLIR-backed fixtures must match the LLVM RTTI setting.
 # Keep exceptions enabled for doctest's fatal assertions.
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(quantum-mlir-tests PRIVATE ${LLVM_CXXFLAGS_RTTI_DISABLE})
@@ -35,12 +34,6 @@ target_link_libraries(quantum-mlir-tests
     QuantumIR
     QPUIR
     QuantumAnalysis
-    QuantumTransforms
-    MLIRPass
-    MLIRParser
-    MLIRFuncDialect
-    MLIRControlFlowDialect
-    MLIRSCFDialect
 )
 
 doctest_discover_tests(quantum-mlir-tests)
