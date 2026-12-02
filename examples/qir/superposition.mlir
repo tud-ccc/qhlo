@@ -7,10 +7,10 @@ func.func @main()  -> i1 {
 
   // Apply Hadamard gate followed by CNOT to put q0, q1 into superposition: |+⟩ = (|0⟩ + |1⟩) / sqrt(2)
   "qillr.H" (%q0) : (!qillr.qreg<1>) -> ()
-  "qillr.CNOT" (%q0, %q1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  "qillr.CNOT" (%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
 
   // Measure the qubit
-  "qillr.measure" (%q0, %r0) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+  "qillr.measure" (%q0, %r0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
   %output = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>
   %c0 = arith.constant 0 : index
   %result = tensor.extract %output[%c0] : tensor<1xi1>

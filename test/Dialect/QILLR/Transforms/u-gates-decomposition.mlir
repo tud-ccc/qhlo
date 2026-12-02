@@ -17,3 +17,15 @@ module {
     return %q : !qillr.qreg<1>
   }
 }
+
+// Grouped access must survive decomposition without being scalarized.
+func.func @grouped_u3(%a: !qillr.qreg<8>, %b: !qillr.qreg<4>, %theta: f64, %phi: f64, %lambda: f64) {
+  // CHECK-LABEL: @grouped_u3
+  // CHECK: "qillr.Rz"(%{{.*}}, %{{.*}}, %{{.*}}) <{index = [], inputAccesses = [#qillr.range<start = 1, stop = 5, stride = 2>, 0 : index]}>
+  // CHECK-NEXT: "qillr.Ry"(%{{.*}}, %{{.*}}, %{{.*}}) <{index = [], inputAccesses = [#qillr.range<start = 1, stop = 5, stride = 2>, 0 : index]}>
+  // CHECK-NEXT: "qillr.Rz"(%{{.*}}, %{{.*}}, %{{.*}}) <{index = [], inputAccesses = [#qillr.range<start = 1, stop = 5, stride = 2>, 0 : index]}>
+  "qillr.U3"(%a, %b, %theta, %phi, %lambda) <{
+    inputAccesses = [#qillr.range<start = 1, stop = 5, stride = 2>, 0 : index]
+  }> : (!qillr.qreg<8>, !qillr.qreg<4>, f64, f64, f64) -> ()
+  return
+}

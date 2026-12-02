@@ -46,7 +46,7 @@ module {
       %r = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
 
       "qillr.H"(%q) : (!qillr.qreg<1>) -> ()
-      "qillr.measure"(%q, %r) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+      "qillr.measure"(%q, %r) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
       %m = "qpu.to_bits"(%r) : (!qillr.rreg<1>) -> tensor<1xi1>
 
       %oneInt = arith.constant 1 : i32
@@ -70,12 +70,12 @@ func.func @test_qasm_output_correctness() -> ()  {
 
     %4 = arith.constant 3.141500 : f64
     "qillr.Rx" (%0, %4) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%0, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
-    "qillr.swap" (%0, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
-    "qillr.measure" (%0, %2) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.CNOT" (%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.swap" (%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.measure" (%0, %2) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 
     %5 = "qpu.to_bits" (%2) : (!qillr.rreg<1>) -> tensor<1xi1>
-    "qillr.measure" (%1, %3) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.measure" (%1, %3) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
     %6 = "qpu.to_bits" (%3) : (!qillr.rreg<1>) -> tensor<1xi1>
 
     "qillr.deallocate" (%0) : (!qillr.qreg<1>) -> ()

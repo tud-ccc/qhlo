@@ -24,21 +24,21 @@ module {
       %cmp0 = arith.cmpi eq, %i, %zero : index
       scf.if %cmp0 {
         "qillr.H"(%q0) : (!qillr.qreg<1>) -> ()
-        "qillr.CNOT"(%q0, %q1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+        "qillr.CNOT"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
       }
 
       %cmp1 = arith.cmpi eq, %i, %one : index
       scf.if %cmp1 {
         "qillr.H"(%q0) : (!qillr.qreg<1>) -> ()
         "qillr.Z"(%q0) : (!qillr.qreg<1>) -> ()
-        "qillr.CNOT"(%q0, %q1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+        "qillr.CNOT"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
       }
 
       %cmp2 = arith.cmpi eq, %i, %two : index
       scf.if %cmp2 {
         "qillr.H"(%q0) : (!qillr.qreg<1>) -> ()
         "qillr.X"(%q1) : (!qillr.qreg<1>) -> ()
-        "qillr.CNOT"(%q0, %q1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+        "qillr.CNOT"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
       }
 
       %cmp3 = arith.cmpi eq, %i, %three : index
@@ -46,12 +46,12 @@ module {
         "qillr.H"(%q0) : (!qillr.qreg<1>) -> ()
         "qillr.Z"(%q0) : (!qillr.qreg<1>) -> ()
         "qillr.X"(%q1) : (!qillr.qreg<1>) -> ()
-        "qillr.CNOT"(%q0, %q1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+        "qillr.CNOT"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
       }
 
       // Measure the qubits
-      "qillr.measure"(%q0, %res0) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-      "qillr.measure"(%q1, %res1) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+      "qillr.measure"(%q0, %res0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+      "qillr.measure"(%q1, %res1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 
       // Convert measurement results to classical bits via tensor extraction
       %m_out0_tensor = "qpu.to_bits"(%res0) : (!qillr.rreg<1>) -> tensor<1xi1>

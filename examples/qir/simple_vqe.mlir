@@ -59,8 +59,8 @@ module {
     "qillr.Rz"(%q1, %theta2) : (!qillr.qreg<1>, f64) -> ()
 
     // Measure the qubits and get the results
-    "qillr.measure"(%q0, %r0) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    "qillr.measure"(%q1, %r1) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.measure"(%q0, %r0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.measure"(%q1, %r1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 
     // Read measurements (returns a tensor<1xi1>) and extract the scalar value.
     %m_out0_tensor = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>

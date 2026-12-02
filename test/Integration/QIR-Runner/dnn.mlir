@@ -46,17 +46,17 @@ module {
     "qillr.U3" (%5, %14, %13, %15) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %16 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %16) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %17 = arith.constant 1.256637 : f64
     "qillr.Rx" (%1, %17) : (!qillr.qreg<1>, f64) -> ()
     %18 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %18) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %19 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %19) : (!qillr.qreg<1>, f64) -> ()
     %20 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %20) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %21 = arith.constant 2.042035 : f64
     %22 = arith.constant 1.570796 : f64
     %23 = arith.constant 3.141593 : f64
@@ -75,17 +75,17 @@ module {
     "qillr.U3" (%5, %31, %30, %32) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %33 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %33) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %34 = arith.constant 1.256637 : f64
     "qillr.Rx" (%1, %34) : (!qillr.qreg<1>, f64) -> ()
     %35 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %35) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %36 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %36) : (!qillr.qreg<1>, f64) -> ()
     %37 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %37) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %38 = arith.constant 0.000000 : f64
     %39 = arith.constant 3.141593 : f64
     %40 = arith.constant 1.570796 : f64
@@ -104,17 +104,17 @@ module {
     "qillr.U3" (%5, %48, %47, %49) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %50 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %50) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %51 = arith.constant 1.256637 : f64
     "qillr.Rx" (%1, %51) : (!qillr.qreg<1>, f64) -> ()
     %52 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %52) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %53 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %53) : (!qillr.qreg<1>, f64) -> ()
     %54 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %54) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %55 = arith.constant 1.570796 : f64
     %56 = arith.constant 1.570796 : f64
     %57 = arith.constant 1.570796 : f64
@@ -161,17 +161,17 @@ module {
     "qillr.U3" (%1, %79, %78, %80) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %81 = arith.constant 1.570796 : f64
     "qillr.Rx" (%5, %81) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %82 = arith.constant 1.256637 : f64
     "qillr.Rx" (%5, %82) : (!qillr.qreg<1>, f64) -> ()
     %83 = arith.constant 1.570796 : f64
     "qillr.Ry" (%1, %83) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %84 = arith.constant -1.570796 : f64
     "qillr.Rx" (%1, %84) : (!qillr.qreg<1>, f64) -> ()
     %85 = arith.constant 1.570796 : f64
     "qillr.Rz" (%1, %85) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %86 = arith.constant 2.042035 : f64
     %87 = arith.constant 1.570796 : f64
     %88 = arith.constant 3.141593 : f64
@@ -190,17 +190,17 @@ module {
     "qillr.U3" (%1, %96, %95, %97) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %98 = arith.constant 1.570796 : f64
     "qillr.Rx" (%5, %98) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %99 = arith.constant 1.256637 : f64
     "qillr.Rx" (%5, %99) : (!qillr.qreg<1>, f64) -> ()
     %100 = arith.constant 1.570796 : f64
     "qillr.Ry" (%1, %100) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %101 = arith.constant -1.570796 : f64
     "qillr.Rx" (%1, %101) : (!qillr.qreg<1>, f64) -> ()
     %102 = arith.constant 1.570796 : f64
     "qillr.Rz" (%1, %102) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %103 = arith.constant 0.000000 : f64
     %104 = arith.constant 3.141593 : f64
     %105 = arith.constant 1.570796 : f64
@@ -219,17 +219,17 @@ module {
     "qillr.U3" (%1, %113, %112, %114) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %115 = arith.constant 1.570796 : f64
     "qillr.Rx" (%5, %115) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %116 = arith.constant 1.256637 : f64
     "qillr.Rx" (%5, %116) : (!qillr.qreg<1>, f64) -> ()
     %117 = arith.constant 1.570796 : f64
     "qillr.Ry" (%1, %117) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %118 = arith.constant -1.570796 : f64
     "qillr.Rx" (%1, %118) : (!qillr.qreg<1>, f64) -> ()
     %119 = arith.constant 1.570796 : f64
     "qillr.Rz" (%1, %119) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %120 = arith.constant 1.570796 : f64
     %121 = arith.constant 1.570796 : f64
     %122 = arith.constant 1.570796 : f64
@@ -262,17 +262,17 @@ module {
     "qillr.U3" (%5, %137, %136, %138) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %139 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %139) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %140 = arith.constant 0.157080 : f64
     "qillr.Rx" (%1, %140) : (!qillr.qreg<1>, f64) -> ()
     %141 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %141) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %142 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %142) : (!qillr.qreg<1>, f64) -> ()
     %143 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %143) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %144 = arith.constant 0.942478 : f64
     %145 = arith.constant 1.570796 : f64
     %146 = arith.constant 3.141593 : f64
@@ -293,17 +293,17 @@ module {
     "qillr.U3" (%5, %155, %154, %156) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %157 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %157) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %158 = arith.constant 0.157080 : f64
     "qillr.Rx" (%1, %158) : (!qillr.qreg<1>, f64) -> ()
     %159 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %159) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %160 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %160) : (!qillr.qreg<1>, f64) -> ()
     %161 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %161) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %162 = arith.constant 0.942478 : f64
     %163 = arith.constant 1.570796 : f64
     %164 = arith.constant 3.141593 : f64
@@ -338,17 +338,17 @@ module {
     "qillr.U3" (%5, %180, %179, %181) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %182 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %182) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %183 = arith.constant 1.256637 : f64
     "qillr.Rx" (%1, %183) : (!qillr.qreg<1>, f64) -> ()
     %184 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %184) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %185 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %185) : (!qillr.qreg<1>, f64) -> ()
     %186 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %186) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %187 = arith.constant 2.042035 : f64
     %188 = arith.constant 1.570796 : f64
     %189 = arith.constant 3.141593 : f64
@@ -367,17 +367,17 @@ module {
     "qillr.U3" (%5, %197, %196, %198) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %199 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %199) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %200 = arith.constant 1.256637 : f64
     "qillr.Rx" (%1, %200) : (!qillr.qreg<1>, f64) -> ()
     %201 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %201) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %202 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %202) : (!qillr.qreg<1>, f64) -> ()
     %203 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %203) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %204 = arith.constant 0.000000 : f64
     %205 = arith.constant 3.141593 : f64
     %206 = arith.constant 1.570796 : f64
@@ -396,17 +396,17 @@ module {
     "qillr.U3" (%5, %214, %213, %215) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %216 = arith.constant 1.570796 : f64
     "qillr.Rx" (%1, %216) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %217 = arith.constant 1.256637 : f64
     "qillr.Rx" (%1, %217) : (!qillr.qreg<1>, f64) -> ()
     %218 = arith.constant 1.570796 : f64
     "qillr.Ry" (%5, %218) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %219 = arith.constant -1.570796 : f64
     "qillr.Rx" (%5, %219) : (!qillr.qreg<1>, f64) -> ()
     %220 = arith.constant 1.570796 : f64
     "qillr.Rz" (%5, %220) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %221 = arith.constant 1.570796 : f64
     %222 = arith.constant 1.570796 : f64
     %223 = arith.constant 1.570796 : f64
@@ -453,17 +453,17 @@ module {
     "qillr.U3" (%1, %245, %244, %246) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %247 = arith.constant 1.570796 : f64
     "qillr.Rx" (%5, %247) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %248 = arith.constant 1.256637 : f64
     "qillr.Rx" (%5, %248) : (!qillr.qreg<1>, f64) -> ()
     %249 = arith.constant 1.570796 : f64
     "qillr.Ry" (%1, %249) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %250 = arith.constant -1.570796 : f64
     "qillr.Rx" (%1, %250) : (!qillr.qreg<1>, f64) -> ()
     %251 = arith.constant 1.570796 : f64
     "qillr.Rz" (%1, %251) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %252 = arith.constant 2.042035 : f64
     %253 = arith.constant 1.570796 : f64
     %254 = arith.constant 3.141593 : f64
@@ -482,17 +482,17 @@ module {
     "qillr.U3" (%1, %262, %261, %263) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %264 = arith.constant 1.570796 : f64
     "qillr.Rx" (%5, %264) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %265 = arith.constant 1.256637 : f64
     "qillr.Rx" (%5, %265) : (!qillr.qreg<1>, f64) -> ()
     %266 = arith.constant 1.570796 : f64
     "qillr.Ry" (%1, %266) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %267 = arith.constant -1.570796 : f64
     "qillr.Rx" (%1, %267) : (!qillr.qreg<1>, f64) -> ()
     %268 = arith.constant 1.570796 : f64
     "qillr.Rz" (%1, %268) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %269 = arith.constant 0.000000 : f64
     %270 = arith.constant 3.141593 : f64
     %271 = arith.constant 1.570796 : f64
@@ -511,17 +511,17 @@ module {
     "qillr.U3" (%1, %279, %278, %280) : (!qillr.qreg<1>, f64, f64, f64) -> ()
     %281 = arith.constant 1.570796 : f64
     "qillr.Rx" (%5, %281) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %282 = arith.constant 1.256637 : f64
     "qillr.Rx" (%5, %282) : (!qillr.qreg<1>, f64) -> ()
     %283 = arith.constant 1.570796 : f64
     "qillr.Ry" (%1, %283) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%1, %5) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%1, %5) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %284 = arith.constant -1.570796 : f64
     "qillr.Rx" (%1, %284) : (!qillr.qreg<1>, f64) -> ()
     %285 = arith.constant 1.570796 : f64
     "qillr.Rz" (%1, %285) : (!qillr.qreg<1>, f64) -> ()
-    "qillr.CNOT" (%5, %1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    "qillr.CNOT" (%5, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %286 = arith.constant 1.570796 : f64
     %287 = arith.constant 1.570796 : f64
     %288 = arith.constant 1.570796 : f64
@@ -543,12 +543,12 @@ module {
     %297 = arith.constant 1.100000 : f64
     "qillr.Rz" (%1, %297) : (!qillr.qreg<1>, f64) -> ()
     %298 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-    "qillr.measure" (%1, %298) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.measure" (%1, %298) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
     %m1_bits = "qpu.to_bits" (%298) : (!qillr.rreg<1>) -> tensor<1xi1>
     %m1_idx = arith.constant 0 : index
     %m1 = tensor.extract %m1_bits[%m1_idx] : tensor<1xi1>
     %300 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-    "qillr.measure" (%5, %300) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.measure" (%5, %300) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
     %m2_bits = "qpu.to_bits" (%300) : (!qillr.rreg<1>) -> tensor<1xi1>
     %m2_idx = arith.constant 0 : index
     %m2 = tensor.extract %m2_bits[%m2_idx] : tensor<1xi1>

@@ -9,6 +9,8 @@
 
 #include "quantum-mlir/Target/qasm/TargetQASM.h"
 
+#include "mlir/IR/OwningOpRef.h"
+#include "quantum-mlir/Dialect/QILLR/IR/QILLRAccess.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPU.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUOps.h"
@@ -108,7 +110,8 @@ static LogicalResult
 printPrimitiveGate(QASMEmitter &emitter, OpTy op, std::string opName)
 {
     raw_ostream &os = emitter.ostream();
-    std::string name = emitter.getOrCreateQubitRegisterName(op.getInput());
+    std::string name =
+        emitter.getOrCreateQubitRegisterName(op.getInput().front());
     std::optional<int64_t> index = op.getIndex();
     os << opName << " " << name << "[" << index << "]" << ";\n";
     return success();
@@ -119,7 +122,8 @@ static LogicalResult
 printRotationGate(QASMEmitter &emitter, OpTy op, std::string opName)
 {
     raw_ostream &os = emitter.ostream();
-    std::string name = emitter.getOrCreateQubitRegisterName(op.getInput());
+    std::string name =
+        emitter.getOrCreateQubitRegisterName(op.getInput().front());
     std::optional<int64_t> index = op.getIndex();
     std::string theta = printOperand(op.getAngle());
     os << opName << "(" << theta << ") " << name << "[" << index << "];\n";
@@ -131,9 +135,11 @@ static LogicalResult
 printControledGate(QASMEmitter &emitter, OpTy op, std::string opname)
 {
     raw_ostream &os = emitter.ostream();
-    std::string control = emitter.getOrCreateQubitRegisterName(op.getControl());
+    std::string control =
+        emitter.getOrCreateQubitRegisterName(op.getControl().front());
     std::optional<int64_t> ctrlIndex = op.getControlIndex();
-    std::string target = emitter.getOrCreateQubitRegisterName(op.getTarget());
+    std::string target =
+        emitter.getOrCreateQubitRegisterName(op.getTarget().front());
     std::optional<int64_t> targetIndex = op.getTargetIndex();
     os << opname << " " << control << "[" << ctrlIndex << "]" << ", " << target
        << "[" << targetIndex << "]" << ";\n";
@@ -144,14 +150,15 @@ static LogicalResult printToffoli(QASMEmitter &emitter, CCXOp op)
 {
     raw_ostream &os = emitter.ostream();
     std::string control1 =
-        emitter.getOrCreateQubitRegisterName(op.getControl1());
+        emitter.getOrCreateQubitRegisterName(op.getControl1().front());
     std::optional<int64_t> ctrl1Index = op.getControl1Index();
 
     std::string control2 =
-        emitter.getOrCreateQubitRegisterName(op.getControl2());
+        emitter.getOrCreateQubitRegisterName(op.getControl2().front());
     std::optional<int64_t> ctrl2Index = op.getControl2Index();
 
-    std::string target = emitter.getOrCreateQubitRegisterName(op.getTarget());
+    std::string target =
+        emitter.getOrCreateQubitRegisterName(op.getTarget().front());
     std::optional<int64_t> targetIndex = op.getTargetIndex();
 
     os << "ccx"
@@ -164,9 +171,9 @@ static LogicalResult printToffoli(QASMEmitter &emitter, CCXOp op)
 static LogicalResult printSwap(QASMEmitter &emitter, SwapOp op)
 {
     raw_ostream &os = emitter.ostream();
-    std::string lhs = emitter.getOrCreateQubitRegisterName(op.getLhs());
+    std::string lhs = emitter.getOrCreateQubitRegisterName(op.getLhs().front());
     std::optional<int64_t> lhsIndex = op.getLhsIndex();
-    std::string rhs = emitter.getOrCreateQubitRegisterName(op.getRhs());
+    std::string rhs = emitter.getOrCreateQubitRegisterName(op.getRhs().front());
     std::optional<int64_t> rhsIndex = op.getRhsIndex();
 
     os << "swap"
@@ -178,11 +185,12 @@ static LogicalResult printSwap(QASMEmitter &emitter, SwapOp op)
 static LogicalResult printMeasure(QASMEmitter &emitter, MeasureOp op)
 {
     raw_ostream &os = emitter.ostream();
-    std::string input = emitter.getOrCreateQubitRegisterName(op.getInput());
+    std::string input =
+        emitter.getOrCreateQubitRegisterName(op.getInput().front());
     std::optional<int64_t> inputIndex = op.getInputIndex();
 
     std::string result =
-        emitter.getOrCreateClassicalRegisterName(op.getResult());
+        emitter.getOrCreateClassicalRegisterName(op.getResult().front());
     std::optional<int64_t> resultIndex = op.getResultIndex();
 
     os << "measure"
@@ -215,9 +223,11 @@ static LogicalResult
 printControledRotationGate(QASMEmitter &emitter, OpTy op, std::string opname)
 {
     raw_ostream &os = emitter.ostream();
-    std::string control = emitter.getOrCreateQubitRegisterName(op.getControl());
+    std::string control =
+        emitter.getOrCreateQubitRegisterName(op.getControl().front());
     std::optional<int64_t> ctrlIndex = op.getControlIndex();
-    std::string target = emitter.getOrCreateQubitRegisterName(op.getTarget());
+    std::string target =
+        emitter.getOrCreateQubitRegisterName(op.getTarget().front());
     std::optional<int64_t> targetIndex = op.getTargetIndex();
     std::string theta = printOperand(op.getAngle());
 
@@ -232,7 +242,8 @@ static LogicalResult printU3(QASMEmitter &emitter, U3Op op)
     std::string p = printOperand(op.getPhi());
     std::string l = printOperand(op.getLambda());
     raw_ostream &os = emitter.ostream();
-    std::string name = emitter.getOrCreateQubitRegisterName(op.getInput());
+    std::string name =
+        emitter.getOrCreateQubitRegisterName(op.getInput().front());
     std::optional<int64_t> index = op.getIndex();
 
     os << "u3(" << t << "," << p << "," << l << ") " << name << "[" << index
@@ -245,7 +256,8 @@ static LogicalResult printU2(QASMEmitter &emitter, U2Op op)
     std::string p = printOperand(op.getPhi());
     std::string l = printOperand(op.getLambda());
     raw_ostream &os = emitter.ostream();
-    std::string name = emitter.getOrCreateQubitRegisterName(op.getInput());
+    std::string name =
+        emitter.getOrCreateQubitRegisterName(op.getInput().front());
     std::optional<int64_t> index = op.getIndex();
 
     os << "u2(" << p << "," << l << ") " << name << "[" << index << "];\n";
@@ -256,7 +268,8 @@ static LogicalResult printU1(QASMEmitter &emitter, U1Op op)
 {
     std::string l = printOperand(op.getLambda());
     raw_ostream &os = emitter.ostream();
-    std::string name = emitter.getOrCreateQubitRegisterName(op.getInput());
+    std::string name =
+        emitter.getOrCreateQubitRegisterName(op.getInput().front());
     std::optional<int64_t> index = op.getIndex();
 
     os << "u1(" << l << ") " << name << "[" << index << "];\n";
@@ -267,9 +280,11 @@ static LogicalResult printCU1(QASMEmitter &emitter, CU1Op op)
 {
     std::string l = printOperand(op.getAngle());
     raw_ostream &os = emitter.ostream();
-    std::string control = emitter.getOrCreateQubitRegisterName(op.getControl());
+    std::string control =
+        emitter.getOrCreateQubitRegisterName(op.getControl().front());
     std::optional<int64_t> controlIndex = op.getControlIndex();
-    std::string target = emitter.getOrCreateQubitRegisterName(op.getTarget());
+    std::string target =
+        emitter.getOrCreateQubitRegisterName(op.getTarget().front());
     std::optional<int64_t> targetIndex = op.getTargetIndex();
 
     os << "cu1(" << l << ") " << control << "[" << controlIndex << "], "
@@ -332,11 +347,12 @@ static LogicalResult printIfOp(QASMEmitter &emitter, scf::IfOp ifOp)
 static LogicalResult printCSwap(QASMEmitter &emitter, CSwapOp op)
 {
     raw_ostream &os = emitter.ostream();
-    std::string control = emitter.getOrCreateQubitRegisterName(op.getControl());
+    std::string control =
+        emitter.getOrCreateQubitRegisterName(op.getControl().front());
     std::optional<int64_t> controlIndex = op.getControlIndex();
-    std::string lhs = emitter.getOrCreateQubitRegisterName(op.getLhs());
+    std::string lhs = emitter.getOrCreateQubitRegisterName(op.getLhs().front());
     std::optional<int64_t> lhsIndex = op.getLhsIndex();
-    std::string rhs = emitter.getOrCreateQubitRegisterName(op.getRhs());
+    std::string rhs = emitter.getOrCreateQubitRegisterName(op.getRhs().front());
     std::optional<int64_t> rhsIndex = op.getRhsIndex();
 
     os << "cswap" << control << "[" << controlIndex << "], " << lhs << "["
@@ -532,6 +548,10 @@ LogicalResult QASMEmitter::emitOperation(Operation &op)
 
 LogicalResult qillr::QILLRTranslateToQASM(Operation* op, raw_ostream &os)
 {
+    // Translation must not rewrite the caller's IR.
+    OwningOpRef<Operation*> expanded(op->clone());
+    if (failed(expandRegisterAccesses(expanded.get()))) return failure();
+    op = expanded.get();
     QASMEmitter emitter(os);
     printHeader(emitter);
 

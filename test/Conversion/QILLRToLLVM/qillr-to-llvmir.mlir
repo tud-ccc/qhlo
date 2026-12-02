@@ -123,16 +123,16 @@ func.func @main() -> (i1) {
   // Controlled and multi-qubit gates
   //===----------------------------------------------------------------------===//
 
-  "qillr.CNOT"(%q0, %q1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  "qillr.CNOT"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
   // CHECK-DAG: llvm.call @__quantum__qis__cnot__body(%[[Q0PTR]], %[[Q1PTR]]) : (!llvm.ptr, !llvm.ptr) -> ()
 
-  "qillr.CRz"(%q0, %q1, %c1) : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
+  "qillr.CRz"(%q0, %q1, %c1) <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
   // CHECK-DAG: llvm.call @__quantum__qis__crz__body(%[[F1]], %[[Q0PTR]], %[[Q1PTR]]) : (f64, !llvm.ptr, !llvm.ptr) -> ()
 
-  "qillr.CRy"(%q1, %q0, %c2) : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
+  "qillr.CRy"(%q1, %q0, %c2) <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
   // CHECK-DAG: llvm.call @__quantum__qis__cry__body(%[[F2]], %[[Q1PTR]], %[[Q0PTR]]) : (f64, !llvm.ptr, !llvm.ptr) -> ()
 
-  "qillr.CCX"(%q0, %q1, %q0) : (!qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  "qillr.CCX"(%q0, %q1, %q0) <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<1>) -> ()
   // CHECK-DAG: llvm.call @__quantum__qis__ccx__body(%[[Q0PTR]], %[[Q1PTR]], %[[Q0PTR]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
 
   "qillr.S"(%q1) : (!qillr.qreg<1>) -> ()
@@ -145,10 +145,10 @@ func.func @main() -> (i1) {
   "qillr.Tdg"(%q0) : (!qillr.qreg<1>) -> ()
   // CHECK-DAG: llvm.call @__quantum__qis__tdg__body(%[[Q0PTR]]) : (!llvm.ptr) -> ()
 
-  "qillr.swap"(%q0, %q1) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  "qillr.swap"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
   // CHECK-DAG: llvm.call @__quantum__qis__swap__body(%[[Q0PTR]], %[[Q1PTR]]) : (!llvm.ptr, !llvm.ptr) -> ()
 
-  "qillr.measure"(%q0, %r0) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+  "qillr.measure"(%q0, %r0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
   // CHECK-DAG: llvm.call @__quantum__qis__mz__body(%[[Q0PTR]], %[[RPTR]]) : (!llvm.ptr, !llvm.ptr) -> ()
   %mt = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>
   // CHECK-DAG: llvm.call @__quantum__qis__read_result__body(%[[RPTR]]) : (!llvm.ptr) -> i1

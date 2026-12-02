@@ -27,4 +27,9 @@ def ReplaceRepeatedMeasurementReads : Pass<"replace-repeated-reads", "ModuleOp">
   let constructor = "mlir::qillr::createReplaceRepeatedMeasurementReadsPass()";
 }
 
+def ExpandRegisterAccesses : Pass<"qillr-expand-accesses", "ModuleOp"> {
+  let summary = "Expand constant grouped accesses into indexed operations";
+  let constructor = "mlir::qillr::createExpandRegisterAccessesPass()";
+}
+
 #endif // QILLR_PASSES

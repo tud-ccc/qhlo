@@ -17,7 +17,7 @@ func.func @storage(%q: !qillr.qreg<1>, %r: !qillr.rreg<2>) -> (tensor<2xi1>, ten
   // CHECK: %[[BEFORE:.*]] = "qpu.to_bits"
   %a = "qpu.to_bits"(%r) : (!qillr.rreg<2>) -> tensor<2xi1>
   // CHECK: "qillr.measure"
-  "qillr.measure"(%q, %r) : (!qillr.qreg<1>, !qillr.rreg<2>) -> ()
+  "qillr.measure"(%q, %r) <{inputIndex = [0], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [0]}> : (!qillr.qreg<1>, !qillr.rreg<2>) -> ()
   // CHECK: %[[AFTER:.*]] = "qpu.to_bits"
   %b = "qpu.to_bits"(%r) : (!qillr.rreg<2>) -> tensor<2xi1>
   // CHECK: return %[[BEFORE]], %[[AFTER]]

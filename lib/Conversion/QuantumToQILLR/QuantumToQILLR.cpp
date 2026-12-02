@@ -241,7 +241,8 @@ struct ConvertMeasure
             adaptor.getInput(),
             resultAlloc,
             qubitIndex,
-            0);
+            op.getInput().getType().getSize() == 1 ? std::optional<int64_t>(0)
+                                                   : std::nullopt);
 
         auto readMeasurement = qpu::ToBitsOp::create(
             rewriter,
@@ -264,6 +265,15 @@ struct ConvertMeasure
     {
         auto creg = insertSliceOp.getDest();
         assert(creg.getType().getRank() == 1 && "Only support tensor<?x_>");
+        const int64_t offset = insertSliceOp.getStaticOffset(0);
+        const int64_t stride = insertSliceOp.getStaticStride(0);
+        const int64_t count = op.getInput().getType().getSize();
+        const int64_t extent = creg.getType().getDimSize(0);
+        if (offset < 0 || offset >= extent || stride <= 0 || count < 1
+            || count - 1 > (extent - 1 - offset) / stride)
+            return rewriter.notifyMatchFailure(
+                op,
+                "requires a constant in-bounds measurement result selection");
 
         TypedValue<::mlir::qillr::RRegType> resultAlloc;
         if (!cregs.contains(creg)) {
@@ -289,14 +299,20 @@ struct ConvertMeasure
         auto result = this->lookupSingle(op.getInput(), qubitIndex, rewriter);
         if (failed(result)) return result;
 
-        int64_t staticOffset = insertSliceOp.getStaticOffset(0);
-        qillr::MeasureOp::create(
+        auto measurement = qillr::MeasureOp::create(
             rewriter,
             op->getLoc(),
             adaptor.getInput(),
             resultAlloc,
             qubitIndex,
-            staticOffset);
+            count == 1 ? std::optional<int64_t>(offset) : std::nullopt);
+        if (count > 1 && (offset != 0 || stride != 1 || count != extent))
+            measurement.setResultAccessesAttr(
+                rewriter.getArrayAttr({qillr::RangeAttr::get(
+                    getContext(),
+                    offset,
+                    offset + (count - 1) * stride,
+                    stride)}));
 
         auto readMeasurement = qpu::ToBitsOp::create(
             rewriter,

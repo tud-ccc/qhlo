@@ -10,7 +10,7 @@ func.func @test_complex() {
     %cst_0 = arith.constant dense<false> : tensor<32xi1>
     %0 = "qillr.alloc"() : () -> !qillr.qreg<32>
     %1 = "qillr.ralloc"() : () -> !qillr.rreg<32>
-      "qillr.measure"(%0, %1) <{inputIndex = [31], resultIndex = [31]}> : (!qillr.qreg<32>, !qillr.rreg<32>) -> ()
+      "qillr.measure"(%0, %1) <{inputIndex = [31], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [31]}> : (!qillr.qreg<32>, !qillr.rreg<32>) -> ()
       %2 = "qpu.to_bits"(%1) : (!qillr.rreg<32>) -> tensor<32xi1>
       %3 = arith.cmpi eq, %2, %cst_0 : tensor<32xi1>
       %4 = scf.parallel (%arg0) = (%c0) to (%c32) step (%c1) init (%true) -> i1 {

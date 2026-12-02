@@ -8,8 +8,8 @@ func.func public @single_read_replaced() -> (tensor<1xi1>, tensor<1xi1>) {
 %0 = "qillr.alloc"() : () -> !qillr.qreg<1>
 // CHECK: %[[r:.+]] = "qillr.ralloc"() : () -> !qillr.rreg<1>
 %1 = "qillr.ralloc"() : () -> !qillr.rreg<1>
-// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-"qillr.measure"(%0, %1) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+"qillr.measure"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 // CHECK: %[[m1:.+]] = "qpu.to_bits"(%[[r]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 %3 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
 // CHECK-NOT: "qpu.to_bits"(%[[r]]) : (!qillr.rreg<1>) -> tensor<1xi1>
@@ -28,15 +28,15 @@ func.func public @multiple_measure_read_replaced() -> (tensor<1xi1>, tensor<1xi1
 %0 = "qillr.alloc"() : () -> !qillr.qreg<1>
 // CHECK: %[[r:.+]] = "qillr.ralloc"() : () -> !qillr.rreg<1>
 %1 = "qillr.ralloc"() : () -> !qillr.rreg<1>
-// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-"qillr.measure"(%0, %1) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+"qillr.measure"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 // CHECK: %[[m1:.+]] = "qpu.to_bits"(%[[r]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 %3 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
 // CHECK-NOT: "qpu.to_bits"(%[[r]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 %4 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
 "qillr.reset"(%0) : (!qillr.qreg<1>) -> ()
-// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-"qillr.measure"(%0, %1) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+"qillr.measure"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 // CHECK: %[[m2:.+]] = "qpu.to_bits"(%[[r]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 %5 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
 // CHECK: return %[[m1]], %[[m1]], %[[m2]]
@@ -52,8 +52,8 @@ func.func public @multiple_measure_read_replaced_in_if(%condition: i1) -> (tenso
 %0 = "qillr.alloc"() : () -> !qillr.qreg<1>
 // CHECK: %[[r:.+]] = "qillr.ralloc"() : () -> !qillr.rreg<1>
 %1 = "qillr.ralloc"() : () -> !qillr.rreg<1>
-// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-"qillr.measure"(%0, %1) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+"qillr.measure"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 // CHECK: %[[m1:.+]] = "qpu.to_bits"(%[[r]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 %3 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
 // CHECK: %[[if_result:.+]] = scf.if
@@ -69,8 +69,8 @@ func.func public @multiple_measure_read_replaced_in_if(%condition: i1) -> (tenso
   scf.yield %3 : tensor<1xi1>
 }
 "qillr.reset"(%0) : (!qillr.qreg<1>) -> ()
-// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-"qillr.measure"(%0, %1) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+// CHECK: "qillr.measure"(%[[q]], %[[r]]) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+"qillr.measure"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
 // CHECK: %[[m2:.+]] = "qpu.to_bits"(%[[r]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 %5 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
 // CHECK: return %[[m1]], %[[if_result]], %[[m2]]
@@ -98,7 +98,7 @@ func.func @conditional_write(%r: !qillr.rreg<1>, %q: !qillr.qreg<1>, %cond: i1) 
   %before = "qpu.to_bits"(%r) : (!qillr.rreg<1>) -> tensor<1xi1>
   // CHECK: scf.if
   scf.if %cond {
-    "qillr.measure"(%q, %r) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.measure"(%q, %r) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
   }
   // CHECK: %[[AFTER:.*]] = "qpu.to_bits"
   %after = "qpu.to_bits"(%r) : (!qillr.rreg<1>) -> tensor<1xi1>
@@ -120,7 +120,7 @@ func.func @loop_write(%r: !qillr.rreg<1>, %q: !qillr.qreg<1>) -> (tensor<1xi1>, 
   %last = scf.for %i = %c0 to %c2 step %c1 iter_args(%prev = %before) -> tensor<1xi1> {
     // CHECK: %[[CURRENT:.*]] = "qpu.to_bits"
     %current = "qpu.to_bits"(%r) : (!qillr.rreg<1>) -> tensor<1xi1>
-    "qillr.measure"(%q, %r) : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    "qillr.measure"(%q, %r) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
     // CHECK: scf.yield %[[CURRENT]]
     scf.yield %current : tensor<1xi1>
   }

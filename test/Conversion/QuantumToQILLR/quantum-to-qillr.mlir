@@ -7,7 +7,7 @@ func.func @return_single_qubit() -> tensor<1xi1> {
     %q = "quantum.alloc" () : () -> (!quantum.qubit<1>)
     // CHECK-DAG: %[[R:.+]] = "qillr.ralloc"() : () -> !qillr.rreg<1>
     %c = "arith.constant"() <{value = dense<false> : tensor<1xi1>}> : () -> tensor<1xi1>
-    // CHECK-DAG: "qillr.measure"(%[[Q]], %[[R]]) <{inputIndex = [0], resultIndex = [0]}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    // CHECK-DAG: "qillr.measure"(%[[Q]], %[[R]]) <{inputIndex = [0], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [0]}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
     // CHECK-DAG: %[[MT:.+]] = "qpu.to_bits"(%[[R]]) : (!qillr.rreg<1>) -> tensor<1xi1>
     %m, %q_m = "quantum.measure" (%q) : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
     %mt = "qpu.to_bits"(%m) : (!quantum.measurement<1>) -> (tensor<1xi1>)
@@ -27,7 +27,7 @@ func.func @return_single_measurement_result() -> (tensor<1xi1>) {
     %q = "quantum.alloc" () : () -> (!quantum.qubit<1>)
     // CHECK-DAG: %[[R:.+]] = "qillr.ralloc"() : () -> !qillr.rreg<1>
     %c = "arith.constant"() <{value = dense<false> : tensor<1xi1>}> : () -> tensor<1xi1>
-    // CHECK-DAG: "qillr.measure"(%[[Q]], %[[R]]) <{inputIndex = [0], resultIndex = [0]}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    // CHECK-DAG: "qillr.measure"(%[[Q]], %[[R]]) <{inputIndex = [0], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [0]}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
     // CHECK-DAG: %[[MT:.+]] = "qpu.to_bits"(%[[R]]) : (!qillr.rreg<1>) -> tensor<1xi1>
     %m, %q_m = "quantum.measure" (%q) : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
     %mt = "qpu.to_bits"(%m) : (!quantum.measurement<1>) -> (tensor<1xi1>)
@@ -60,7 +60,7 @@ func.func @convertSwap() -> () {
     // CHECK-NEXT: %[[Q2:.+]] = "qillr.alloc"()  : () -> !qillr.qreg<1>
     %q1 = "quantum.alloc"() : () -> (!quantum.qubit<1>)
     %q2 = "quantum.alloc"() : () -> (!quantum.qubit<1>)
-    // CHECK-NEXT: "qillr.swap"(%[[Q1]], %[[Q2]]) <{lhsIndex = [0], rhsIndex = [0]}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+    // CHECK-NEXT: "qillr.swap"(%[[Q1]], %[[Q2]]) <{lhsIndex = [0], operandSegmentSizes = array<i32: 1, 1>, rhsIndex = [0]}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     %q1_out, %q2_out = "quantum.SWAP"(%q1, %q2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
     return
 }

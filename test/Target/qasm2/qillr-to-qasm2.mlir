@@ -21,7 +21,7 @@ module {
 // CHECK-NEXT: u3({{.+}},{{.+}},{{.+}}) [[q0]][2];
 "qillr.U3"(%q0, %c1, %c2, %c3) <{index = [2]}> : (!qillr.qreg<3>, f64, f64, f64) -> ()
 // CHECK-NEXT: cx [[q0]][0], [[q0]][1];
-"qillr.CNOT"(%q0, %q0) <{controlIndex = [0], targetIndex = [1]}> : (!qillr.qreg<3>, !qillr.qreg<3>) -> ()
+"qillr.CNOT"(%q0, %q0) <{controlIndex = [0], operandSegmentSizes = array<i32: 1, 1>, targetIndex = [1]}> : (!qillr.qreg<3>, !qillr.qreg<3>) -> ()
 // CHECK-NEXT: z [[q0]][0];
 "qillr.Z"(%q0) <{index = [0]}>: (!qillr.qreg<3>) -> ()
 // CHECK-NEXT: y [[q0]][1];
@@ -46,20 +46,20 @@ module {
 "qillr.Tdg"(%q0) <{index = [1]}>: (!qillr.qreg<3>) -> ()
 // Extended multi-qubit gates
 // CHECK-NEXT: cz [[q0]][0], [[q0]][2];
-"qillr.Cz"(%q0, %q0) <{controlIndex = [0], targetIndex = [2]}>: (!qillr.qreg<3>, !qillr.qreg<3>) -> ()
+"qillr.Cz"(%q0, %q0) <{controlIndex = [0], operandSegmentSizes = array<i32: 1, 1>, targetIndex = [2]}>: (!qillr.qreg<3>, !qillr.qreg<3>) -> ()
 // CHECK-NEXT: crz({{.*}}) [[q0]][1], [[q0]][0];
-"qillr.CRz"(%q0, %q0, %c3) <{controlIndex = [1], targetIndex = [0]}> : (!qillr.qreg<3>, !qillr.qreg<3>, f64) -> ()
+"qillr.CRz"(%q0, %q0, %c3) <{controlIndex = [1], operandSegmentSizes = array<i32: 1, 1, 1>, targetIndex = [0]}> : (!qillr.qreg<3>, !qillr.qreg<3>, f64) -> ()
 // CHECK-NEXT: cry({{.*}}) [[q0]][2], [[q0]][1];
-"qillr.CRy"(%q0, %q0, %c2) <{controlIndex = [2], targetIndex = [1]}> : (!qillr.qreg<3>, !qillr.qreg<3>, f64) -> ()
+"qillr.CRy"(%q0, %q0, %c2) <{controlIndex = [2], operandSegmentSizes = array<i32: 1, 1, 1>, targetIndex = [1]}> : (!qillr.qreg<3>, !qillr.qreg<3>, f64) -> ()
 // CHECK-NEXT: ccx [[q0]][0], [[q0]][1], [[q0]][2];
-"qillr.CCX"(%q0, %q0, %q0) <{control1Index = [0], control2Index = [1], targetIndex = [2]}> : (!qillr.qreg<3>, !qillr.qreg<3>, !qillr.qreg<3>) -> ()
+"qillr.CCX"(%q0, %q0, %q0) <{control1Index = [0], control2Index = [1], operandSegmentSizes = array<i32: 1, 1, 1>, targetIndex = [2]}> : (!qillr.qreg<3>, !qillr.qreg<3>, !qillr.qreg<3>) -> ()
 // CHECK-NEXT: barrier [[q0]][0], [[q0]][1], [[q0]][2];
 "qillr.barrier"(%q0, %q0, %q0) <{indices = [0, 1, 2]}> : (!qillr.qreg<3>, !qillr.qreg<3>, !qillr.qreg<3>) -> ()
 // CHECK-NEXT: swap [[q0]][1], [[q0]][2];
-"qillr.swap"(%q0, %q0) <{lhsIndex = [1], rhsIndex = [2]}> : (!qillr.qreg<3>, !qillr.qreg<3>) -> ()
+"qillr.swap"(%q0, %q0) <{lhsIndex = [1], operandSegmentSizes = array<i32: 1, 1>, rhsIndex = [2]}> : (!qillr.qreg<3>, !qillr.qreg<3>) -> ()
 // Measurement utilities
 // CHECK-NEXT: measure [[q0]][2] -> [[c0]][1];
-"qillr.measure"(%q0, %r0) <{inputIndex = [2], resultIndex = [1]}> : (!qillr.qreg<3>, !qillr.rreg<2>) -> ()
+"qillr.measure"(%q0, %r0) <{inputIndex = [2], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [1]}> : (!qillr.qreg<3>, !qillr.rreg<2>) -> ()
 // CHECK-NOT: "qpu.to_bits"
 %mread = "qpu.to_bits"(%r0) : (!qillr.rreg<2>) -> tensor<2xi1>
 // CHECK-NEXT: reset [[q0]][2];
