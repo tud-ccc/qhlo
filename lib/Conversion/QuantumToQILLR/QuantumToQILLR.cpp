@@ -9,10 +9,10 @@
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRTypes.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUOps.h"
-#include "quantum-mlir/Dialect/Quantum/Analysis/RegisterRangesAnalysis.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/RegisterMappingAnalysis.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
-#include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.h"
+#include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.h"
 
 #include <cstddef>
 #include <llvm/ADT/DenseMap.h>
@@ -100,35 +100,29 @@ LogicalResult IndexTrackingOpConversionPattern<OpT>::lookupSingle(
     std::optional<uint64_t> &result,
     ConversionPatternRewriter &rewriter) const
 {
-    const RegisterRangesLattice* lattice =
-        this->solver.lookupState<RegisterRangesLattice>(value);
-    if (!lattice)
+    const auto* lattice = solver.lookupState<RegisterMappingLattice>(value);
+    if (!lattice || !lattice->getValue().isKnown())
         return rewriter.notifyMatchFailure(
-            value.getDefiningOp(),
-            "Lattice value not found");
-
-    const auto latticeValue = lattice->getValue();
-    const auto indices = latticeValue.getValue();
-
-    ConstantIntRanges range(indices[0].getRanges());
-    for (size_t i = 0; i < indices.size(); ++i) {
-        if (indices[i].getRegisterValue() != indices[0].getRegisterValue()) {
-            return rewriter.notifyMatchFailure(
-                value.getDefiningOp(),
-                "Lattice value depends on unequal register values");
-        }
-        range = range.rangeUnion(indices[i].getRanges());
-    }
-    bool isConstant = (range.umax() - 1 == range.umin());
-    if (isConstant) {
-        result = range.umin().trySExtValue();
+            value.getLoc(),
+            "Exact register mapping is unavailable");
+    const auto &mapping = lattice->getValue().getMapping();
+    if (mapping.getSize() == 0) return failure();
+    const auto &first = mapping.getSegments().front();
+    if (mapping.getSize() == 1) {
+        result = first.getStart();
         return success();
     }
 
-    if (auto valTy = llvm::dyn_cast<quantum::QubitType>(
-            indices[0].getRegisterValue().getType()))
-        if (valTy.getSize() == range.umax() - range.umin()) return success();
-    return failure();
+    // Until segment-based emission is implemented, only an exact identity
+    // mapping of a complete backing register can use the whole-register form.
+    auto type = llvm::dyn_cast<quantum::QubitType>(first.getOrigin().getType());
+    if (!type) return failure();
+    auto segment =
+        quantum::RegisterSegment::get(first.getOrigin(), 0, type.getSize() - 1);
+    if (failed(segment)) return failure();
+    auto whole = quantum::RegisterMapping::get({*segment});
+    if (mapping != *whole) return failure();
+    return success();
 }
 
 struct ConvertAlloc
@@ -792,22 +786,27 @@ void ConvertQuantumToQILLRPass::runOnOperation()
     mlir::DataFlowSolver solver;
     solver.load<mlir::dataflow::DeadCodeAnalysis>();
     solver.load<mlir::dataflow::SparseConstantPropagation>();
-    solver.load<quantum::dataflow::RegisterRangesAnalysis>();
+    solver.load<quantum::dataflow::RegisterMappingAnalysis>();
     if (failed(solver.initializeAndRun(getOperation())))
         return signalPassFailure();
 
     // Split values still lower to their entire backing register, with gate
-    // indices supplied by range analysis. Preserve that register's extent
+    // indices supplied by mapping analysis. Preserve that register's extent
     // instead of materializing a reference with the split value's size.
     typeConverter.addConversion([&](Value value) -> std::optional<Type> {
         if (!llvm::isa<quantum::QubitType>(value.getType()))
             return std::nullopt;
-        const auto* lattice = solver.lookupState<RegisterRangesLattice>(value);
-        if (!lattice) return std::nullopt;
-        const auto &ranges = lattice->getValue().getValue();
-        if (ranges.empty()) return std::nullopt;
-        auto registerType = llvm::dyn_cast<quantum::QubitType>(
-            ranges.front().getRegisterValue().getType());
+        const auto* lattice = solver.lookupState<RegisterMappingLattice>(value);
+        if (!lattice || !lattice->getValue().isKnown()) return std::nullopt;
+        const auto &segments = lattice->getValue().getMapping().getSegments();
+        if (segments.empty()) return std::nullopt;
+        auto origin = segments.front().getOrigin();
+        if (llvm::any_of(segments, [&](const auto &segment) {
+                return segment.getOrigin() != origin;
+            }))
+            return std::nullopt;
+        auto registerType =
+            llvm::dyn_cast<quantum::QubitType>(origin.getType());
         if (!registerType) return std::nullopt;
         return qillr::QRegType::get(context, registerType.getSize());
     });

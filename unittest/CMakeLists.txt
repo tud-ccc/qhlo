@@ -16,7 +16,7 @@ add_executable(quantum-mlir-tests
   GF2AffineRelationTest.cpp
   GF2BackendTest.cpp
   QuantumOpsTest.cpp
-  RegisterRangesTest.cpp
+  RegisterMappingAnalysisTest.cpp
   RegisterMappingTest.cpp
   main.cpp
 )

@@ -2,7 +2,7 @@
 
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
-#include "quantum-mlir/Dialect/Quantum/Analysis/RegisterRangesAnalysis.h"
+#include "quantum-mlir/Dialect/Quantum/Analysis/RegisterMappingAnalysis.h"
 
 #include <mlir/IR/IRMapping.h>
 

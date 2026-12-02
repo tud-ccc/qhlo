@@ -9,7 +9,7 @@
 
 include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.td"
-include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.td"
+include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/NativePhaseOpInterface.td"
 include "mlir/Interfaces/CastInterfaces.td"
@@ -237,7 +237,7 @@ def Quantum_AllocOp : Memory_Op<
       MemRead
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
@@ -265,7 +265,7 @@ def Quantum_DeallocateOp : Memory_Op<
       MemWrite
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
@@ -294,7 +294,7 @@ def Quantum_ResetOp : Memory_Op<
       MemRead,
       MemWrite
     ]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface,
     NoClone
   ]> {
@@ -328,7 +328,7 @@ def Quantum_SplitOp : Memory_Op<
       MemWrite
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
@@ -361,7 +361,7 @@ def Quantum_MergeOp : Memory_Op<
       MemWrite
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
@@ -402,7 +402,7 @@ def Quantum_IdOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface
   ]> {
   let summary = "Identity gate operation";
@@ -422,7 +422,7 @@ def Quantum_HOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
@@ -444,7 +444,7 @@ def Quantum_XOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface
   ]>{
   let summary = "X gate operation (NOT gate)";
@@ -459,7 +459,7 @@ def Quantum_YOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Y gate operation (Pauli-Y gate)";
   let description = [{%out = "quantum.Y"(%qubit) : !quantum.qubit<1> -> !quantum.qubit<1>}];
@@ -473,7 +473,7 @@ def Quantum_ZOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Z gate operation (Pauli-Z gate)";
   let description = [{%out = "quantum.Z"(%qubit) : !quantum.qubit<1> -> !quantum.qubit<1>}];
@@ -490,7 +490,7 @@ def Quantum_SOp : PrimitiveGate_Op<
     AdjointTo<"SdgOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "S (phase) gate";
   let description = [{
@@ -507,7 +507,7 @@ def Quantum_SXOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "SX (phase) gate";
   let description = [{
@@ -528,7 +528,7 @@ def Quantum_TOp : PrimitiveGate_Op<
     AdjointTo<"TdgOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "T (pi/8) gate";
   let description = [{
@@ -548,7 +548,7 @@ def Quantum_SdgOp : PrimitiveGate_Op<
     AdjointTo<"SOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "S-dagger gate";
   let description = [{
@@ -568,7 +568,7 @@ def Quantum_TdgOp : PrimitiveGate_Op<
     AdjointTo<"TOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "T-dagger gate";
   let description = [{
@@ -589,7 +589,7 @@ def Quantum_CNOTOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
@@ -618,7 +618,7 @@ def Quantum_CZOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Controlled-Z gate";
   let description = [{
@@ -636,7 +636,7 @@ def Quantum_SWAPOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<[ "lhs", "rhs","result_lhs", "result_rhs"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
@@ -664,7 +664,7 @@ def Quantum_RxOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "x rotation gate operation";
   let description = [{
@@ -687,7 +687,7 @@ def Quantum_RyOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "y rotation gate operation";
   let description = [{
@@ -711,7 +711,7 @@ def Quantum_RzOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface
   ]> {
   let summary = "z rotation gate operation";
@@ -735,7 +735,7 @@ def Quantum_PhaseOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Phase gate";
   let description = [{
@@ -755,7 +755,7 @@ def Quantum_U3Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "U3 universal single-qubit gate operation";
   let description = [{
@@ -772,7 +772,7 @@ def Quantum_U2Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "U2 single-qubit gate operation";
   let description = [{
@@ -789,7 +789,7 @@ def Quantum_U1Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "U1 phase gate operation";
   let description = [{
@@ -809,7 +809,7 @@ def Quantum_CRzOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Controlled-Rz gate operation";
   let description = [{
@@ -827,7 +827,7 @@ def Quantum_CRyOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Controlled-Ry gate operation";
   let description = [{
@@ -845,7 +845,7 @@ def Quantum_CU1Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Controlled-U1 gate operation";
   let description = [{
@@ -865,7 +865,7 @@ def Quantum_CCXOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["control1", "control2", "target", "control1_out", "control2_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Toffoli (CCX) gate";
   let description = [{
@@ -882,7 +882,7 @@ def Quantum_CSWAPOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["control", "control_out", "lhs", "rhs", "lhs_out", "rhs_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
   let summary = "Controlled-SWAP gate";
   let description = [{
@@ -904,7 +904,7 @@ def Quantum_BarrierOp : PrimitiveGate_Op<
   "barrier",
   [
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
@@ -986,7 +986,7 @@ def Quantum_MeasureOp : Memory_Op<
     MemoryEffects<[MemRead]>,
     AllTypesMatch<["input", "result"]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
