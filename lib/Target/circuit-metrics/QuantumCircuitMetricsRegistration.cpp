@@ -8,7 +8,6 @@
 
 #include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumBase.h"
-#include "quantum-mlir/Dialect/RVSDG/IR/RVSDGBase.h"
 #include "quantum-mlir/Target/circuit-metrics/QuantumCircuitMetrics.h"
 
 #include <mlir/Dialect/Arith/IR/Arith.h>
@@ -38,7 +37,6 @@ void mlir::quantum::registerQuantumCircuitMetrics()
             registry.insert<arith::ArithDialect>();
             registry.insert<tensor::TensorDialect>();
             registry.insert<scf::SCFDialect>();
-            registry.insert<rvsdg::RVSDGDialect>();
             registry.insert<qpu::QPUDialect>();
             registry.insert<func::FuncDialect>();
         });

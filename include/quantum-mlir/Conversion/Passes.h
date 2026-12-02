@@ -7,9 +7,6 @@
 
 #include "quantum-mlir/Conversion/QILLRToLLVM/QILLRToLLVM.h"
 #include "quantum-mlir/Conversion/QuantumToQILLR/QuantumToQILLR.h"
-#include "quantum-mlir/Conversion/RVSDGConversion/RVSDGConversion.h"
-#include "quantum-mlir/Conversion/RVSDGToScf/RVSDGToScf.h"
-#include "quantum-mlir/Conversion/SCFToRVSDG/ScfToRVSDG.h"
 
 namespace mlir::quantum {
 

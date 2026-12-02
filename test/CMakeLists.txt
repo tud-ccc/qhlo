@@ -40,7 +40,6 @@ set(COMPILER_TEST_DEPENDS
     FileCheck count not
     quantum-opt
     MLIRCAPIQILLR
-    MLIRCAPIRVSDG
     MLIRCAPIQUANTUM
     MLIRCAPIQPU
 )

@@ -5,7 +5,6 @@
 
 #include "quantum-mlir/Conversion/QuantumToQILLR/QuantumToQILLR.h"
 
-#include "quantum-mlir/Conversion/RVSDGConversion/RVSDGConversion.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRTypes.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
@@ -14,7 +13,6 @@
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
 #include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.h"
-#include "quantum-mlir/Dialect/RVSDG/IR/RVSDGOps.h"
 
 #include <cstddef>
 #include <llvm/ADT/DenseMap.h>
@@ -829,16 +827,6 @@ void ConvertQuantumToQILLRPass::runOnOperation()
         typeConverter,
         patterns,
         target);
-    rvsdg::populateConvertRVSDGPatterns(typeConverter, patterns);
-    target.addDynamicallyLegalOp<rvsdg::GammaNode>([&](rvsdg::GammaNode op) {
-        return typeConverter.isLegal(op)
-               && llvm::all_of(op->getRegions(), [&](Region &region) {
-                      return typeConverter.isLegal(&region);
-                  });
-    });
-    target.addDynamicallyLegalOp<rvsdg::YieldOp>(
-        [&](rvsdg::YieldOp op) { return typeConverter.isLegal(op); });
-
     target.addLegalDialect<qillr::QILLRDialect>();
     target.addLegalDialect<qpu::QPUDialect>();
     target.addIllegalDialect<quantum::QuantumDialect>();

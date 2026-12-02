@@ -13,8 +13,6 @@ add_mlir_conversion_library(QuantumToQILLR
 
         QuantumIR
         QILLRIR
-        RVSDGIR
-        ConvertRVSDG
         QuantumAnalysis
         QuantumInterfaces
 )
