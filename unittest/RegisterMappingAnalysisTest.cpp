@@ -13,12 +13,15 @@
 #include <initializer_list>
 #include <mlir/Analysis/DataFlow/ConstantPropagationAnalysis.h>
 #include <mlir/Analysis/DataFlow/DeadCodeAnalysis.h>
+#include <mlir/Dialect/ControlFlow/IR/ControlFlowOps.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/IR/Block.h>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/BuiltinOps.h>
+#include <mlir/IR/SymbolTable.h>
 #include <mlir/Parser/Parser.h>
+#include <string>
 #include <utility>
 
 namespace {
@@ -28,10 +31,13 @@ struct RegisterMappingAnalysisFixture {
     mlir::OwningOpRef<mlir::ModuleOp> module;
     mlir::DataFlowSolver solver;
 
-    explicit RegisterMappingAnalysisFixture(llvm::StringRef source)
+    explicit RegisterMappingAnalysisFixture(
+        llvm::StringRef source,
+        llvm::StringRef rootSymbol = {})
     {
         context.loadDialect<
             mlir::quantum::QuantumDialect,
+            mlir::cf::ControlFlowDialect,
             mlir::func::FuncDialect,
             mlir::scf::SCFDialect>();
         module = mlir::parseSourceString<mlir::ModuleOp>(source, &context);
@@ -39,7 +45,12 @@ struct RegisterMappingAnalysisFixture {
         solver.load<mlir::dataflow::DeadCodeAnalysis>();
         solver.load<mlir::dataflow::SparseConstantPropagation>();
         solver.load<mlir::quantum::dataflow::RegisterMappingAnalysis>();
-        REQUIRE(mlir::succeeded(solver.initializeAndRun(*module)));
+        mlir::Operation* root = module->getOperation();
+        if (!rootSymbol.empty()) {
+            root = mlir::SymbolTable::lookupSymbolIn(*module, rootSymbol);
+            REQUIRE(root);
+        }
+        REQUIRE(mlir::succeeded(solver.initializeAndRun(root)));
     }
 
     mlir::Operation* operation(llvm::StringRef name)
@@ -610,4 +621,368 @@ TEST_CASE(
             CHECK(segments[2].getStride() == -2);
         });
     CHECK(callbacks == 1);
+}
+
+TEST_CASE("Register mapping solver converges across for loop backedges")
+{
+    bool reordered = false;
+    SUBCASE(
+        "Equivalent mappings retain provenance despite different partitions")
+    {}
+    SUBCASE("Reordered mappings converge to unknown") { reordered = true; }
+    std::string source = R"mlir(
+      module {
+        func.func @test(%lower: index, %upper: index, %step: index) {
+          %a = "quantum.alloc"() {test.id = "a"} : () -> !quantum.qubit<4>
+          %loop = scf.for %i = %lower to %upper step %step iter_args(%q = %a) -> (!quantum.qubit<4>) {
+            %left, %right = "quantum.split"(%q) {test.id = "split"} : (!quantum.qubit<4>) -> (!quantum.qubit<2>, !quantum.qubit<2>)
+            %m = "quantum.merge"()mlir";
+    source += reordered ? "%right, %left" : "%left, %right";
+    source +=
+        R"mlir() {test.id = "merge"} : (!quantum.qubit<2>, !quantum.qubit<2>) -> !quantum.qubit<4>
+            %h = "quantum.H"(%m) {test.id = "body"} : (!quantum.qubit<4>) -> !quantum.qubit<4>
+            scf.yield %h : !quantum.qubit<4>
+          }
+          %out = "quantum.H"(%loop) {test.id = "out"} : (!quantum.qubit<4>) -> !quantum.qubit<4>
+          return
+        }
+      }
+    )mlir";
+    RegisterMappingAnalysisFixture fixture(source);
+    auto initial = fixture.ranges(fixture.value("a"));
+    REQUIRE(initial.isKnown());
+    auto argument = fixture.operation("split")->getOperand(0);
+    auto loopResult = fixture.operation("out")->getOperand(0);
+    if (reordered) {
+        CHECK(fixture.ranges(argument).isUnknown());
+        CHECK(fixture.ranges(fixture.value("merge")).isUnknown());
+        CHECK(fixture.ranges(fixture.value("body")).isUnknown());
+        CHECK(fixture.ranges(loopResult).isUnknown());
+        CHECK(fixture.ranges(fixture.value("out")).isUnknown());
+    } else {
+        CHECK(fixture.ranges(argument) == initial);
+        CHECK(fixture.ranges(fixture.value("merge")) == initial);
+        CHECK(fixture.ranges(fixture.value("body")) == initial);
+        CHECK(fixture.ranges(loopResult) == initial);
+        CHECK(fixture.ranges(fixture.value("out")) == initial);
+    }
+}
+
+TEST_CASE("Register mapping solver converges across while loop regions")
+{
+    bool reordered = false;
+    SUBCASE("Both regions preserve the original register mapping") {}
+    SUBCASE("A reordered backedge makes both region arguments unknown")
+    { reordered = true; }
+    std::string source = R"mlir(
+      module {
+        func.func @test(%condition: i1) {
+          %a = "quantum.alloc"() {test.id = "a"} : () -> !quantum.qubit<4>
+          %loop = scf.while (%before = %a) : (!quantum.qubit<4>) -> !quantum.qubit<4> {
+            %h = "quantum.H"(%before) {test.id = "before"} : (!quantum.qubit<4>) -> !quantum.qubit<4>
+            scf.condition(%condition) %h : !quantum.qubit<4>
+          } do {
+          ^bb0(%after: !quantum.qubit<4>):
+            %left, %right = "quantum.split"(%after) {test.id = "split"} : (!quantum.qubit<4>) -> (!quantum.qubit<2>, !quantum.qubit<2>)
+            %m = "quantum.merge"()mlir";
+    source += reordered ? "%right, %left" : "%left, %right";
+    source +=
+        R"mlir() {test.id = "merge"} : (!quantum.qubit<2>, !quantum.qubit<2>) -> !quantum.qubit<4>
+            scf.yield %m : !quantum.qubit<4>
+          }
+          %out = "quantum.H"(%loop) {test.id = "out"} : (!quantum.qubit<4>) -> !quantum.qubit<4>
+          return
+        }
+      }
+    )mlir";
+    RegisterMappingAnalysisFixture fixture(source);
+    auto initial = fixture.ranges(fixture.value("a"));
+    REQUIRE(initial.isKnown());
+    auto beforeArgument = fixture.operation("before")->getOperand(0);
+    auto afterArgument = fixture.operation("split")->getOperand(0);
+    auto loopResult = fixture.operation("out")->getOperand(0);
+    if (reordered) {
+        CHECK(fixture.ranges(beforeArgument).isUnknown());
+        CHECK(fixture.ranges(fixture.value("before")).isUnknown());
+        CHECK(fixture.ranges(afterArgument).isUnknown());
+        CHECK(fixture.ranges(fixture.value("merge")).isUnknown());
+        CHECK(fixture.ranges(loopResult).isUnknown());
+        CHECK(fixture.ranges(fixture.value("out")).isUnknown());
+    } else {
+        CHECK(fixture.ranges(beforeArgument) == initial);
+        CHECK(fixture.ranges(fixture.value("before")) == initial);
+        CHECK(fixture.ranges(afterArgument) == initial);
+        CHECK(fixture.ranges(fixture.value("merge")) == initial);
+        CHECK(fixture.ranges(loopResult) == initial);
+        CHECK(fixture.ranges(fixture.value("out")) == initial);
+    }
+}
+
+TEST_CASE("Register mapping solver joins known and unknown branch mappings")
+{
+    RegisterMappingAnalysisFixture fixture(R"mlir(
+      module {
+        func.func @test(%condition: i1) {
+          %a = "quantum.alloc"() {test.id = "a"} : () -> !quantum.qubit<2>
+          %joined = scf.if %condition -> (!quantum.qubit<2>) {
+            %left, %right = "quantum.split"(%a) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+            %m = "quantum.merge"(%left, %right) : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
+            scf.yield %m : !quantum.qubit<2>
+          } else {
+            scf.yield %a : !quantum.qubit<2>
+          }
+          %known = "quantum.H"(%joined) {test.id = "known"} : (!quantum.qubit<2>) -> !quantum.qubit<2>
+          %conflict = scf.if %condition -> (!quantum.qubit<2>) {
+            %cast = builtin.unrealized_conversion_cast %known : !quantum.qubit<2> to !quantum.qubit<2>
+            scf.yield %cast : !quantum.qubit<2>
+          } else {
+            scf.yield %known : !quantum.qubit<2>
+          }
+          %out = "quantum.H"(%conflict) {test.id = "out"} : (!quantum.qubit<2>) -> !quantum.qubit<2>
+          return
+        }
+      }
+    )mlir");
+    REQUIRE(fixture.ranges(fixture.value("a")).isKnown());
+    CHECK(
+        fixture.ranges(fixture.value("known"))
+        == fixture.ranges(fixture.value("a")));
+    CHECK(fixture.ranges(fixture.operation("out")->getOperand(0)).isUnknown());
+    CHECK(fixture.ranges(fixture.value("out")).isUnknown());
+}
+
+TEST_CASE(
+    "Register mapping calls compose nested summaries with multi-origin actuals")
+{
+    RegisterMappingAnalysisFixture fixture(R"mlir(
+      module {
+        "quantum.gate"() <{sym_name = "outer", function_type = (f64, !quantum.qubit<3>) -> !quantum.qubit<3>}> ({
+        ^bb0(%angle: f64, %q: !quantum.qubit<3>):
+          %r = "quantum.call"(%q) <{callee = @inner}> : (!quantum.qubit<3>) -> !quantum.qubit<3>
+          %out = "quantum.Rz"(%r, %angle) {test.id = "outer.body"} : (!quantum.qubit<3>, f64) -> !quantum.qubit<3>
+          "quantum.return"(%out) : (!quantum.qubit<3>) -> ()
+        }) : () -> ()
+        func.func @test(%angle: f64) {
+          %a = "quantum.alloc"() {test.id = "a"} : () -> !quantum.qubit<4>
+          %b = "quantum.alloc"() {test.id = "b"} : () -> !quantum.qubit<2>
+          %a0, %a1, %a2, %a3 = "quantum.split"(%a) : (!quantum.qubit<4>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>)
+          %b0, %b1 = "quantum.split"(%b) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+          %m = "quantum.merge"(%a3, %b1, %a0) : (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<3>
+          %n = "quantum.merge"(%a1, %a2, %b0) : (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<3>
+          %r = "quantum.call"(%angle, %m) <{callee = @outer}> {test.id = "first"} : (f64, !quantum.qubit<3>) -> !quantum.qubit<3>
+          %s = "quantum.call"(%angle, %n) <{callee = @outer}> {test.id = "second"} : (f64, !quantum.qubit<3>) -> !quantum.qubit<3>
+          return
+        }
+        "quantum.gate"() <{sym_name = "inner", function_type = (!quantum.qubit<3>) -> !quantum.qubit<3>}> ({
+        ^bb0(%q: !quantum.qubit<3>):
+          %head, %tail = "quantum.split"(%q) : (!quantum.qubit<3>) -> (!quantum.qubit<1>, !quantum.qubit<2>)
+          %out = "quantum.merge"(%tail, %head) : (!quantum.qubit<2>, !quantum.qubit<1>) -> !quantum.qubit<3>
+          "quantum.return"(%out) : (!quantum.qubit<3>) -> ()
+        }) : () -> ()
+      }
+    )mlir");
+    auto a = fixture.value("a"), b = fixture.value("b");
+    fixture.expectLanes(
+        fixture.value("first"),
+        {
+            {b, 1},
+            {a, 0},
+            {a, 3}
+    });
+    fixture.expectLanes(
+        fixture.value("second"),
+        {
+            {a, 2},
+            {b, 0},
+            {a, 1}
+    });
+    auto formal = fixture.operation("outer.body")
+                      ->getParentRegion()
+                      ->front()
+                      .getArgument(1);
+    fixture.expectLanes(
+        fixture.value("outer.body"),
+        {
+            {formal, 1},
+            {formal, 2},
+            {formal, 0}
+    });
+}
+
+TEST_CASE("Register mapping calls join live return sites by result")
+{
+    RegisterMappingAnalysisFixture fixture(R"mlir(
+      module {
+        func.func @onlyLive(%q: !quantum.qubit<2>) -> !quantum.qubit<2> {
+          cf.br ^live
+        ^live:
+          return %q : !quantum.qubit<2>
+        ^dead:
+          %local = "quantum.alloc"() : () -> !quantum.qubit<2>
+          return %local : !quantum.qubit<2>
+        }
+        func.func @same(%condition: i1, %q: !quantum.qubit<2>) -> !quantum.qubit<2> {
+          cf.cond_br %condition, ^left, ^right
+        ^left:
+          %h = "quantum.H"(%q) : (!quantum.qubit<2>) -> !quantum.qubit<2>
+          return %h : !quantum.qubit<2>
+        ^right:
+          %z = "quantum.Z"(%q) : (!quantum.qubit<2>) -> !quantum.qubit<2>
+          return %z : !quantum.qubit<2>
+        }
+        func.func @different(%condition: i1, %a: !quantum.qubit<1>, %b: !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>) {
+          cf.cond_br %condition, ^left, ^right
+        ^left:
+          return %a, %b : !quantum.qubit<1>, !quantum.qubit<1>
+        ^right:
+          return %b, %a : !quantum.qubit<1>, !quantum.qubit<1>
+        }
+        func.func @test(%condition: i1) {
+          %a = "quantum.alloc"() {test.id = "a"} : () -> !quantum.qubit<2>
+          %same = func.call @same(%condition, %a) {test.id = "same"} : (i1, !quantum.qubit<2>) -> !quantum.qubit<2>
+          %live = func.call @onlyLive(%same) {test.id = "live"} : (!quantum.qubit<2>) -> !quantum.qubit<2>
+          %a0, %a1 = "quantum.split"(%live) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+          %x, %y = func.call @different(%condition, %a0, %a1) {test.id = "different"} : (i1, !quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+          return
+        }
+      }
+    )mlir");
+    auto a = fixture.value("a");
+    fixture.expectLanes(
+        fixture.value("same"),
+        {
+            {a, 0},
+            {a, 1}
+    });
+    CHECK(
+        fixture.ranges(fixture.value("live"))
+        == fixture.ranges(fixture.value("same")));
+    CHECK(fixture.ranges(fixture.value("different")).isUnknown());
+    CHECK(fixture.ranges(fixture.value("different", 1)).isUnknown());
+}
+
+TEST_CASE(
+    "Register mapping calls isolate opaque arguments and reject escaping "
+    "allocations")
+{
+    RegisterMappingAnalysisFixture fixture(R"mlir(
+      module {
+        func.func private @opaque(!quantum.qubit<1>) -> !quantum.qubit<1>
+        func.func @fresh() -> !quantum.qubit<1> {
+          %q = "quantum.alloc"() : () -> !quantum.qubit<1>
+          return %q : !quantum.qubit<1>
+        }
+        "quantum.gate"() <{sym_name = "pair", function_type = (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)}> ({
+        ^bb0(%a: !quantum.qubit<1>, %b: !quantum.qubit<1>):
+          "quantum.return"(%a, %b) {test.id = "pair.return"} : (!quantum.qubit<1>, !quantum.qubit<1>) -> ()
+        }) : () -> ()
+        func.func @test() {
+          %a = "quantum.alloc"() {test.id = "a"} : () -> !quantum.qubit<1>
+          %b = "quantum.alloc"() : () -> !quantum.qubit<1>
+          %opaque = func.call @opaque(%b) {test.id = "opaque"} : (!quantum.qubit<1>) -> !quantum.qubit<1>
+          %x, %y = "quantum.call"(%a, %opaque) <{callee = @pair}> {test.id = "pair"} : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
+          %fresh = func.call @fresh() {test.id = "fresh"} : () -> !quantum.qubit<1>
+          return
+        }
+      }
+    )mlir");
+    fixture.expectLanes(
+        fixture.value("pair"),
+        {
+            {fixture.value("a"), 0}
+    });
+    CHECK(fixture.ranges(fixture.value("opaque")).isUnknown());
+    CHECK(fixture.ranges(fixture.value("pair", 1)).isUnknown());
+    CHECK(fixture.ranges(fixture.value("fresh")).isUnknown());
+    auto formal = fixture.operation("pair.return")->getOperand(1);
+    fixture.expectLanes(
+        formal,
+        {
+            {formal, 0}
+    });
+}
+
+TEST_CASE(
+    "Register mapping calls conservatively handle direct and mutual recursion")
+{
+    RegisterMappingAnalysisFixture fixture(R"mlir(
+      module {
+        "quantum.gate"() <{sym_name = "self", function_type = (!quantum.qubit<1>) -> !quantum.qubit<1>}> ({
+        ^bb0(%q: !quantum.qubit<1>):
+          %r = "quantum.call"(%q) <{callee = @self}> : (!quantum.qubit<1>) -> !quantum.qubit<1>
+          "quantum.return"(%r) : (!quantum.qubit<1>) -> ()
+        }) : () -> ()
+        "quantum.gate"() <{sym_name = "first", function_type = (!quantum.qubit<1>) -> !quantum.qubit<1>}> ({
+        ^bb0(%q: !quantum.qubit<1>):
+          %r = "quantum.call"(%q) <{callee = @second}> : (!quantum.qubit<1>) -> !quantum.qubit<1>
+          "quantum.return"(%r) : (!quantum.qubit<1>) -> ()
+        }) : () -> ()
+        "quantum.gate"() <{sym_name = "second", function_type = (!quantum.qubit<1>) -> !quantum.qubit<1>}> ({
+        ^bb0(%q: !quantum.qubit<1>):
+          %r = "quantum.call"(%q) <{callee = @first}> : (!quantum.qubit<1>) -> !quantum.qubit<1>
+          "quantum.return"(%r) : (!quantum.qubit<1>) -> ()
+        }) : () -> ()
+        func.func @test() {
+          %a = "quantum.alloc"() : () -> !quantum.qubit<1>
+          %b = "quantum.alloc"() : () -> !quantum.qubit<1>
+          %self = "quantum.call"(%a) <{callee = @self}> {test.id = "self"} : (!quantum.qubit<1>) -> !quantum.qubit<1>
+          %mutual = "quantum.call"(%b) <{callee = @first}> {test.id = "mutual"} : (!quantum.qubit<1>) -> !quantum.qubit<1>
+          return
+        }
+      }
+    )mlir");
+    CHECK(fixture.ranges(fixture.value("self")).isUnknown());
+    CHECK(fixture.ranges(fixture.value("mutual")).isUnknown());
+}
+
+TEST_CASE("Register mapping analysis seeds formals when rooted at a callable")
+{
+    RegisterMappingAnalysisFixture fixture(
+        R"mlir(
+      module {
+        func.func @root(%q: !quantum.qubit<2>, %angle: f64) -> !quantum.qubit<2> {
+          %r = "quantum.Rz"(%q, %angle) {test.id = "r"} : (!quantum.qubit<2>, f64) -> !quantum.qubit<2>
+          return %r : !quantum.qubit<2>
+        }
+      }
+    )mlir",
+        "root");
+    auto formal = fixture.operation("r")->getOperand(0);
+    fixture.expectLanes(
+        formal,
+        {
+            {formal, 0},
+            {formal, 1}
+    });
+    fixture.expectLanes(
+        fixture.value("r"),
+        {
+            {formal, 0},
+            {formal, 1}
+    });
+}
+
+TEST_CASE("Register mapping calls outside the analysis root remain unknown")
+{
+    RegisterMappingAnalysisFixture fixture(
+        R"mlir(
+      module {
+        func.func @identity(%q: !quantum.qubit<2>) -> !quantum.qubit<2> {
+          return %q : !quantum.qubit<2>
+        }
+        func.func @root(%q: !quantum.qubit<2>) -> !quantum.qubit<2> {
+          %r = func.call @identity(%q) {test.id = "call"} : (!quantum.qubit<2>) -> !quantum.qubit<2>
+          return %r : !quantum.qubit<2>
+        }
+      }
+    )mlir",
+        "root");
+    auto formal = fixture.operation("call")->getOperand(0);
+    fixture.expectLanes(
+        formal,
+        {
+            {formal, 0},
+            {formal, 1}
+    });
+    CHECK(fixture.ranges(fixture.value("call")).isUnknown());
 }

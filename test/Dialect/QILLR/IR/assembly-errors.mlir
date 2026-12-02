@@ -29,8 +29,8 @@ func.func @conflict(%q: !qillr.qreg<4>) {
 
 // -----
 func.func @release_range(%q: !qillr.qreg<4>) {
-  // expected-error @+1 {{deallocate accepts one register with an optional scalar index}}
-  qillr.deallocate %q[0:1:3] : !qillr.qreg<4>
+  // expected-error @+1 {{register access is out of bounds}}
+  qillr.deallocate %q[0:1:4] : !qillr.qreg<4>
   return
 }
 

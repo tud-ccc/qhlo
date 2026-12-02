@@ -536,6 +536,7 @@ def QILLR_GateOp : Gate_Op<"gate", [
   FunctionOpInterface
 ]> {
   let hasCustomAssemblyFormat = 1;
+  let hasVerifier = 1;
   let summary = "Custom gate operation";
   let description = [{ A custom gate operation. }];
   let arguments = (ins
@@ -641,13 +642,19 @@ def QILLR_ResetOp : QILLR_Op<"reset", [MemoryEffects<[MemRead, MemWrite]>]> {
 }
 
 def QILLR_DeallocateOp : QILLR_Op<"deallocate", [MemoryEffects<[MemFree]>]> {
+  let builders = [OpBuilder<(ins
+    "ValueRange":$input,
+    CArg<"std::optional<int64_t>", "std::nullopt">:$index
+  ), [{ build($_builder, $_state, input, index, nullptr); }]>];
   let hasCustomAssemblyFormat = 1;
+  let hasVerifier = 1;
   let summary = "Deallocates the qubit.";
   let description = [{ }];
 
   let arguments = (ins
-    Arg<QILLR_QRegType, "", [MemFree]>:$input,
-    OptionalProp<I64Prop>:$index
+    Arg<Variadic<QILLR_QRegType>, "", [MemFree]>:$input,
+    OptionalProp<I64Prop>:$index,
+    OptionalAttr<ArrayAttr>:$inputAccesses
   );
 }
 

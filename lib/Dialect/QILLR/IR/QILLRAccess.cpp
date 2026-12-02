@@ -55,7 +55,8 @@ getRegisterOperandGroups(Operation* operation)
             U3Op,
             U2Op,
             U1Op,
-            ResetOp>([&](auto op) {
+            ResetOp,
+            DeallocateOp>([&](auto op) {
             groups.push_back(
                 {op.getInput(),
                  op.getInputAccessesAttr(),
@@ -424,5 +425,6 @@ LogicalResult CSwapOp::verify() { return verifyRegisterAccesses(*this); }
 LogicalResult BarrierOp::verify() { return verifyRegisterAccesses(*this); }
 LogicalResult MeasureOp::verify() { return verifyRegisterAccesses(*this); }
 LogicalResult ResetOp::verify() { return verifyRegisterAccesses(*this); }
+LogicalResult DeallocateOp::verify() { return verifyRegisterAccesses(*this); }
 
 } // namespace mlir::qillr

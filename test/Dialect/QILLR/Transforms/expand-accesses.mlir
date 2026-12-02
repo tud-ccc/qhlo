@@ -76,3 +76,14 @@ func.func @different_segment_boundaries(%a: !qillr.qreg<2>, %b: !qillr.qreg<4>, 
     : (!qillr.qreg<2>, !qillr.qreg<4>, !qillr.qreg<3>, !qillr.qreg<3>) -> ()
   return
 }
+
+// CHECK-LABEL: func.func @release_selection(
+// CHECK: qillr.deallocate %arg0[3] : !qillr.qreg<4>
+// CHECK-NEXT: qillr.deallocate %arg0[2] : !qillr.qreg<4>
+// CHECK-NEXT: qillr.deallocate %arg0[1] : !qillr.qreg<4>
+// CHECK-NEXT: qillr.deallocate %arg1[0] : !qillr.qreg<2>
+// CHECK-NEXT: qillr.deallocate %arg1[1] : !qillr.qreg<2>
+func.func @release_selection(%a: !qillr.qreg<4>, %b: !qillr.qreg<2>) {
+  qillr.deallocate (%a[3:-1:1], %b) : !qillr.qreg<4>, !qillr.qreg<2>
+  return
+}

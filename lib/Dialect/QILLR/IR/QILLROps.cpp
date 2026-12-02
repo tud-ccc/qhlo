@@ -99,6 +99,12 @@ LogicalResult GateCallOp::verifySymbolUses(SymbolTableCollection &symbolTable)
         return emitOpError() << "'" << gateNameAttr.getValue()
                              << "' does not reference a valid function";
 
+    auto inputs = gate.getFunctionType().getInputs();
+    if (getNumOperands() != inputs.size())
+        return emitOpError("operand count does not match the gate signature");
+    if (!llvm::equal(getOperandTypes(), inputs))
+        return emitOpError("operand types do not match the gate signature");
+
     return success();
 }
 
@@ -109,6 +115,13 @@ FunctionType GateCallOp::getCalleeType()
         getContext(),
         getOperandTypes(),
         {}); // getResultTypes()
+}
+
+LogicalResult GateOp::verify()
+{
+    if (getFunctionType().getNumResults() != 0)
+        return emitOpError("QILLR gates must have a void signature");
+    return success();
 }
 
 //===----------------------------------------------------------------------===//

@@ -1,890 +1,1033 @@
-/// Implements the ConvertQuantumToQILLRPass.
-///
-/// @file
-/// @author     Lars Schütze (lars.schuetze@tu-dresden.de)
+/// Lowers Quantum value semantics to in-place QILLR register accesses.
 
 #include "quantum-mlir/Conversion/QuantumToQILLR/QuantumToQILLR.h"
 
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRTypes.h"
-#include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUOps.h"
 #include "quantum-mlir/Dialect/Quantum/Analysis/RegisterMappingAnalysis.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
-#include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
-#include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.h"
 
-#include <cstddef>
+#include <cassert>
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/STLExtras.h>
-#include <llvm/ADT/SmallVector.h>
-#include <llvm/ADT/SmallVectorExtras.h>
-#include <llvm/Support/Casting.h>
-#include <llvm/Support/Debug.h>
-#include <llvm/Support/LogicalResult.h>
+#include <llvm/ADT/SetVector.h>
 #include <mlir/Analysis/DataFlow/ConstantPropagationAnalysis.h>
 #include <mlir/Analysis/DataFlow/DeadCodeAnalysis.h>
-#include <mlir/Analysis/DataFlow/SparseAnalysis.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/Dialect/Func/Transforms/FuncConversions.h>
-#include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/Dialect/SCF/Transforms/Patterns.h>
 #include <mlir/Dialect/Tensor/IR/Tensor.h>
-#include <mlir/IR/BuiltinAttributeInterfaces.h>
-#include <mlir/IR/BuiltinAttributes.h>
-#include <mlir/IR/BuiltinTypeInterfaces.h>
-#include <mlir/IR/BuiltinTypes.h>
 #include <mlir/IR/IRMapping.h>
-#include <mlir/IR/PatternMatch.h>
-#include <mlir/IR/Value.h>
-#include <mlir/Interfaces/InferIntRangeInterface.h>
-#include <mlir/Pass/Pass.h>
 #include <mlir/Transforms/DialectConversion.h>
+#include <optional>
 #include <utility>
 
-#define DEBUG_TYPE "quantum-qillr-conversion"
-
-using namespace mlir;
-using namespace mlir::quantum;
-using namespace quantum::dataflow;
-
-//===- Generated includes
-//-------------------------------------------------===//
-
 namespace mlir {
-
 #define GEN_PASS_DEF_CONVERTQUANTUMTOQILLR
 #include "quantum-mlir/Conversion/Passes.h.inc"
-
 } // namespace mlir
 
-//===----------------------------------------------------------------------===//
-
+namespace mlir::quantum {
 namespace {
+
+/// Conversion may erase origins and change block argument types. Retain the
+/// original mappings and their converted types for the lifetime of the pass.
+class RegisterMappingInfo {
+public:
+    struct Entry {
+        RegisterMapping mapping;
+        SmallVector<Value> origins;
+        SmallVector<Type> types;
+    };
+
+    LogicalResult initialize(Operation* root, DataFlowSolver &solver)
+    {
+        auto record = [&](Value value, Operation* owner) -> LogicalResult {
+            if (!llvm::isa<QubitType>(value.getType())) return success();
+            const auto* lattice =
+                solver.lookupState<dataflow::RegisterMappingLattice>(value);
+            if (!lattice || !lattice->getValue().isKnown())
+                return owner->emitOpError(
+                    "requires a known, path-independent register mapping");
+            Entry entry;
+            entry.mapping = lattice->getValue().getMapping();
+            llvm::SetVector<Value> origins;
+            for (const auto &segment : entry.mapping.getSegments())
+                origins.insert(segment.getOrigin());
+            for (Value origin : origins) {
+                auto type = llvm::cast<QubitType>(origin.getType());
+                entry.origins.push_back(origin);
+                entry.types.push_back(
+                    qillr::QRegType::get(type.getContext(), type.getSize()));
+            }
+            entries.try_emplace(value, std::move(entry));
+            return success();
+        };
+        auto result = root->walk([&](Operation* op) -> WalkResult {
+            for (Value value : op->getResults())
+                if (failed(record(value, op))) return WalkResult::interrupt();
+            for (Region &region : op->getRegions())
+                for (Block &block : region)
+                    for (BlockArgument argument : block.getArguments())
+                        if (failed(record(argument, op)))
+                            return WalkResult::interrupt();
+            return WalkResult::advance();
+        });
+        return failure(result.wasInterrupted());
+    }
+
+    const Entry &get(Value value) const
+    {
+        auto found = entries.find(value);
+        assert(found != entries.end() && "missing validated register mapping");
+        return found->second;
+    }
+
+    bool isWholeRegister(Value value) const
+    {
+        const auto &entry = get(value);
+        if (entry.origins.size() != 1) return false;
+        auto type = llvm::cast<qillr::QRegType>(entry.types.front());
+        auto segment =
+            RegisterSegment::get(entry.origins.front(), 0, type.getSize() - 1);
+        return entry.mapping == *RegisterMapping::get({*segment});
+    }
+
+private:
+    DenseMap<Value, Entry> entries;
+};
+
+class QILLRTypeConverter : public TypeConverter {
+public:
+    explicit QILLRTypeConverter(const RegisterMappingInfo &mappings)
+    {
+        addConversion([](Type type) { return type; });
+        // Function signatures describe whole-register arguments.
+        addConversion([](QubitType type) {
+            return qillr::QRegType::get(type.getContext(), type.getSize());
+        });
+        // SSA values carry one reference per distinct backing register.
+        addConversion(
+            [&mappings](
+                Value value,
+                SmallVectorImpl<Type> &types) -> std::optional<LogicalResult> {
+                if (!llvm::isa<QubitType>(value.getType())) return std::nullopt;
+                llvm::append_range(types, mappings.get(value).types);
+                return success();
+            });
+    }
+};
+
+/// Merge regular runs for emission without changing analysis segment
+/// boundaries.
+static SmallVector<RegisterSegment>
+coalesceSegments(const RegisterMapping &mapping)
+{
+    SmallVector<RegisterSegment> result;
+    for (const auto &segment : mapping.getSegments()) {
+        if (!result.empty()
+            && result.back().getOrigin() == segment.getOrigin()) {
+            auto &last = result.back();
+            int64_t gap = segment.getStart() - last.getStop();
+            int64_t stride = last.getSize() == 1 ? gap : last.getStride();
+            if (stride != 0 && gap == stride
+                && (segment.getSize() == 1 || segment.getStride() == stride)) {
+                last = *RegisterSegment::get(
+                    last.getOrigin(),
+                    last.getStart(),
+                    segment.getStop(),
+                    stride);
+                continue;
+            }
+        }
+        result.push_back(segment);
+    }
+    return result;
+}
+
+struct RegisterAccess {
+    SmallVector<Value> registers;
+    SmallVector<Attribute> accesses;
+
+    ArrayAttr getAccessAttr(Builder &builder) const
+    {
+        if (llvm::all_of(accesses, [](Attribute attr) {
+                return llvm::isa<UnitAttr>(attr);
+            }))
+            return {};
+        return builder.getArrayAttr(accesses);
+    }
+};
+
+static FailureOr<RegisterAccess> convertRegisterAccess(
+    Value value,
+    ValueRange converted,
+    const RegisterMappingInfo &mappings,
+    Builder &builder)
+{
+    const auto &entry = mappings.get(value);
+    if (entry.origins.size() != converted.size()) return failure();
+    IRMapping registers;
+    registers.map(entry.origins, converted);
+    RegisterAccess result;
+    for (const auto &segment : coalesceSegments(entry.mapping)) {
+        Value reg = registers.lookup(segment.getOrigin());
+        auto type = llvm::cast<qillr::QRegType>(reg.getType());
+        result.registers.push_back(reg);
+        if (segment.getSize() == 1)
+            result.accesses.push_back(builder.getIndexAttr(segment.getStart()));
+        else if (
+            segment.getStart() == 0 && segment.getStride() == 1
+            && segment.getSize() == uint64_t(type.getSize()))
+            result.accesses.push_back(builder.getUnitAttr());
+        else
+            result.accesses.push_back(
+                qillr::RangeAttr::get(
+                    builder.getContext(),
+                    segment.getStart(),
+                    segment.getStop(),
+                    segment.getStride()));
+    }
+    return result;
+}
+
+static FailureOr<SmallVector<SmallVector<Value>>> getResultReplacements(
+    Operation* op,
+    ArrayRef<ValueRange> converted,
+    const RegisterMappingInfo &mappings)
+{
+    IRMapping registers;
+    for (auto [operand, values] :
+         llvm::zip_equal(op->getOperands(), converted)) {
+        if (!llvm::isa<QubitType>(operand.getType())) continue;
+        const auto &origins = mappings.get(operand).origins;
+        if (origins.size() != values.size()) return failure();
+        for (auto [origin, reg] : llvm::zip_equal(origins, values))
+            if (!registers.contains(origin)) registers.map(origin, reg);
+    }
+    SmallVector<SmallVector<Value>> replacements;
+    for (Value result : op->getResults()) {
+        if (!llvm::isa<QubitType>(result.getType())) return failure();
+        SmallVector<Value> values;
+        for (Value origin : mappings.get(result).origins) {
+            Value reg = registers.lookupOrNull(origin);
+            if (!reg) return failure();
+            values.push_back(reg);
+        }
+        replacements.push_back(std::move(values));
+    }
+    return replacements;
+}
+
+template<typename OpT>
+class QuantumToQILLRPattern : public OpConversionPattern<OpT> {
+public:
+    QuantumToQILLRPattern(
+        const TypeConverter &converter,
+        const RegisterMappingInfo &mappings,
+        MLIRContext* context)
+            : OpConversionPattern<OpT>(converter, context),
+              mappings(mappings)
+    {}
+
+protected:
+    const RegisterMappingInfo &mappings;
+};
+
+struct AllocOpLowering : OpConversionPattern<AllocOp> {
+    using OpConversionPattern::OpConversionPattern;
+    LogicalResult matchAndRewrite(
+        AllocOp op,
+        OneToNOpAdaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        rewriter.replaceOpWithNewOp<qillr::AllocOp>(
+            op,
+            qillr::QRegType::get(
+                getContext(),
+                op.getResult().getType().getSize()));
+        return success();
+    }
+};
+
+template<typename OpT>
+struct ForwardingOpLowering : QuantumToQILLRPattern<OpT> {
+    using QuantumToQILLRPattern<OpT>::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        OpT op,
+        typename OpConversionPattern<OpT>::OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), this->mappings);
+        if (failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve backing registers");
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+template<typename SourceOp, typename TargetOp>
+struct UnaryOpLowering : QuantumToQILLRPattern<SourceOp> {
+    using QuantumToQILLRPattern<SourceOp>::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        SourceOp op,
+        typename OpConversionPattern<SourceOp>::OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto input = convertRegisterAccess(
+            op.getInput(),
+            adaptor.getInput(),
+            this->mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), this->mappings);
+        if (failed(input) || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve register access");
+        TargetOp::create(
+            rewriter,
+            op.getLoc(),
+            input->registers,
+            std::nullopt,
+            input->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+template<typename SourceOp, typename TargetOp>
+struct RotationOpLowering : QuantumToQILLRPattern<SourceOp> {
+    using QuantumToQILLRPattern<SourceOp>::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        SourceOp op,
+        typename OpConversionPattern<SourceOp>::OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto input = convertRegisterAccess(
+            op.getInput(),
+            adaptor.getInput(),
+            this->mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), this->mappings);
+        if (failed(input) || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve register access");
+        // Single-angle gates place their angle after the quantum input.
+        Value angle = adaptor.getOperands()[1].front();
+        TargetOp::create(
+            rewriter,
+            op.getLoc(),
+            input->registers,
+            angle,
+            std::nullopt,
+            input->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+template<typename SourceOp, typename TargetOp>
+struct ControlledOpLowering : QuantumToQILLRPattern<SourceOp> {
+    using QuantumToQILLRPattern<SourceOp>::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        SourceOp op,
+        typename OpConversionPattern<SourceOp>::OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        // CNOT names its control operand 'input'; CZ names it 'control'.
+        auto control = convertRegisterAccess(
+            op->getOperand(0),
+            adaptor.getOperands()[0],
+            this->mappings,
+            rewriter);
+        auto target = convertRegisterAccess(
+            op.getTarget(),
+            adaptor.getTarget(),
+            this->mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), this->mappings);
+        if (failed(control) || failed(target) || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve controlled register accesses");
+        TargetOp::create(
+            rewriter,
+            op.getLoc(),
+            control->registers,
+            target->registers,
+            std::nullopt,
+            std::nullopt,
+            control->getAccessAttr(rewriter),
+            target->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+template<typename SourceOp, typename TargetOp>
+struct ControlledRotationOpLowering : QuantumToQILLRPattern<SourceOp> {
+    using QuantumToQILLRPattern<SourceOp>::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        SourceOp op,
+        typename OpConversionPattern<SourceOp>::OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto control = convertRegisterAccess(
+            op.getControl(),
+            adaptor.getControl(),
+            this->mappings,
+            rewriter);
+        auto target = convertRegisterAccess(
+            op.getTarget(),
+            adaptor.getTarget(),
+            this->mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), this->mappings);
+        if (failed(control) || failed(target) || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve controlled register accesses");
+        TargetOp::create(
+            rewriter,
+            op.getLoc(),
+            control->registers,
+            target->registers,
+            adaptor.getAngle().front(),
+            std::nullopt,
+            std::nullopt,
+            control->getAccessAttr(rewriter),
+            target->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct SwapOpLowering : QuantumToQILLRPattern<SWAPOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        SWAPOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto lhs = convertRegisterAccess(
+            op.getLhs(),
+            adaptor.getLhs(),
+            mappings,
+            rewriter);
+        auto rhs = convertRegisterAccess(
+            op.getRhs(),
+            adaptor.getRhs(),
+            mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(lhs) || failed(rhs) || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve swap register accesses");
+        qillr::SwapOp::create(
+            rewriter,
+            op.getLoc(),
+            lhs->registers,
+            rhs->registers,
+            std::nullopt,
+            std::nullopt,
+            lhs->getAccessAttr(rewriter),
+            rhs->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct CSwapOpLowering : QuantumToQILLRPattern<CSWAPOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        CSWAPOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto control = convertRegisterAccess(
+            op.getControl(),
+            adaptor.getControl(),
+            mappings,
+            rewriter);
+        auto lhs = convertRegisterAccess(
+            op.getLhs(),
+            adaptor.getLhs(),
+            mappings,
+            rewriter);
+        auto rhs = convertRegisterAccess(
+            op.getRhs(),
+            adaptor.getRhs(),
+            mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(control) || failed(lhs) || failed(rhs)
+            || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve controlled swap register accesses");
+        qillr::CSwapOp::create(
+            rewriter,
+            op.getLoc(),
+            control->registers,
+            lhs->registers,
+            rhs->registers,
+            std::nullopt,
+            std::nullopt,
+            std::nullopt,
+            control->getAccessAttr(rewriter),
+            lhs->getAccessAttr(rewriter),
+            rhs->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct ToffoliOpLowering : QuantumToQILLRPattern<CCXOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        CCXOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto control1 = convertRegisterAccess(
+            op.getControl1(),
+            adaptor.getControl1(),
+            mappings,
+            rewriter);
+        auto control2 = convertRegisterAccess(
+            op.getControl2(),
+            adaptor.getControl2(),
+            mappings,
+            rewriter);
+        auto target = convertRegisterAccess(
+            op.getTarget(),
+            adaptor.getTarget(),
+            mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(control1) || failed(control2) || failed(target)
+            || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve Toffoli register accesses");
+        qillr::CCXOp::create(
+            rewriter,
+            op.getLoc(),
+            control1->registers,
+            control2->registers,
+            target->registers,
+            std::nullopt,
+            std::nullopt,
+            std::nullopt,
+            control1->getAccessAttr(rewriter),
+            control2->getAccessAttr(rewriter),
+            target->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct U2OpLowering : QuantumToQILLRPattern<U2Op> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        U2Op op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto input = convertRegisterAccess(
+            op.getInput(),
+            adaptor.getInput(),
+            mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(input) || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve register access");
+        qillr::U2Op::create(
+            rewriter,
+            op.getLoc(),
+            input->registers,
+            adaptor.getPhi().front(),
+            adaptor.getLambda().front(),
+            std::nullopt,
+            input->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct U3OpLowering : QuantumToQILLRPattern<U3Op> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        U3Op op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto input = convertRegisterAccess(
+            op.getInput(),
+            adaptor.getInput(),
+            mappings,
+            rewriter);
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(input) || failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve register access");
+        qillr::U3Op::create(
+            rewriter,
+            op.getLoc(),
+            input->registers,
+            adaptor.getTheta().front(),
+            adaptor.getPhi().front(),
+            adaptor.getLambda().front(),
+            std::nullopt,
+            input->getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct BarrierOpLowering : QuantumToQILLRPattern<BarrierOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        BarrierOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve barrier results");
+        RegisterAccess input;
+        for (auto [value, converted] :
+             llvm::zip_equal(op.getInput(), adaptor.getInput())) {
+            auto access =
+                convertRegisterAccess(value, converted, mappings, rewriter);
+            if (failed(access))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "cannot resolve barrier register access");
+            input.registers.append(access->registers);
+            input.accesses.append(access->accesses);
+        }
+        qillr::BarrierOp::create(
+            rewriter,
+            op.getLoc(),
+            input.registers,
+            ArrayAttr{},
+            input.getAccessAttr(rewriter));
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct GateOpLowering : QuantumToQILLRPattern<GateOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        GateOp op,
+        OneToNOpAdaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        if (llvm::any_of(op.getFunctionType().getResults(), [](Type type) {
+                return !llvm::isa<QubitType>(type);
+            }))
+            return rewriter.notifyMatchFailure(
+                op,
+                "only quantum gate results can lower to the void QILLR calling "
+                "convention");
+
+        SmallVector<Type> inputs;
+        if (op.getBody().empty()) {
+            if (failed(
+                    getTypeConverter()->convertTypes(
+                        op.getFunctionType().getInputs(),
+                        inputs)))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "cannot convert gate signature");
+        } else {
+            // Validate return provenance before signature conversion replaces
+            // the original formal arguments. Nested callables have their own
+            // ABI.
+            auto formals = op.getBody().getArguments();
+            for (Block &block : op.getBody()) {
+                auto ret = llvm::dyn_cast<ReturnOp>(block.getTerminator());
+                if (!ret) continue;
+                for (Value operand : ret.getOperands())
+                    for (Value origin : mappings.get(operand).origins)
+                        if (!llvm::is_contained(formals, origin))
+                            return rewriter.notifyMatchFailure(
+                                op,
+                                "gate returns must refer to formal quantum "
+                                "arguments");
+            }
+            auto entry =
+                rewriter.convertRegionTypes(&op.getBody(), *getTypeConverter());
+            if (failed(entry))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "cannot convert gate body arguments");
+            llvm::append_range(inputs, (*entry)->getArgumentTypes());
+        }
+        NamedAttrList attrs(op->getAttrs());
+        attrs.erase(op.getFunctionTypeAttrName());
+        attrs.erase(op.getSymNameAttrName());
+        attrs.erase(op.getResAttrsAttrName());
+        auto gate = qillr::GateOp::create(
+            rewriter,
+            op.getLoc(),
+            op.getSymName(),
+            rewriter.getFunctionType(inputs, {}),
+            attrs.getAttrs());
+        rewriter.inlineRegionBefore(op.getBody(), gate.getBody(), gate.end());
+        rewriter.eraseOp(op);
+        return success();
+    }
+};
+
+struct GateReturnOpLowering : OpConversionPattern<ReturnOp> {
+    using OpConversionPattern::OpConversionPattern;
+    LogicalResult matchAndRewrite(
+        ReturnOp op,
+        OneToNOpAdaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        rewriter.replaceOpWithNewOp<qillr::ReturnOp>(op);
+        return success();
+    }
+};
+
+struct GateCallOpLowering : QuantumToQILLRPattern<GateCallOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        GateCallOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        for (Value operand : op.getOperands())
+            if (llvm::isa<QubitType>(operand.getType())
+                && !mappings.isWholeRegister(operand))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "selected or concatenated gate arguments require a "
+                    "selection-aware callable ABI");
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve call result registers");
+        auto operands = getOneToOneAdaptorOperands(adaptor.getOperands());
+        if (failed(operands))
+            return rewriter.notifyMatchFailure(
+                op,
+                "requires whole-register call operands");
+        auto call = qillr::GateCallOp::create(
+            rewriter,
+            op.getLoc(),
+            op.getCalleeAttr(),
+            TypeRange{},
+            *operands);
+        NamedAttrList attrs(op->getAttrs());
+        attrs.erase(op.getCalleeAttrName());
+        attrs.erase(op.getResAttrsAttrName());
+        for (auto attr : attrs) call->setAttr(attr.getName(), attr.getValue());
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct FunctionCallOpLowering : QuantumToQILLRPattern<func::CallOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        func::CallOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        for (Value operand : op.getOperands())
+            if (llvm::isa<QubitType>(operand.getType())
+                && !mappings.isWholeRegister(operand))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "selected or concatenated function arguments require a "
+                    "selection-aware callable ABI");
+        auto operands = getOneToOneAdaptorOperands(adaptor.getOperands());
+        SmallVector<Type> results;
+        if (failed(operands)
+            || failed(
+                getTypeConverter()->convertTypes(op.getResultTypes(), results)))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot convert function call signature");
+        auto call = func::CallOp::create(
+            rewriter,
+            op.getLoc(),
+            op.getCalleeAttr(),
+            results,
+            *operands);
+        call->setAttrs(op->getAttrs());
+        rewriter.replaceOp(op, call.getResults());
+        return success();
+    }
+};
+
+struct FunctionReturnOpLowering : QuantumToQILLRPattern<func::ReturnOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        func::ReturnOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        for (Value operand : op.getOperands())
+            if (llvm::isa<QubitType>(operand.getType())
+                && !mappings.isWholeRegister(operand))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "selected or concatenated function results require a "
+                    "selection-aware callable ABI");
+        auto operands = getOneToOneAdaptorOperands(adaptor.getOperands());
+        if (failed(operands))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot convert function return operands");
+        rewriter.replaceOpWithNewOp<func::ReturnOp>(op, *operands);
+        return success();
+    }
+};
+
+struct MeasureOpLowering : QuantumToQILLRPattern<MeasureOp> {
+    MeasureOpLowering(
+        const TypeConverter &converter,
+        const RegisterMappingInfo &mappings,
+        IRMapping &resultRegisters,
+        MLIRContext* context)
+            : QuantumToQILLRPattern(converter, mappings, context),
+              resultRegisters(resultRegisters)
+    {}
+
+    LogicalResult matchAndRewrite(
+        MeasureOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        Value measurement = op.getMeasurement();
+        if (!measurement.hasOneUse())
+            return rewriter.notifyMatchFailure(
+                op,
+                "requires exactly one to_bits user");
+        auto toBits =
+            llvm::dyn_cast<qpu::ToBitsOp>(*measurement.getUsers().begin());
+        if (!toBits)
+            return rewriter.notifyMatchFailure(
+                op,
+                "requires exactly one to_bits user");
+
+        tensor::InsertSliceOp insert;
+        for (Operation* user : toBits.getResult().getUsers()) {
+            if (!llvm::isa<tensor::InsertSliceOp>(user)) continue;
+            if (insert || !toBits.getResult().hasOneUse())
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "requires an exclusive to_bits/insert_slice chain");
+            insert = llvm::cast<tensor::InsertSliceOp>(user);
+        }
+        Value destination = insert ? insert.getDest() : toBits.getResult();
+        auto type = llvm::dyn_cast<ShapedType>(destination.getType());
+        if (!type || !type.hasRank() || type.getRank() != 1
+            || !type.hasStaticShape())
+            return rewriter.notifyMatchFailure(
+                op,
+                "requires a static one-dimensional measurement destination");
+        int64_t count = op.getInput().getType().getSize();
+        int64_t extent = type.getDimSize(0);
+        int64_t offset = insert ? insert.getStaticOffset(0) : 0;
+        int64_t stride = insert ? insert.getStaticStride(0) : 1;
+        if (offset < 0 || offset >= extent || stride <= 0
+            || count - 1 > (extent - 1 - offset) / stride
+            || (insert && insert.getStaticSize(0) != count))
+            return rewriter.notifyMatchFailure(
+                op,
+                "requires a constant in-bounds measurement result selection");
+        auto input = convertRegisterAccess(
+            op.getInput(),
+            adaptor.getInput(),
+            mappings,
+            rewriter);
+        if (failed(input))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve measurement input registers");
+
+        // Validate the complete rewrite before creating operations or updating
+        // the register associated with this tensor insertion chain.
+        Value resultRegister = resultRegisters.lookupOrNull(destination);
+        if (!resultRegister)
+            resultRegister = qillr::AllocResultOp::create(
+                rewriter,
+                op.getLoc(),
+                qillr::RRegType::get(getContext(), extent));
+        RegisterAccess output;
+        output.registers.push_back(resultRegister);
+        if (count == 1)
+            output.accesses.push_back(rewriter.getIndexAttr(offset));
+        else if (offset == 0 && stride == 1 && count == extent)
+            output.accesses.push_back(rewriter.getUnitAttr());
+        else
+            output.accesses.push_back(
+                qillr::RangeAttr::get(
+                    getContext(),
+                    offset,
+                    offset + (count - 1) * stride,
+                    stride));
+        qillr::MeasureOp::create(
+            rewriter,
+            op.getLoc(),
+            input->registers,
+            output.registers,
+            std::nullopt,
+            std::nullopt,
+            input->getAccessAttr(rewriter),
+            output.getAccessAttr(rewriter));
+        auto read =
+            qpu::ToBitsOp::create(rewriter, op.getLoc(), type, resultRegister);
+        Value tensorResult = insert ? insert.getResult() : toBits.getResult();
+        resultRegisters.erase(destination);
+        resultRegisters.map(tensorResult, resultRegister);
+        if (insert) {
+            rewriter.replaceOp(insert, read);
+            rewriter.eraseOp(toBits);
+        } else {
+            rewriter.replaceOp(toBits, read);
+        }
+        SmallVector<ValueRange> replacements{
+            ValueRange{resultRegister},
+            adaptor.getInput()};
+        rewriter.replaceOpWithMultiple(op, replacements);
+        return success();
+    }
+
+private:
+    IRMapping &resultRegisters;
+};
+
+static void populateQuantumToQILLRPatterns(
+    const TypeConverter &converter,
+    const RegisterMappingInfo &mappings,
+    IRMapping &resultRegisters,
+    RewritePatternSet &patterns)
+{
+    auto* context = patterns.getContext();
+    patterns.add<AllocOpLowering, GateReturnOpLowering>(converter, context);
+    patterns.add<
+        ForwardingOpLowering<SplitOp>,
+        ForwardingOpLowering<MergeOp>,
+        GateOpLowering,
+        GateCallOpLowering,
+        FunctionCallOpLowering,
+        FunctionReturnOpLowering,
+        UnaryOpLowering<HOp, qillr::HOp>,
+        UnaryOpLowering<XOp, qillr::XOp>,
+        UnaryOpLowering<YOp, qillr::YOp>,
+        UnaryOpLowering<ZOp, qillr::ZOp>,
+        UnaryOpLowering<IdOp, qillr::IdOp>,
+        UnaryOpLowering<SXOp, qillr::SXOp>,
+        UnaryOpLowering<SdgOp, qillr::SdgOp>,
+        UnaryOpLowering<TOp, qillr::TOp>,
+        UnaryOpLowering<TdgOp, qillr::TdgOp>,
+        UnaryOpLowering<SOp, qillr::SOp>,
+        UnaryOpLowering<ResetOp, qillr::ResetOp>,
+        UnaryOpLowering<DeallocateOp, qillr::DeallocateOp>,
+        RotationOpLowering<RxOp, qillr::RxOp>,
+        RotationOpLowering<RyOp, qillr::RyOp>,
+        RotationOpLowering<RzOp, qillr::RzOp>,
+        RotationOpLowering<PhaseOp, qillr::PhaseOp>,
+        RotationOpLowering<U1Op, qillr::U1Op>,
+        ControlledOpLowering<CNOTOp, qillr::CNOTOp>,
+        ControlledOpLowering<CZOp, qillr::CZOp>,
+        ControlledRotationOpLowering<CRyOp, qillr::CRyOp>,
+        ControlledRotationOpLowering<CRzOp, qillr::CRzOp>,
+        ControlledRotationOpLowering<CU1Op, qillr::CU1Op>,
+        SwapOpLowering,
+        CSwapOpLowering,
+        ToffoliOpLowering,
+        U2OpLowering,
+        U3OpLowering,
+        BarrierOpLowering>(converter, mappings, context);
+    patterns
+        .add<MeasureOpLowering>(converter, mappings, resultRegisters, context);
+}
 
 struct ConvertQuantumToQILLRPass
         : mlir::impl::ConvertQuantumToQILLRBase<ConvertQuantumToQILLRPass> {
     using ConvertQuantumToQILLRBase::ConvertQuantumToQILLRBase;
 
-    void runOnOperation() override;
+    void runOnOperation() override
+    {
+        DataFlowSolver solver;
+        solver.load<mlir::dataflow::DeadCodeAnalysis>();
+        solver.load<mlir::dataflow::SparseConstantPropagation>();
+        solver.load<dataflow::RegisterMappingAnalysis>();
+        if (failed(solver.initializeAndRun(getOperation())))
+            return signalPassFailure();
+
+        RegisterMappingInfo mappings;
+        if (failed(mappings.initialize(getOperation(), solver)))
+            return signalPassFailure();
+
+        QILLRTypeConverter converter(mappings);
+        IRMapping resultRegisters;
+        RewritePatternSet patterns(&getContext());
+        populateQuantumToQILLRPatterns(
+            converter,
+            mappings,
+            resultRegisters,
+            patterns);
+        populateFunctionOpInterfaceTypeConversionPattern<func::FuncOp>(
+            patterns,
+            converter);
+        populateBranchOpInterfaceTypeConversionPattern(patterns, converter);
+
+        ConversionTarget target(getContext());
+        scf::populateSCFStructuralTypeConversionsAndLegality(
+            converter,
+            patterns,
+            target);
+        target.addLegalDialect<qillr::QILLRDialect, qpu::QPUDialect>();
+        target.addIllegalDialect<QuantumDialect>();
+        target.markUnknownOpDynamicallyLegal(
+            [&](Operation* op) { return converter.isLegal(op); });
+        target.addDynamicallyLegalOp<func::FuncOp>([&](func::FuncOp op) {
+            return converter.isSignatureLegal(op.getFunctionType())
+                   && converter.isLegal(&op.getBody());
+        });
+        if (failed(applyPartialConversion(
+                getOperation(),
+                target,
+                std::move(patterns))))
+            signalPassFailure();
+    }
 };
 
-template<typename OpT>
-struct IndexTrackingOpConversionPattern : public OpConversionPattern<OpT> {
-public:
-    IndexTrackingOpConversionPattern(
-        mlir::DataFlowSolver &solver,
-        IRMapping &cregs,
-        const TypeConverter &typeConverter,
-        MLIRContext* context,
-        PatternBenefit benefit = 1)
-            : OpConversionPattern<OpT>(typeConverter, context, benefit),
-              solver(solver),
-              cregs(cregs)
-    {}
-
-    LogicalResult lookupSingle(
-        Value value,
-        std::optional<uint64_t> &result,
-        ConversionPatternRewriter &rewriter) const;
-
-protected:
-    mlir::DataFlowSolver &solver;
-    IRMapping &cregs;
-
-}; // struct IndexTrackingOpConversionPattern
-
-template<typename OpT>
-LogicalResult IndexTrackingOpConversionPattern<OpT>::lookupSingle(
-    Value value,
-    std::optional<uint64_t> &result,
-    ConversionPatternRewriter &rewriter) const
-{
-    const auto* lattice = solver.lookupState<RegisterMappingLattice>(value);
-    if (!lattice || !lattice->getValue().isKnown())
-        return rewriter.notifyMatchFailure(
-            value.getLoc(),
-            "Exact register mapping is unavailable");
-    const auto &mapping = lattice->getValue().getMapping();
-    if (mapping.getSize() == 0) return failure();
-    const auto &first = mapping.getSegments().front();
-    if (mapping.getSize() == 1) {
-        result = first.getStart();
-        return success();
-    }
-
-    // Until segment-based emission is implemented, only an exact identity
-    // mapping of a complete backing register can use the whole-register form.
-    auto type = llvm::dyn_cast<quantum::QubitType>(first.getOrigin().getType());
-    if (!type) return failure();
-    auto segment =
-        quantum::RegisterSegment::get(first.getOrigin(), 0, type.getSize() - 1);
-    if (failed(segment)) return failure();
-    auto whole = quantum::RegisterMapping::get({*segment});
-    if (mapping != *whole) return failure();
-    return success();
-}
-
-struct ConvertAlloc
-        : public IndexTrackingOpConversionPattern<quantum::AllocOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        AllocOp op,
-        AllocOpAdaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        auto opType = op.getResult().getType();
-        auto size = opType.getSize();
-
-        LLVM_DEBUG(llvm::dbgs() << "Create alloc with size " << size << "\n");
-
-        rewriter.replaceOpWithNewOp<qillr::AllocOp>(
-            op,
-            qillr::QRegType::get(getContext(), size));
-        return success();
-    }
-}; // struct ConvertAlloc
-
-struct ConvertSplit
-        : public IndexTrackingOpConversionPattern<quantum::SplitOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        SplitOp op,
-        SplitOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LLVM_DEBUG(llvm::dbgs() << "Convert op " << op << "\n");
-        SmallVector<ValueRange, 4> replace;
-        for (unsigned i = 0; i < op->getNumResults(); ++i) {
-            LLVM_DEBUG(
-                llvm::dbgs() << "Replace result " << i << "with "
-                             << adaptor.getInput() << "\n");
-            replace.push_back(adaptor.getInput());
-        }
-        rewriter.replaceOpWithMultiple(op, replace);
-        return success();
-    }
-}; // struct ConvertSplit
-
-struct ConvertMerge
-        : public IndexTrackingOpConversionPattern<quantum::MergeOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        MergeOp op,
-        MergeOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        Value reg = adaptor.getInput()[0];
-        LLVM_DEBUG(llvm::dbgs() << "Replace result with " << reg << "\n");
-
-        for (size_t i = 0; i < adaptor.getInput().size(); ++i)
-            assert(
-                reg == adaptor.getInput()[i]
-                && "Must merge access to same register.");
-
-        rewriter.replaceOp(op, reg);
-        return success();
-    }
-}; // struct ConvertMerge
-
-struct ConvertMeasure
-        : public IndexTrackingOpConversionPattern<quantum::MeasureOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult rewriteToBits(
-        MeasureOp op,
-        MeasureOpAdaptor adaptor,
-        qpu::ToBitsOp toBitsOp,
-        ConversionPatternRewriter &rewriter) const
-    {
-        TypedValue<ShapedType> creg = toBitsOp.getResult();
-
-        assert(creg.getType().getRank() == 1 && "Only support tensor<?x_>");
-        TypedValue<::mlir::qillr::RRegType> resultAlloc;
-        if (!cregs.contains(creg)) {
-            // We have not seen any tensor representing results yet
-            const int64_t length = creg.getType().getDimSize(0);
-            resultAlloc = qillr::AllocResultOp::create(
-                              rewriter,
-                              op->getLoc(),
-                              qillr::RRegType::get(op.getContext(), length))
-                              .getResult();
-        } else {
-            // Get the last stored tensor -> result mapping
-            resultAlloc =
-                llvm::dyn_cast_if_present<TypedValue<qillr::RRegType>>(
-                    cregs.lookupOrNull(creg));
-            // We do not need creg anymore.
-            cregs.erase(creg);
-        }
-        // Update the mapping to the newly created value.
-        cregs.map(creg, resultAlloc);
-
-        std::optional<uint64_t> qubitIndex;
-        auto result = this->lookupSingle(op.getInput(), qubitIndex, rewriter);
-        if (failed(result)) return result;
-
-        qillr::MeasureOp::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getInput(),
-            resultAlloc,
-            qubitIndex,
-            op.getInput().getType().getSize() == 1 ? std::optional<int64_t>(0)
-                                                   : std::nullopt);
-
-        auto readMeasurement = qpu::ToBitsOp::create(
-            rewriter,
-            op->getLoc(),
-            creg.getType(),
-            resultAlloc);
-
-        rewriter.replaceOp(toBitsOp, readMeasurement);
-        rewriter.replaceOp(op, {resultAlloc, adaptor.getInput()});
-
-        return success();
-    }
-
-    LogicalResult rewriteInsertSlice(
-        MeasureOp op,
-        MeasureOpAdaptor adaptor,
-        tensor::InsertSliceOp insertSliceOp,
-        qpu::ToBitsOp toBitsOp,
-        ConversionPatternRewriter &rewriter) const
-    {
-        auto creg = insertSliceOp.getDest();
-        assert(creg.getType().getRank() == 1 && "Only support tensor<?x_>");
-        const int64_t offset = insertSliceOp.getStaticOffset(0);
-        const int64_t stride = insertSliceOp.getStaticStride(0);
-        const int64_t count = op.getInput().getType().getSize();
-        const int64_t extent = creg.getType().getDimSize(0);
-        if (offset < 0 || offset >= extent || stride <= 0 || count < 1
-            || count - 1 > (extent - 1 - offset) / stride)
-            return rewriter.notifyMatchFailure(
-                op,
-                "requires a constant in-bounds measurement result selection");
-
-        TypedValue<::mlir::qillr::RRegType> resultAlloc;
-        if (!cregs.contains(creg)) {
-            // We have not seen any tensor representing results yet
-            const int64_t length = creg.getType().getDimSize(0);
-            resultAlloc = qillr::AllocResultOp::create(
-                              rewriter,
-                              op->getLoc(),
-                              qillr::RRegType::get(op->getContext(), length))
-                              .getResult();
-        } else {
-            // Get the last stored tensor -> result mapping
-            resultAlloc =
-                llvm::dyn_cast_if_present<TypedValue<qillr::RRegType>>(
-                    cregs.lookupOrNull(creg));
-            // We do not need creg anymore.
-            cregs.erase(creg);
-        }
-        // Update the mapping to the newly created value.
-        cregs.map(insertSliceOp.getResult(), resultAlloc);
-
-        std::optional<uint64_t> qubitIndex;
-        auto result = this->lookupSingle(op.getInput(), qubitIndex, rewriter);
-        if (failed(result)) return result;
-
-        auto measurement = qillr::MeasureOp::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getInput(),
-            resultAlloc,
-            qubitIndex,
-            count == 1 ? std::optional<int64_t>(offset) : std::nullopt);
-        if (count > 1 && (offset != 0 || stride != 1 || count != extent))
-            measurement.setResultAccessesAttr(
-                rewriter.getArrayAttr({qillr::RangeAttr::get(
-                    getContext(),
-                    offset,
-                    offset + (count - 1) * stride,
-                    stride)}));
-
-        auto readMeasurement = qpu::ToBitsOp::create(
-            rewriter,
-            op->getLoc(),
-            creg.getType(),
-            resultAlloc);
-
-        rewriter.replaceOp(insertSliceOp, readMeasurement);
-        rewriter.replaceOp(op, {resultAlloc, adaptor.getInput()});
-        rewriter.eraseOp(toBitsOp);
-        return success();
-    }
-
-    LogicalResult matchAndRewrite(
-        MeasureOp op,
-        MeasureOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        // The quantum measurement looks like follows:
-        // %c = ... tensor<jxi1> with j > i
-        // %m, %q1 = measure(%q) : qubit<1> -> measurement<1>, qubit<1>
-        // %t = qpu.to_bits(%m) -> tensor<1xi1>
-        // if the dimension of %t and %c are equal insert_slice is omitted
-        // %cnew = insert_slice(%t, %c) {i} -> tensor<1xi1>
-        LLVM_DEBUG(llvm::dbgs() << "Lower measurement and results \n");
-        auto m = op.getMeasurement();
-        auto toBitsOp = llvm::filter_to_vector(m.getUsers(), [](Operation* op) {
-            return llvm::isa<qpu::ToBitsOp>(op);
-        });
-        if (toBitsOp.size() != 1 || !m.hasOneUse())
-            return rewriter.notifyMatchFailure(
-                op,
-                "requires exactly one to_bits user");
-        auto insertSliceOpV = llvm::filter_to_vector(
-            toBitsOp.front()->getResult(0).getUsers(),
-            [](Operation* op) { return llvm::isa<tensor::InsertSliceOp>(op); });
-
-        if (insertSliceOpV.size() == 0) {
-            if (failed(rewriteToBits(
-                    op,
-                    adaptor,
-                    llvm::cast<qpu::ToBitsOp>(toBitsOp.front()),
-                    rewriter)))
-                return failure();
-        } else if (insertSliceOpV.size() == 1) {
-            if (failed(rewriteInsertSlice(
-                    op,
-                    adaptor,
-                    llvm::cast<tensor::InsertSliceOp>(insertSliceOpV.front()),
-                    llvm::cast<qpu::ToBitsOp>(toBitsOp.front()),
-                    rewriter)))
-                return failure();
-        } else {
-            LLVM_DEBUG(
-                llvm::dbgs()
-                << "toBitsOp is used " << insertSliceOpV.size() << " times\n");
-            return rewriter.notifyMatchFailure(
-                op,
-                "to_bits has unsupported multiple insert_slice users");
-        }
-        return success();
-    } // namespace
-}; // struct ConvertMeasure
-
-struct ConvertFunc : public IndexTrackingOpConversionPattern<func::FuncOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        func::FuncOp op,
-        func::FuncOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        auto ftype = op.getFunctionType();
-
-        auto genFuncTy = typeConverter->convertType(ftype);
-        auto genFunc = func::FuncOp::create(
-            rewriter,
-            op->getLoc(),
-            op.getSymName(),
-            llvm::dyn_cast<FunctionType>(genFuncTy));
-
-        if (!op.isExternal()) {
-            rewriter.inlineRegionBefore(
-                adaptor.getBody(),
-                genFunc.getBody(),
-                genFunc.end());
-        }
-        rewriter.replaceOp(op, genFunc);
-
-        return success();
-    }
-}; // struct ConvertFunc
-
-template<typename SourceOp, typename TargetOp>
-struct ConvertUnaryOp : public IndexTrackingOpConversionPattern<SourceOp> {
-    using IndexTrackingOpConversionPattern<
-        SourceOp>::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        SourceOp op,
-        OpConversionPattern<SourceOp>::OpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LLVM_DEBUG(llvm::dbgs() << "Convert " << op << "\n");
-        std::optional<uint64_t> index;
-        auto result = this->lookupSingle(op.getInput(), index, rewriter);
-        if (failed(result)) return result;
-        LLVM_DEBUG(llvm::dbgs() << "Inferred index " << index << "\n");
-
-        LLVM_DEBUG(
-            llvm::dbgs()
-            << "Create new op with argument: " << adaptor.getInput() << "\n");
-        TargetOp::create(rewriter, op.getLoc(), adaptor.getInput(), index);
-        if (op->getNumResults() > 0)
-            rewriter.replaceOp(op, adaptor.getInput());
-        else
-            rewriter.eraseOp(op);
-        return success();
-    }
-}; // struct ConvertUnaryOp
-
-template<typename SourceOp, typename TargetOp>
-struct ConvertControlledUnaryOp
-        : public IndexTrackingOpConversionPattern<SourceOp> {
-    using IndexTrackingOpConversionPattern<
-        SourceOp>::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        SourceOp op,
-        OpConversionPattern<SourceOp>::OpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        std::optional<uint64_t> controlIndex;
-        auto result =
-            this->lookupSingle(op.getControl(), controlIndex, rewriter);
-        if (failed(result)) return result;
-
-        std::optional<uint64_t> targetIndex;
-        result = this->lookupSingle(op.getTarget(), targetIndex, rewriter);
-        if (failed(result)) return result;
-
-        TargetOp::create(
-            rewriter,
-            op.getLoc(),
-            adaptor.getControl(),
-            adaptor.getTarget(),
-            controlIndex,
-            targetIndex);
-
-        if (op->getNumResults() > 0)
-            rewriter.replaceOp(op, adaptor.getOperands());
-        else
-            rewriter.eraseOp(op);
-        return success();
-    }
-}; // struct ConvertControlledUnaryOp
-
-template<typename SourceOp, typename TargetOp>
-struct ConvertRotationOp : public IndexTrackingOpConversionPattern<SourceOp> {
-    using IndexTrackingOpConversionPattern<
-        SourceOp>::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        SourceOp op,
-        OpConversionPattern<SourceOp>::OpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        std::optional<uint64_t> index;
-        auto result = this->lookupSingle(op.getInput(), index, rewriter);
-        if (failed(result)) return result;
-
-        TargetOp::create(
-            rewriter,
-            op.getLoc(),
-            adaptor.getInput(),
-            adaptor.getTheta(),
-            index);
-        rewriter.replaceOp(op, adaptor.getInput());
-        return success();
-    }
-}; // struct ConvertRotationOp
-
-template<typename SourceOp, typename TargetOp>
-struct ConvertControlledRotationOp
-        : public IndexTrackingOpConversionPattern<SourceOp> {
-    using IndexTrackingOpConversionPattern<
-        SourceOp>::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        SourceOp op,
-        OpConversionPattern<SourceOp>::OpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        std::optional<uint64_t> controlIndex;
-        auto result =
-            this->lookupSingle(op.getControl(), controlIndex, rewriter);
-        if (failed(result)) return result;
-
-        std::optional<uint64_t> targetIndex;
-        result = this->lookupSingle(op.getTarget(), targetIndex, rewriter);
-        if (failed(result)) return result;
-
-        TargetOp::create(
-            rewriter,
-            op.getLoc(),
-            adaptor.getControl(),
-            adaptor.getTarget(),
-            adaptor.getAngle(),
-            controlIndex,
-            targetIndex);
-        rewriter.replaceOp(op, {adaptor.getControl(), adaptor.getTarget()});
-        return success();
-    }
-}; // struct ConvertControlledRotationOp
-
-struct ConvertSwap : public IndexTrackingOpConversionPattern<quantum::SWAPOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        SWAPOp op,
-        SWAPOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        std::optional<uint64_t> indexLhs;
-        std::optional<uint64_t> indexRhs;
-        LogicalResult result = LogicalResult::success();
-        result = this->lookupSingle(op.getLhs(), indexLhs, rewriter);
-        if (failed(result)) return result;
-        result = this->lookupSingle(op.getRhs(), indexRhs, rewriter);
-        if (failed(result)) return result;
-
-        // Retrieve the two input qubits from the adaptor.
-        Value qubit1 = adaptor.getLhs();
-        Value qubit2 = adaptor.getRhs();
-        qillr::SwapOp::create(
-            rewriter,
-            op.getLoc(),
-            qubit1,
-            qubit2,
-            indexLhs,
-            indexRhs);
-        rewriter.replaceOp(op, {qubit1, qubit2});
-        return success();
-    }
-}; // struct ConvertSwap
-
-struct ConvertCSwap
-        : public IndexTrackingOpConversionPattern<quantum::CSWAPOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        CSWAPOp op,
-        CSWAPOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LogicalResult result = LogicalResult::success();
-        std::optional<uint64_t> indexCtrl;
-        std::optional<uint64_t> indexLhs;
-        std::optional<uint64_t> indexRhs;
-        result = this->lookupSingle(op.getLhs(), indexCtrl, rewriter);
-        if (failed(result)) return result;
-        result = this->lookupSingle(op.getLhs(), indexLhs, rewriter);
-        if (failed(result)) return result;
-        result = this->lookupSingle(op.getLhs(), indexRhs, rewriter);
-        if (failed(result)) return result;
-
-        Value control = adaptor.getControl();
-        Value lhs = adaptor.getLhs();
-        Value rhs = adaptor.getRhs();
-        qillr::CSwapOp::create(
-            rewriter,
-            op.getLoc(),
-            control,
-            lhs,
-            rhs,
-            indexCtrl,
-            indexLhs,
-            indexRhs);
-        rewriter.replaceOp(op, {control, lhs, rhs});
-        return success();
-    }
-}; // struct ConvertCSwap
-
-struct ConvertBarrier
-        : public IndexTrackingOpConversionPattern<quantum::BarrierOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        BarrierOp op,
-        BarrierOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        llvm::SmallVector<int64_t> indices;
-        LogicalResult result = LogicalResult::success();
-        for (auto input : op.getInput()) {
-            std::optional<uint64_t> index;
-            result = this->lookupSingle(input, index, rewriter);
-            if (failed(result)) return result;
-            indices.push_back(index.value());
-        }
-
-        auto attr = rewriter.getI64ArrayAttr(indices);
-        qillr::BarrierOp::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getInput(),
-            attr);
-
-        rewriter.replaceOp(op, adaptor.getInput());
-        return success();
-    }
-}; // struct ConvertBarrier
-
-struct ConvertCNOT : public IndexTrackingOpConversionPattern<quantum::CNOTOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        CNOTOp op,
-        CNOTOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LogicalResult result = LogicalResult::success();
-        std::optional<uint64_t> controlIndex;
-        result = this->lookupSingle(op.getInput(), controlIndex, rewriter);
-        if (failed(result)) return result;
-
-        std::optional<uint64_t> targetIndex;
-        result = this->lookupSingle(op.getTarget(), targetIndex, rewriter);
-        if (failed(result)) return result;
-
-        qillr::CNOTOp::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getInput(),
-            adaptor.getTarget(),
-            controlIndex,
-            targetIndex);
-
-        rewriter.replaceOp(op, {adaptor.getInput(), adaptor.getTarget()});
-        return success();
-    }
-}; // struct ConvertCNOT
-
-struct ConvertU1 : public IndexTrackingOpConversionPattern<quantum::U1Op> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        U1Op op,
-        U1OpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LogicalResult result = LogicalResult::success();
-        std::optional<uint64_t> index;
-        result = this->lookupSingle(op.getInput(), index, rewriter);
-        if (failed(result)) return result;
-
-        qillr::U1Op::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getInput(),
-            adaptor.getLambda(),
-            index);
-
-        rewriter.replaceOp(op, adaptor.getInput());
-        return success();
-    }
-}; // struct ConvertU1
-
-struct ConvertU2 : public IndexTrackingOpConversionPattern<quantum::U2Op> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        U2Op op,
-        U2OpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LogicalResult result = LogicalResult::success();
-        std::optional<uint64_t> index;
-        result = this->lookupSingle(op.getInput(), index, rewriter);
-        if (failed(result)) return result;
-
-        qillr::U2Op::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getInput(),
-            adaptor.getPhi(),
-            adaptor.getLambda(),
-            index);
-
-        rewriter.replaceOp(op, adaptor.getInput());
-        return success();
-    }
-}; // struct ConvertU2
-
-struct ConvertU3 : public IndexTrackingOpConversionPattern<quantum::U3Op> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        U3Op op,
-        U3OpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LogicalResult result = LogicalResult::success();
-        std::optional<uint64_t> index;
-        result = this->lookupSingle(op.getInput(), index, rewriter);
-        if (failed(result)) return result;
-
-        qillr::U3Op::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getInput(),
-            adaptor.getTheta(),
-            adaptor.getPhi(),
-            adaptor.getLambda(),
-            index);
-
-        rewriter.replaceOp(op, adaptor.getInput());
-        return success();
-    }
-}; // struct ConvertU3
-
-struct ConvertToffoli
-        : public IndexTrackingOpConversionPattern<quantum::CCXOp> {
-    using IndexTrackingOpConversionPattern::IndexTrackingOpConversionPattern;
-
-    LogicalResult matchAndRewrite(
-        CCXOp op,
-        CCXOpAdaptor adaptor,
-        ConversionPatternRewriter &rewriter) const override
-    {
-        LogicalResult result = LogicalResult::success();
-
-        std::optional<uint64_t> control1Index;
-        result = this->lookupSingle(op.getControl1(), control1Index, rewriter);
-        if (failed(result)) return result;
-
-        std::optional<uint64_t> control2Index;
-        result = this->lookupSingle(op.getControl2(), control2Index, rewriter);
-        if (failed(result)) return result;
-
-        std::optional<uint64_t> targetIndex;
-        result = this->lookupSingle(op.getTarget(), targetIndex, rewriter);
-        if (failed(result)) return result;
-
-        qillr::CCXOp::create(
-            rewriter,
-            op->getLoc(),
-            adaptor.getControl1(),
-            adaptor.getControl2(),
-            adaptor.getTarget(),
-            control1Index,
-            control2Index,
-            targetIndex);
-
-        rewriter.replaceOp(
-            op,
-            {adaptor.getControl1(),
-             adaptor.getControl2(),
-             adaptor.getTarget()});
-        return success();
-    }
-}; // struct ConvertToffoli
-
 } // namespace
+} // namespace mlir::quantum
 
-void ConvertQuantumToQILLRPass::runOnOperation()
-{
-    TypeConverter typeConverter;
-    auto context = &getContext();
-    ConversionTarget target(*context);
-    RewritePatternSet patterns(context);
-    IRMapping mapping;
-
-    typeConverter.addConversion([](Type ty) { return ty; });
-    typeConverter.addConversion([](quantum::QubitType ty) {
-        return qillr::QRegType::get(ty.getContext(), ty.getSize());
-    });
-
-    mlir::DataFlowSolver solver;
-    solver.load<mlir::dataflow::DeadCodeAnalysis>();
-    solver.load<mlir::dataflow::SparseConstantPropagation>();
-    solver.load<quantum::dataflow::RegisterMappingAnalysis>();
-    if (failed(solver.initializeAndRun(getOperation())))
-        return signalPassFailure();
-
-    // Split values still lower to their entire backing register, with gate
-    // indices supplied by mapping analysis. Preserve that register's extent
-    // instead of materializing a reference with the split value's size.
-    typeConverter.addConversion([&](Value value) -> std::optional<Type> {
-        if (!llvm::isa<quantum::QubitType>(value.getType()))
-            return std::nullopt;
-        const auto* lattice = solver.lookupState<RegisterMappingLattice>(value);
-        if (!lattice || !lattice->getValue().isKnown()) return std::nullopt;
-        const auto &segments = lattice->getValue().getMapping().getSegments();
-        if (segments.empty()) return std::nullopt;
-        auto origin = segments.front().getOrigin();
-        if (llvm::any_of(segments, [&](const auto &segment) {
-                return segment.getOrigin() != origin;
-            }))
-            return std::nullopt;
-        auto registerType =
-            llvm::dyn_cast<quantum::QubitType>(origin.getType());
-        if (!registerType) return std::nullopt;
-        return qillr::QRegType::get(context, registerType.getSize());
-    });
-
-    quantum::populateConvertQuantumToQILLRPatterns(
-        solver,
-        mapping,
-        typeConverter,
-        patterns);
-    // Populate conversions from `func` dialect
-    populateFunctionOpInterfaceTypeConversionPattern<func::FuncOp>(
-        patterns,
-        typeConverter);
-    populateCallOpTypeConversionPattern(patterns, typeConverter);
-    populateReturnOpTypeConversionPattern(patterns, typeConverter);
-    scf::populateSCFStructuralTypeConversionsAndLegality(
-        typeConverter,
-        patterns,
-        target);
-    target.addLegalDialect<qillr::QILLRDialect>();
-    target.addLegalDialect<qpu::QPUDialect>();
-    target.addIllegalDialect<quantum::QuantumDialect>();
-    target.addDynamicallyLegalOp<func::FuncOp>([&](func::FuncOp op) {
-        return typeConverter.isSignatureLegal(op.getFunctionType());
-    });
-
-    if (failed(applyPartialConversion(
-            getOperation(),
-            target,
-            std::move(patterns))))
-        return signalPassFailure();
-}
-
-void mlir::quantum::populateConvertQuantumToQILLRPatterns(
-    mlir::DataFlowSolver &solver,
-    IRMapping &mapping,
-    TypeConverter &typeConverter,
-    RewritePatternSet &patterns)
-{
-    patterns.add<
-        ConvertAlloc,
-        ConvertMeasure,
-        ConvertUnaryOp<quantum::ResetOp, qillr::ResetOp>,
-        ConvertUnaryOp<quantum::DeallocateOp, qillr::DeallocateOp>,
-        ConvertUnaryOp<quantum::HOp, qillr::HOp>,
-        ConvertUnaryOp<quantum::XOp, qillr::XOp>,
-        ConvertUnaryOp<quantum::YOp, qillr::YOp>,
-        ConvertUnaryOp<quantum::ZOp, qillr::ZOp>,
-        ConvertUnaryOp<quantum::IdOp, qillr::IdOp>,
-        ConvertUnaryOp<quantum::SXOp, qillr::SXOp>,
-        ConvertUnaryOp<quantum::SdgOp, qillr::SdgOp>,
-        ConvertUnaryOp<quantum::TOp, qillr::TOp>,
-        ConvertUnaryOp<quantum::TdgOp, qillr::TdgOp>,
-        ConvertUnaryOp<quantum::SOp, qillr::SOp>,
-        ConvertRotationOp<quantum::RxOp, qillr::RxOp>,
-        ConvertRotationOp<quantum::RyOp, qillr::RyOp>,
-        ConvertRotationOp<quantum::RzOp, qillr::RzOp>,
-        ConvertRotationOp<quantum::PhaseOp, qillr::PhaseOp>,
-        ConvertControlledUnaryOp<quantum::CZOp, qillr::CZOp>,
-        ConvertControlledRotationOp<quantum::CRyOp, qillr::CRyOp>,
-        ConvertControlledRotationOp<quantum::CRzOp, qillr::CRzOp>,
-        ConvertControlledRotationOp<quantum::CU1Op, qillr::CU1Op>,
-        ConvertCSwap,
-        ConvertSwap,
-        ConvertSplit,
-        ConvertMerge,
-        ConvertBarrier,
-        ConvertCNOT,
-        ConvertU1,
-        ConvertU2,
-        ConvertU3,
-        ConvertToffoli>(
-        solver,
-        mapping,
-        typeConverter,
-        patterns.getContext(),
-        /* benefit*/ 1);
-}
-
-std::unique_ptr<Pass> mlir::createConvertQuantumToQILLRPass()
-{ return std::make_unique<ConvertQuantumToQILLRPass>(); }
+std::unique_ptr<mlir::Pass> mlir::createConvertQuantumToQILLRPass()
+{ return std::make_unique<quantum::ConvertQuantumToQILLRPass>(); }

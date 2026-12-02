@@ -39,6 +39,7 @@ target_link_libraries(quantum-mlir-tests
     MLIRPass
     MLIRParser
     MLIRFuncDialect
+    MLIRControlFlowDialect
     MLIRSCFDialect
 )
 

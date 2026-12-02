@@ -1147,7 +1147,7 @@ struct DeallocateOpPattern : public ConvertOpToLLVMPattern<DeallocateOp> {
             resetFnType);
 
         Value qubit = getIndexedHandle(
-            adaptor.getInput(),
+            adaptor.getInput().front(),
             op.getIndex().value_or(0),
             rewriter,
             op.getLoc());

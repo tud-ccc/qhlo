@@ -672,10 +672,10 @@ ParseResult DeallocateOp::parse(OpAsmParser &parser, OperationState &result)
     },
         0,
         false,
-        true);
+        false);
 }
 void DeallocateOp::print(OpAsmPrinter &printer)
-{ printAccessOperation(printer, *this, 0, true); }
+{ printAccessOperation(printer, *this, 0, false); }
 
 ParseResult GateOp::parse(OpAsmParser &parser, OperationState &result)
 {
