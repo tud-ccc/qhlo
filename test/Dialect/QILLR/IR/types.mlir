@@ -6,9 +6,9 @@
 // CHECK-SAME: !qillr.qreg<4>
 // CHECK-SAME: !qillr.rreg<2>
 func.func @registers(%q: !qillr.qreg<4>, %r: !qillr.rreg<2>) {
-  // CHECK: "qillr.alloc"() : () -> !qillr.qreg<8>
+  // CHECK: qillr.alloc : !qillr.qreg<8>
   %storage = "qillr.alloc"() : () -> !qillr.qreg<8>
-  // CHECK: "qillr.ralloc"() : () -> !qillr.rreg<3>
+  // CHECK: qillr.ralloc : !qillr.rreg<3>
   %results = "qillr.ralloc"() : () -> !qillr.rreg<3>
   "qillr.X"(%q) <{index = [3]}> : (!qillr.qreg<4>) -> ()
   "qillr.measure"(%q, %r) <{inputIndex = [3], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [1]}> : (!qillr.qreg<4>, !qillr.rreg<2>) -> ()

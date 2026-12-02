@@ -4,7 +4,7 @@
 // Stop is a bound; 1000 is not selected by this progression.
 func.func @large(%q: !qillr.qreg<1000>) {
   // CHECK-LABEL: @large
-  // CHECK: inputAccesses = [#qillr.range<start = 1, stop = 1000, stride = 2>]
+  // CHECK: qillr.H %{{.*}}[1:2:1000]
   "qillr.H"(%q) <{inputAccesses = [#qillr.range<start = 1, stop = 1000, stride = 2>]}>
     : (!qillr.qreg<1000>) -> ()
   return
@@ -14,7 +14,7 @@ func.func @large(%q: !qillr.qreg<1000>) {
 // Duplicate checking must reason about strides rather than interval hulls.
 func.func @interleaved(%q: !qillr.qreg<8>) {
   // CHECK-LABEL: @interleaved
-  // CHECK: inputAccesses = [#qillr.range<start = 0, stop = 6, stride = 2>, #qillr.range<start = 1, stop = 7, stride = 2>]
+  // CHECK: qillr.H (%{{.*}}[0:2:6], %{{.*}}[1:2:7])
   "qillr.H"(%q, %q) <{inputAccesses = [
     #qillr.range<start = 0, stop = 6, stride = 2>,
     #qillr.range<start = 1, stop = 7, stride = 2>

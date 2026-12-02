@@ -95,13 +95,13 @@ h q;
 // CHECK: "quantum.H"(%[[LOOP]]#0)
 // CHECK: "qpu.return"(%[[LOOP]]#1)
 // QILLR-LABEL: module {
-// QILLR: "qillr.alloc"() : () -> !qillr.qreg<3>
-// QILLR: "qillr.H"(%{{.*}}) <{index = [0]}>
+// QILLR: qillr.alloc : !qillr.qreg<3>
+// QILLR: qillr.H %{{.*}}[0]
 // QILLR: scf.while
-// QILLR: "qillr.reset"(%{{.*}}) <{index = [0]}>
+// QILLR: qillr.reset %{{.*}}[0]
 // QILLR: scf.if
-// QILLR: "qillr.X"(%{{.*}}) <{index = [2]}>
-// QILLR: "qillr.Z"(%{{.*}}) <{index = [1]}>
+// QILLR: qillr.X %{{.*}}[2]
+// QILLR: qillr.Z %{{.*}}[1]
 
 // -----
 

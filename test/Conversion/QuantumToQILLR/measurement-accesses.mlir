@@ -6,7 +6,7 @@ func.func @strided_results() -> tensor<8xi1> {
   %initial = arith.constant dense<false> : tensor<8xi1>
   %m, %next = "quantum.measure"(%q) : (!quantum.qubit<3>) -> (!quantum.measurement<3>, !quantum.qubit<3>)
   %bits = "qpu.to_bits"(%m) : (!quantum.measurement<3>) -> tensor<3xi1>
-  // CHECK: "qillr.measure"(%{{.*}}, %{{.*}}) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultAccesses = [#qillr.range<start = 1, stop = 5, stride = 2>], resultIndex = []}>
+  // CHECK: qillr.measure %{{.*}}, %{{.*}}[1:2:5]
   %result = tensor.insert_slice %bits into %initial[1] [3] [2]
     : tensor<3xi1> into tensor<8xi1>
   "quantum.deallocate"(%next) : (!quantum.qubit<3>) -> ()

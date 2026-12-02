@@ -24,11 +24,13 @@ include "mlir/IR/BuiltinTypes.td"
 // QILLR device operations.
 //===----------------------------------------------------------------------===//
 def QILLR_InitOp : QILLR_Op<"init">{
+  let assemblyFormat = "attr-dict";
   let summary = "Allocates a qubit.";
   let description = [{  }];
 }
 
 def QILLR_SeedOp : QILLR_Op<"seed">{
+  let assemblyFormat = "$seed attr-dict";
   let summary = "Set a seed for deterministic measurements.";
   let description = [{  }];
  let arguments = (ins I64:$seed);
@@ -38,6 +40,7 @@ def QILLR_SeedOp : QILLR_Op<"seed">{
 // QILLR memory operations.
 //===----------------------------------------------------------------------===//
 def QILLR_AllocOp : Memory_Op<"alloc", [MemoryEffects<[MemAlloc<DefaultResource>]>]> {
+  let assemblyFormat = "attr-dict `:` qualified(type($result))";
   let summary = "Allocates a qubit register.";
   let description = [{ Owns storage for the extent specified by the result type. }];
 
@@ -45,6 +48,7 @@ def QILLR_AllocOp : Memory_Op<"alloc", [MemoryEffects<[MemAlloc<DefaultResource>
 }
 
 def QILLR_AllocResultOp : Memory_Op<"ralloc", [MemoryEffects<[MemAlloc<DefaultResource>]>]> {
+  let assemblyFormat = "attr-dict `:` qualified(type($result))";
   let summary = "Allocate n results into a result register.";
   let description = [{ Owns result storage for the extent specified by the result type. }];
 
@@ -52,6 +56,7 @@ def QILLR_AllocResultOp : Memory_Op<"ralloc", [MemoryEffects<[MemAlloc<DefaultRe
 }
 
 def QILLR_ShowStateOp : Memory_Op<"show_state", [MemoryEffects<[MemRead]>]> {
+  let assemblyFormat = "attr-dict";
   let summary = "Show the internal state of the simulator.";
   let description = [{  }];
 }
@@ -59,6 +64,12 @@ def QILLR_ShowStateOp : Memory_Op<"show_state", [MemoryEffects<[MemRead]>]> {
 //===----------------------------------------------------------------------===//
 // Single qubit gate operations.
 //===----------------------------------------------------------------------===//
+// Custom assembly prints each logical operand as a register or parenthesized
+// register group. Brackets select [index] or [start:stride:stop]; stop is
+// inclusive, and [start:stop] is accepted as stride-one shorthand. Parameters
+// precede register groups in parentheses. The trailing type list describes
+// backing registers in physical operand order; angle operands are always f64.
+//
 // Register operand groups are ordered concatenations of backing registers.
 // A missing <role>Accesses list selects each whole register; an explicit list
 // has one entry per backing register: an index-typed integer selects a scalar,
@@ -78,6 +89,7 @@ class PrimitiveGate_Op<string mnemonic, list<Trait> traits = [MemoryEffects<[Mem
   ), [{
     build($_builder, $_state, input, index, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
@@ -159,6 +171,7 @@ class ControlledGate_Op<string mnemonic, list<Trait> traits = [MemoryEffects<[Me
   ), [{
     build($_builder, $_state, control, target, controlIndex, targetIndex, nullptr, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
@@ -198,6 +211,7 @@ def QILLR_SwapOp : Gate_Op<"swap", [MemoryEffects<[MemRead, MemWrite]>, AttrSize
   ), [{
     build($_builder, $_state, lhs, rhs, lhsIndex, rhsIndex, nullptr, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$lhs,
@@ -222,6 +236,7 @@ class RotationGate_Op<string mnemonic, list<Trait> traits = [MemoryEffects<[MemR
   ), [{
     build($_builder, $_state, input, angle, index, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
@@ -274,6 +289,7 @@ def QILLR_U3Op : Gate_Op<"U3", [MemoryEffects<[MemRead, MemWrite]>]> {
   ), [{
     build($_builder, $_state, input, theta, phi, lambda, index, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
@@ -296,6 +312,7 @@ def QILLR_U2Op : Gate_Op<"U2", [MemoryEffects<[MemRead, MemWrite]>]> {
   ), [{
     build($_builder, $_state, input, phi, lambda, index, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
@@ -316,6 +333,7 @@ def QILLR_U1Op : Gate_Op<"U1", [MemoryEffects<[MemRead, MemWrite]>]> {
   ), [{
     build($_builder, $_state, input, lambda, index, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
@@ -340,6 +358,7 @@ class ControlledRotationGate_Op<string mnemonic, list<Trait> traits = [MemoryEff
   ), [{
     build($_builder, $_state, control, target, angle, controlIndex, targetIndex, nullptr, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
@@ -385,6 +404,7 @@ def QILLR_CCXOp : Gate_Op<"CCX", [MemoryEffects<[MemRead, MemWrite]>, AttrSizedO
   ), [{
     build($_builder, $_state, control1, control2, target, control1Index, control2Index, targetIndex, nullptr, nullptr, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control1,
@@ -414,6 +434,7 @@ def QILLR_CSwapOp : Gate_Op<"cswap", [MemoryEffects<[MemRead, MemWrite]>, AttrSi
   ), [{
     build($_builder, $_state, control, lhs, rhs, controlIndex, lhsIndex, rhsIndex, nullptr, nullptr, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
@@ -437,6 +458,7 @@ def QILLR_BarrierOp : Gate_Op<"barrier", [MemoryEffects<[MemRead, MemWrite]>]> {
   ), [{
     build($_builder, $_state, input, indices, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Variadic<QILLR_QRegType>:$input,
@@ -448,6 +470,7 @@ def QILLR_BarrierOp : Gate_Op<"barrier", [MemoryEffects<[MemRead, MemWrite]>]> {
 def QILLR_GateCallOp : Gate_Op<"call", [
   CallOpInterface,
   DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
+  let assemblyFormat = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, results)";
   let summary = "Gate call operation";
   let description = [{ Gate call operation. }];
 
@@ -512,6 +535,7 @@ def QILLR_GateOp : Gate_Op<"gate", [
   IsolatedFromAbove,
   FunctionOpInterface
 ]> {
+  let hasCustomAssemblyFormat = 1;
   let summary = "Custom gate operation";
   let description = [{ A custom gate operation. }];
   let arguments = (ins
@@ -561,6 +585,7 @@ def QILLR_ReturnOp : QILLR_Op<"return", [
   HasParent<"GateOp">,
   ReturnLike,
   Terminator]> {
+  let assemblyFormat = "attr-dict";
   let summary = "QILLR gate return operation";
   let description = [{
     The `QILLR.return` operation represents a return operation within a gate body.
@@ -584,6 +609,7 @@ def QILLR_MeasureOp : QILLR_Op<"measure", [MemoryEffects<[MemRead, MemWrite]>, A
   ), [{
     build($_builder, $_state, input, result, inputIndex, resultIndex, nullptr, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
       Variadic<QILLR_QRegType>:$input,
@@ -605,6 +631,7 @@ def QILLR_ResetOp : QILLR_Op<"reset", [MemoryEffects<[MemRead, MemWrite]>]> {
   ), [{
     build($_builder, $_state, input, index, nullptr);
   }]>];
+  let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
@@ -614,6 +641,7 @@ def QILLR_ResetOp : QILLR_Op<"reset", [MemoryEffects<[MemRead, MemWrite]>]> {
 }
 
 def QILLR_DeallocateOp : QILLR_Op<"deallocate", [MemoryEffects<[MemFree]>]> {
+  let hasCustomAssemblyFormat = 1;
   let summary = "Deallocates the qubit.";
   let description = [{ }];
 

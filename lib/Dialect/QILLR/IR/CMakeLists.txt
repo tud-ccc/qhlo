@@ -1,4 +1,5 @@
 add_mlir_dialect_library(QILLRIR
+        QILLRAssembly.cpp
         QILLRAccess.cpp
         QILLRAttributes.cpp
         QILLRBase.cpp

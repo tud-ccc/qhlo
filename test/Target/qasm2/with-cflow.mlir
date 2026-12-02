@@ -22,7 +22,7 @@ scf.if %b {
   // CHECK: x [[q]][0];
   "qillr.X"(%q) <{index = [0]}> : (!qillr.qreg<1>) -> ()
 }
-// CHECK-NOT: "qillr.deallocate"
+// CHECK-NOT: qillr.deallocate
 "qillr.deallocate"(%q) <{index = [0]}> : (!qillr.qreg<1>) -> ()
   "qpu.return"(%mt) : (tensor<1xi1>) -> ()
     }) : () -> ()
