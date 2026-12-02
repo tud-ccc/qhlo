@@ -39,22 +39,22 @@ func.func @rvsdg_gamma_to_if_qillr(%b : i1) {
           #rvsdg.matchRule<0 -> 1>,
           #rvsdg.matchRule<1 -> 0>
   ] -> !rvsdg.ctrl<2>
-  // CHECK: %[[Q:.*]] = "qillr.alloc"() <{size = 1 : i64}>  : () -> !qillr.qubit
-  %q = "qillr.alloc"() <{size = 1 : i64}> : () -> !qillr.qubit
+  // CHECK: %[[Q:.*]] = "qillr.alloc"()  : () -> !qillr.qreg<1>
+  %q = "qillr.alloc"() : () -> !qillr.qreg<1>
   // CHECK: scf.if %[[B]] {
-  // CHECK: "qillr.X"(%[[Q]]) <{index = [0]}> : (!qillr.qubit) -> ()
+  // CHECK: "qillr.X"(%[[Q]]) <{index = [0]}> : (!qillr.qreg<1>) -> ()
   // CHECK: }
-  %q2 = rvsdg.gamma (%predicate : !rvsdg.ctrl<2>) (%q : !qillr.qubit):[
-      (%arg1 : !qillr.qubit):{
-          "qillr.X"(%arg1) <{index = [0]}> : (!qillr.qubit) -> ()
-          rvsdg.yield (%arg1 : !qillr.qubit)
+  %q2 = rvsdg.gamma (%predicate : !rvsdg.ctrl<2>) (%q : !qillr.qreg<1>):[
+      (%arg1 : !qillr.qreg<1>):{
+          "qillr.X"(%arg1) <{index = [0]}> : (!qillr.qreg<1>) -> ()
+          rvsdg.yield (%arg1 : !qillr.qreg<1>)
       },
-      (%arg2 : !qillr.qubit):{
-          rvsdg.yield (%arg2 : !qillr.qubit)
+      (%arg2 : !qillr.qreg<1>):{
+          rvsdg.yield (%arg2 : !qillr.qreg<1>)
       }
-  ] -> !qillr.qubit
-  // CHECK: "qillr.deallocate"(%[[Q]]) <{index = []}> : (!qillr.qubit) -> ()
-  "qillr.deallocate" (%q2) <{inputIndex = [0]}> : (!qillr.qubit) -> ()
+  ] -> !qillr.qreg<1>
+  // CHECK: "qillr.deallocate"(%[[Q]]) <{index = []}> : (!qillr.qreg<1>) -> ()
+  "qillr.deallocate" (%q2) <{inputIndex = [0]}> : (!qillr.qreg<1>) -> ()
   // CHECK: return
   return
 }

@@ -241,7 +241,7 @@ struct ToBitsOpPattern : public ConvertOpToLLVMPattern<qpu::ToBitsOp> {
         qpu::ToBitsOpAdaptor adaptor,
         ConversionPatternRewriter &rewriter) const override
     {
-        if (!llvm::isa<qillr::ResultType>(op.getSrc().getType()))
+        if (!llvm::isa<qillr::RRegType>(op.getSrc().getType()))
             return rewriter.notifyMatchFailure(op, "requires a QILLR result");
         auto tensorType =
             llvm::dyn_cast<RankedTensorType>(op.getDst().getType());
@@ -1038,10 +1038,10 @@ void ConvertQILLRToLLVMPass::runOnOperation()
 {
     LLVMTypeConverter typeConverter(&getContext());
     typeConverter.addConversion([](Type ty) { return ty; });
-    typeConverter.addConversion([](qillr::QubitType type) -> Type {
+    typeConverter.addConversion([](qillr::QRegType type) -> Type {
         return LLVM::LLVMPointerType::get(type.getContext());
     });
-    typeConverter.addConversion([](qillr::ResultType type) -> Type {
+    typeConverter.addConversion([](qillr::RRegType type) -> Type {
         return LLVM::LLVMPointerType::get(type.getContext());
     });
 
@@ -1063,7 +1063,7 @@ void ConvertQILLRToLLVMPass::runOnOperation()
     target.addIllegalDialect<qillr::QILLRDialect>();
     target.addLegalDialect<LLVM::LLVMDialect, tensor::TensorDialect>();
     target.addDynamicallyLegalOp<qpu::ToBitsOp>([](qpu::ToBitsOp op) {
-        return !llvm::isa<qillr::ResultType>(op.getSrc().getType());
+        return !llvm::isa<qillr::RRegType>(op.getSrc().getType());
     });
 
     if (failed(applyPartialConversion(

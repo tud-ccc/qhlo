@@ -39,18 +39,16 @@ def QILLR_SeedOp : QILLR_Op<"seed">{
 //===----------------------------------------------------------------------===//
 def QILLR_AllocOp : Memory_Op<"alloc", [MemoryEffects<[MemAlloc<DefaultResource>]>]> {
   let summary = "Allocates a qubit register.";
-  let description = [{  }];
+  let description = [{ Owns storage for the extent specified by the result type. }];
 
-  let arguments = (ins I64Prop:$size);
-  let results = (outs QILLR_QubitType:$result);
+  let results = (outs QILLR_QRegType:$result);
 }
 
 def QILLR_AllocResultOp : Memory_Op<"ralloc", [MemoryEffects<[MemAlloc<DefaultResource>]>]> {
   let summary = "Allocate n results into a result register.";
-  let description = [{ Allocates a fixed number of results into a result register. }];
+  let description = [{ Owns result storage for the extent specified by the result type. }];
 
-  let arguments = (ins I64Prop:$size);
-  let results = (outs QILLR_ResultType:$result);
+  let results = (outs QILLR_RRegType:$result);
 }
 
 def QILLR_ShowStateOp : Memory_Op<"show_state", [MemoryEffects<[MemRead]>]> {
@@ -65,11 +63,11 @@ class PrimitiveGate_Op<string mnemonic, list<Trait> traits = [MemoryEffects<[Mem
     : Gate_Op<mnemonic, traits>{
   // Declare a mnemonic field so that derived definitions can override it.
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
     OptionalProp<I64Prop>:$index
   );
 }
-        
+
 def QILLR_HOp : PrimitiveGate_Op<"H"> {
   let summary = "Hadamard gate operation";
   let description = [{
@@ -107,7 +105,7 @@ def QILLR_SOp : PrimitiveGate_Op<"S"> {
 def QILLR_SXOp : PrimitiveGate_Op<"SX"> {
   let summary = "SX gate operation";
   let description = [{ SX. }];
-} 
+}
 
 def QILLR_SdgOp : PrimitiveGate_Op<"Sdg"> {
   let summary = "S-dagger gate operation";
@@ -136,8 +134,8 @@ class ControlledGate_Op<string mnemonic, list<Trait> traits = [MemoryEffects<[Me
     : Gate_Op<mnemonic, traits>{
   // Declare a mnemonic field so that derived definitions can override it.
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$target,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$target,
     OptionalProp<I64Prop>:$controlIndex,
     OptionalProp<I64Prop>:$targetIndex
   );
@@ -164,8 +162,8 @@ def QILLR_SwapOp : Gate_Op<"swap", [MemoryEffects<[MemRead, MemWrite]>]> {
     The swap gate exchanges the quantum states of two qubits.
   }];
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$lhs,
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$rhs,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$lhs,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$rhs,
     OptionalProp<I64Prop>:$lhsIndex,
     OptionalProp<I64Prop>:$rhsIndex
   );
@@ -178,7 +176,7 @@ class RotationGate_Op<string mnemonic, list<Trait> traits = [MemoryEffects<[MemR
     : Gate_Op<mnemonic, traits>{
   // Declare a mnemonic field so that derived definitions can override it.
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
     F64:$angle,
     OptionalProp<I64Prop>:$index
   );
@@ -210,7 +208,7 @@ def QILLR_RyOp : RotationGate_Op<"Ry"> {
 def QILLR_PhaseOp : RotationGate_Op<"P"> {
   let summary = "Phase gate operation";
   let description = [{ Phase gate with rotation around Z axis. }];
-} 
+}
 
 // U: a universal single-qubit gate with three angles.
 def QILLR_U3Op : Gate_Op<"U3", [MemoryEffects<[MemRead, MemWrite]>]> {
@@ -219,7 +217,7 @@ def QILLR_U3Op : Gate_Op<"U3", [MemoryEffects<[MemRead, MemWrite]>]> {
     The U gate is a universal single-qubit gate that can represent any single-qubit operation.
   }];
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
     F64:$theta,
     F64:$phi,
     F64:$lambda,
@@ -231,7 +229,7 @@ def QILLR_U2Op : Gate_Op<"U2", [MemoryEffects<[MemRead, MemWrite]>]> {
   let summary = "U2 gate operation";
   let description = [{ A single-qubit gate with two parameters φ and λ. Equivalent to U3(π/2, φ, λ). }];
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
     F64:$phi,
     F64:$lambda,
     OptionalProp<I64Prop>:$index
@@ -242,7 +240,7 @@ def QILLR_U1Op : Gate_Op<"U1", [MemoryEffects<[MemRead, MemWrite]>]> {
   let summary = "U1 gate operation";
   let description = [{ A single-parameter unitary gate for phase rotation. Equivalent to Rz(λ). }];
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
     F64:$lambda,
     OptionalProp<I64Prop>:$index
   );
@@ -255,8 +253,8 @@ class ControlledRotationGate_Op<string mnemonic, list<Trait> traits = [MemoryEff
     : Gate_Op<mnemonic, traits>{
   // Declare a mnemonic field so that derived definitions can override it.
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$target,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$target,
     F64:$angle,
     OptionalProp<I64Prop>:$controlIndex,
     OptionalProp<I64Prop>:$targetIndex
@@ -286,10 +284,10 @@ def QILLR_CU1Op : ControlledRotationGate_Op<"CU1"> {
 def QILLR_CCXOp : Gate_Op<"CCX", [MemoryEffects<[MemRead, MemWrite]>]> {
   let summary = "Toffoli (CCX) gate";
   let description = [{ Controlled-controlled-X gate. Flips target if both controls are |1>. }];
-  let arguments = (ins 
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control1, 
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control2, 
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$target,
+  let arguments = (ins
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control1,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control2,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$target,
     OptionalProp<I64Prop>:$control1Index,
     OptionalProp<I64Prop>:$control2Index,
     OptionalProp<I64Prop>:$targetIndex
@@ -302,9 +300,9 @@ def QILLR_CSwapOp : Gate_Op<"cswap", [MemoryEffects<[MemRead, MemWrite]>]> {
     The controlled-swap gate exchanges the quantum states of two qubits.
   }];
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$lhs,
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$rhs,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$control,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$lhs,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$rhs,
     OptionalProp<I64Prop>:$controlIndex,
     OptionalProp<I64Prop>:$lhsIndex,
     OptionalProp<I64Prop>:$rhsIndex
@@ -315,7 +313,7 @@ def QILLR_BarrierOp : Gate_Op<"barrier", [MemoryEffects<[MemRead, MemWrite]>]> {
   let summary = "Barrier operation";
   let description = [{ A barrier operation that prevents optimization across it. }];
   let arguments = (ins
-    Variadic<QILLR_QubitType>:$input,
+    Variadic<QILLR_QRegType>:$input,
     OptionalAttr<I64ArrayAttr>:$indices
   );
 }
@@ -420,7 +418,7 @@ def QILLR_GateOp : Gate_Op<"gate", [
 
     /// Returns the result types of this function.
     ArrayRef<Type> getResultTypes() { return getFunctionType().getResults(); }
-    
+
     //===------------------------------------------------------------------===//
     // SymbolOpInterface Methods
     //===------------------------------------------------------------------===//
@@ -452,8 +450,8 @@ def QILLR_MeasureOp : QILLR_Op<"measure", [MemoryEffects<[MemRead, MemWrite]>]> 
     let description = [{ }];
 
     let arguments = (ins
-      QILLR_QubitType:$input,
-      QILLR_ResultType:$result,
+      QILLR_QRegType:$input,
+      QILLR_RRegType:$result,
       OptionalProp<I64Prop>:$inputIndex,
       OptionalProp<I64Prop>:$resultIndex
     );
@@ -462,9 +460,9 @@ def QILLR_MeasureOp : QILLR_Op<"measure", [MemoryEffects<[MemRead, MemWrite]>]> 
 def QILLR_ResetOp : QILLR_Op<"reset", [MemoryEffects<[MemRead, MemWrite]>]> {
   let summary = "Resets the qubit in the computational basis.";
   let description = [{ }];
-  
+
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
+    Arg<QILLR_QRegType, "", [MemReadAt<0, FullEffect>, MemWriteAt<1, FullEffect>]>:$input,
     OptionalProp<I64Prop>:$index
   );
 }
@@ -472,9 +470,9 @@ def QILLR_ResetOp : QILLR_Op<"reset", [MemoryEffects<[MemRead, MemWrite]>]> {
 def QILLR_DeallocateOp : QILLR_Op<"deallocate", [MemoryEffects<[MemFree]>]> {
   let summary = "Deallocates the qubit.";
   let description = [{ }];
-  
+
   let arguments = (ins
-    Arg<QILLR_QubitType, "", [MemFree]>:$input,
+    Arg<QILLR_QRegType, "", [MemFree]>:$input,
     OptionalProp<I64Prop>:$index
   );
 }

@@ -5,6 +5,7 @@
 
 #include "quantum-mlir/Conversion/QuantumToQILLR/QuantumToQILLR.h"
 
+#include "quantum-mlir/Conversion/RVSDGConversion/RVSDGConversion.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRTypes.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
@@ -13,6 +14,7 @@
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
 #include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.h"
+#include "quantum-mlir/Dialect/RVSDG/IR/RVSDGOps.h"
 
 #include <cstddef>
 #include <llvm/ADT/DenseMap.h>
@@ -147,8 +149,7 @@ struct ConvertAlloc
 
         rewriter.replaceOpWithNewOp<qillr::AllocOp>(
             op,
-            qillr::QubitType::get(getContext()),
-            size);
+            qillr::QRegType::get(getContext(), size));
         return success();
     }
 }; // struct ConvertAlloc
@@ -210,20 +211,19 @@ struct ConvertMeasure
         TypedValue<ShapedType> creg = toBitsOp.getResult();
 
         assert(creg.getType().getRank() == 1 && "Only support tensor<?x_>");
-        TypedValue<::mlir::qillr::ResultType> resultAlloc;
+        TypedValue<::mlir::qillr::RRegType> resultAlloc;
         if (!cregs.contains(creg)) {
             // We have not seen any tensor representing results yet
             const int64_t length = creg.getType().getDimSize(0);
             resultAlloc = qillr::AllocResultOp::create(
                               rewriter,
                               op->getLoc(),
-                              qillr::ResultType::get(op.getContext()),
-                              length)
+                              qillr::RRegType::get(op.getContext(), length))
                               .getResult();
         } else {
             // Get the last stored tensor -> result mapping
             resultAlloc =
-                llvm::dyn_cast_if_present<TypedValue<qillr::ResultType>>(
+                llvm::dyn_cast_if_present<TypedValue<qillr::RRegType>>(
                     cregs.lookupOrNull(creg));
             // We do not need creg anymore.
             cregs.erase(creg);
@@ -265,20 +265,19 @@ struct ConvertMeasure
         auto creg = insertSliceOp.getDest();
         assert(creg.getType().getRank() == 1 && "Only support tensor<?x_>");
 
-        TypedValue<::mlir::qillr::ResultType> resultAlloc;
+        TypedValue<::mlir::qillr::RRegType> resultAlloc;
         if (!cregs.contains(creg)) {
             // We have not seen any tensor representing results yet
             const int64_t length = creg.getType().getDimSize(0);
             resultAlloc = qillr::AllocResultOp::create(
                               rewriter,
                               op->getLoc(),
-                              qillr::ResultType::get(op->getContext()),
-                              length)
+                              qillr::RRegType::get(op->getContext(), length))
                               .getResult();
         } else {
             // Get the last stored tensor -> result mapping
             resultAlloc =
-                llvm::dyn_cast_if_present<TypedValue<qillr::ResultType>>(
+                llvm::dyn_cast_if_present<TypedValue<qillr::RRegType>>(
                     cregs.lookupOrNull(creg));
             // We do not need creg anymore.
             cregs.erase(creg);
@@ -773,7 +772,7 @@ void ConvertQuantumToQILLRPass::runOnOperation()
 
     typeConverter.addConversion([](Type ty) { return ty; });
     typeConverter.addConversion([](quantum::QubitType ty) {
-        return qillr::QubitType::get(ty.getContext());
+        return qillr::QRegType::get(ty.getContext(), ty.getSize());
     });
 
     mlir::DataFlowSolver solver;
@@ -782,6 +781,22 @@ void ConvertQuantumToQILLRPass::runOnOperation()
     solver.load<quantum::dataflow::RegisterRangesAnalysis>();
     if (failed(solver.initializeAndRun(getOperation())))
         return signalPassFailure();
+
+    // Split values still lower to their entire backing register, with gate
+    // indices supplied by range analysis. Preserve that register's extent
+    // instead of materializing a reference with the split value's size.
+    typeConverter.addConversion([&](Value value) -> std::optional<Type> {
+        if (!llvm::isa<quantum::QubitType>(value.getType()))
+            return std::nullopt;
+        const auto* lattice = solver.lookupState<RegisterRangesLattice>(value);
+        if (!lattice) return std::nullopt;
+        const auto &ranges = lattice->getValue().getValue();
+        if (ranges.empty()) return std::nullopt;
+        auto registerType = llvm::dyn_cast<quantum::QubitType>(
+            ranges.front().getRegisterValue().getType());
+        if (!registerType) return std::nullopt;
+        return qillr::QRegType::get(context, registerType.getSize());
+    });
 
     quantum::populateConvertQuantumToQILLRPatterns(
         solver,
@@ -798,6 +813,15 @@ void ConvertQuantumToQILLRPass::runOnOperation()
         typeConverter,
         patterns,
         target);
+    rvsdg::populateConvertRVSDGPatterns(typeConverter, patterns);
+    target.addDynamicallyLegalOp<rvsdg::GammaNode>([&](rvsdg::GammaNode op) {
+        return typeConverter.isLegal(op)
+               && llvm::all_of(op->getRegions(), [&](Region &region) {
+                      return typeConverter.isLegal(&region);
+                  });
+    });
+    target.addDynamicallyLegalOp<rvsdg::YieldOp>(
+        [&](rvsdg::YieldOp op) { return typeConverter.isLegal(op); });
 
     target.addLegalDialect<qillr::QILLRDialect>();
     target.addLegalDialect<qpu::QPUDialect>();

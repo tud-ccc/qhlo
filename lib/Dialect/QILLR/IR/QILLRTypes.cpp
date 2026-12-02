@@ -27,6 +27,22 @@ using namespace mlir::qillr;
 // QILLRDialect
 //===----------------------------------------------------------------------===//
 
+LogicalResult QRegType::verify(
+    llvm::function_ref<InFlightDiagnostic()> emitError,
+    int64_t size)
+{
+    if (size < 1) return emitError() << "expected a positive register extent";
+    return success();
+}
+
+LogicalResult RRegType::verify(
+    llvm::function_ref<InFlightDiagnostic()> emitError,
+    int64_t size)
+{
+    if (size < 1) return emitError() << "expected a positive register extent";
+    return success();
+}
+
 void QILLRDialect::registerTypes()
 {
     addTypes<

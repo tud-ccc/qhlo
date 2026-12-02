@@ -17,25 +17,25 @@ reset q[1];
 // CHECK-NEXT:         qpu.module @"qasm-multiqubit-regs" {
 // CHECK-NEXT:           "qpu.circuit"() <{function_type = () -> (tensor<1xi1>, tensor<1xi1>), sym_name = "main"}> ({
 // CHECK-NEXT:             %[[CONSTANT_0:.*]] = arith.constant false
-// CHECK-NEXT:             %[[VAL_0:.*]] = "qillr.alloc"() <{size = 2 : i64}> : () -> !qillr.qubit
-// CHECK-NEXT:             %[[VAL_1:.*]] = "qillr.ralloc"() <{size = 1 : i64}> : () -> !qillr.result
-// CHECK-NEXT:             "qillr.measure"(%[[VAL_0]], %[[VAL_1]]) <{inputIndex = [0], resultIndex = [0]}> : (!qillr.qubit, !qillr.result) -> ()
-// CHECK-NEXT:             %[[VAL_2:.*]] = "qpu.to_bits"(%[[VAL_1]]) : (!qillr.result) -> tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_0:.*]] = "qillr.alloc"() : () -> !qillr.qreg<2>
+// CHECK-NEXT:             %[[VAL_1:.*]] = "qillr.ralloc"() : () -> !qillr.rreg<1>
+// CHECK-NEXT:             "qillr.measure"(%[[VAL_0]], %[[VAL_1]]) <{inputIndex = [0], resultIndex = [0]}> : (!qillr.qreg<2>, !qillr.rreg<1>) -> ()
+// CHECK-NEXT:             %[[VAL_2:.*]] = "qpu.to_bits"(%[[VAL_1]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 // CHECK-NEXT:             %[[BITS_EQ_0:.*]] = "qpu.bits_eq"(%[[VAL_2]], %[[CONSTANT_0]]) : (tensor<1xi1>, i1) -> i1
 // CHECK-NEXT:             scf.if %[[BITS_EQ_0]] {
-// CHECK-NEXT:               "qillr.X"(%[[VAL_0]]) <{index = [0]}> : (!qillr.qubit) -> ()
+// CHECK-NEXT:               "qillr.X"(%[[VAL_0]]) <{index = [0]}> : (!qillr.qreg<2>) -> ()
 // CHECK-NEXT:             }
-// CHECK-NEXT:             %[[VAL_3:.*]] = "qillr.ralloc"() <{size = 1 : i64}> : () -> !qillr.result
-// CHECK-NEXT:             "qillr.measure"(%[[VAL_0]], %[[VAL_3]]) <{inputIndex = [1], resultIndex = [0]}> : (!qillr.qubit, !qillr.result) -> ()
-// CHECK-NEXT:             %[[VAL_4:.*]] = "qpu.to_bits"(%[[VAL_3]]) : (!qillr.result) -> tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_3:.*]] = "qillr.ralloc"() : () -> !qillr.rreg<1>
+// CHECK-NEXT:             "qillr.measure"(%[[VAL_0]], %[[VAL_3]]) <{inputIndex = [1], resultIndex = [0]}> : (!qillr.qreg<2>, !qillr.rreg<1>) -> ()
+// CHECK-NEXT:             %[[VAL_4:.*]] = "qpu.to_bits"(%[[VAL_3]]) : (!qillr.rreg<1>) -> tensor<1xi1>
 // CHECK-NEXT:             %[[BITS_EQ_1:.*]] = "qpu.bits_eq"(%[[VAL_4]], %[[CONSTANT_0]]) : (tensor<1xi1>, i1) -> i1
 // CHECK-NEXT:             scf.if %[[BITS_EQ_1]] {
-// CHECK-NEXT:               "qillr.X"(%[[VAL_0]]) <{index = [1]}> : (!qillr.qubit) -> ()
+// CHECK-NEXT:               "qillr.X"(%[[VAL_0]]) <{index = [1]}> : (!qillr.qreg<2>) -> ()
 // CHECK-NEXT:             }
-// CHECK-NEXT:             "qillr.reset"(%[[VAL_0]]) <{index = [0]}> : (!qillr.qubit) -> ()
-// CHECK-NEXT:             "qillr.reset"(%[[VAL_0]]) <{index = [1]}> : (!qillr.qubit) -> ()
-// CHECK-NEXT:             "qillr.deallocate"(%[[VAL_0]]) <{index = [0]}> : (!qillr.qubit) -> ()
-// CHECK-NEXT:             "qillr.deallocate"(%[[VAL_0]]) <{index = [1]}> : (!qillr.qubit) -> ()
+// CHECK-NEXT:             "qillr.reset"(%[[VAL_0]]) <{index = [0]}> : (!qillr.qreg<2>) -> ()
+// CHECK-NEXT:             "qillr.reset"(%[[VAL_0]]) <{index = [1]}> : (!qillr.qreg<2>) -> ()
+// CHECK-NEXT:             "qillr.deallocate"(%[[VAL_0]]) <{index = [0]}> : (!qillr.qreg<2>) -> ()
+// CHECK-NEXT:             "qillr.deallocate"(%[[VAL_0]]) <{index = [1]}> : (!qillr.qreg<2>) -> ()
 // CHECK-NEXT:             "qpu.return"(%[[VAL_2]], %[[VAL_4]]) : (tensor<1xi1>, tensor<1xi1>) -> ()
 // CHECK-NEXT:           }) : () -> ()
 // CHECK-NEXT:         }

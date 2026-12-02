@@ -33,39 +33,43 @@ static void populateDialectQILLRSubmodule(nb::module_ m)
         nb::arg("load") = true);
 
     //===--------------------------------------------------------------------===//
-    // QubitType
+    // QRegType
     //===--------------------------------------------------------------------===//
-    auto qubitType = mlir_type_subclass(m, "QubitType", mlirTypeIsAQubitType);
+    auto qregType = mlir_type_subclass(m, "QRegType", mlirTypeIsAQRegType);
 
-    qubitType.def_classmethod(
+    qregType.def_classmethod(
         "get",
-        [](nb::object cls, MlirContext context) {
+        [](nb::object cls, int64_t size, MlirContext context) {
             CollectDiagnosticsToStringScope scope(context);
-            MlirType type = mlirQubitTypeGet(context);
+            MlirType type = mlirQRegTypeGet(context, size);
             if (mlirTypeIsNull(type))
                 throw nb::value_error(scope.takeMessage().c_str());
             return cls(type);
         },
         nb::arg("cls"),
+        nb::arg("size"),
         nb::arg("context").none() = nb::none());
 
-    //===--------------------------------------------------------------------===//
-    // ResultType
-    //===--------------------------------------------------------------------===//
-    auto resultType =
-        mlir_type_subclass(m, "ResultType", mlirTypeIsAResultType);
+    qregType.def_property_readonly("size", mlirQRegTypeGetSize);
 
-    resultType.def_classmethod(
+    //===--------------------------------------------------------------------===//
+    // RRegType
+    //===--------------------------------------------------------------------===//
+    auto rregType = mlir_type_subclass(m, "RRegType", mlirTypeIsARRegType);
+
+    rregType.def_classmethod(
         "get",
-        [](nb::object cls, MlirContext context) {
+        [](nb::object cls, int64_t size, MlirContext context) {
             CollectDiagnosticsToStringScope scope(context);
-            MlirType type = mlirResultTypeGet(context);
+            MlirType type = mlirRRegTypeGet(context, size);
             if (mlirTypeIsNull(type))
                 throw nb::value_error(scope.takeMessage().c_str());
             return cls(type);
         },
         nb::arg("cls"),
+        nb::arg("size"),
         nb::arg("context").none() = nb::none());
+    rregType.def_property_readonly("size", mlirRRegTypeGetSize);
 }
 
 NB_MODULE(_mlirDialectsQILLR, m)

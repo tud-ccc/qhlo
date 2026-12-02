@@ -88,7 +88,7 @@ static void printHeader(QASMEmitter &emitter)
 LogicalResult printQubitAlloc(QASMEmitter &emitter, AllocOp op)
 {
     std::string name = emitter.getOrCreateQubitRegisterName(op.getResult());
-    int64_t size = op.getSize();
+    int64_t size = op.getResult().getType().getSize();
     raw_ostream &os = emitter.ostream();
     os << "qreg " << name << "[" << size << "];\n";
     return success();
@@ -97,7 +97,7 @@ LogicalResult printQubitAlloc(QASMEmitter &emitter, AllocOp op)
 static LogicalResult printResultAlloc(QASMEmitter &emitter, AllocResultOp op)
 {
     std::string name = emitter.getOrCreateClassicalRegisterName(op.getResult());
-    int64_t size = op.getSize();
+    int64_t size = op.getResult().getType().getSize();
     raw_ostream &os = emitter.ostream();
     os << "creg " << name << "[" << size << "];\n";
     return success();

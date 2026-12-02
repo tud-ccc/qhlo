@@ -13,13 +13,13 @@ func.func @snapshot(%m: !quantum.measurement<2>) -> (tensor<2xi1>, tensor<2xi1>)
 
 // Mutable result storage must be read again after a measurement writes it.
 // CHECK-LABEL: @storage
-func.func @storage(%q: !qillr.qubit, %r: !qillr.result) -> (tensor<2xi1>, tensor<2xi1>) {
+func.func @storage(%q: !qillr.qreg<1>, %r: !qillr.rreg<2>) -> (tensor<2xi1>, tensor<2xi1>) {
   // CHECK: %[[BEFORE:.*]] = "qpu.to_bits"
-  %a = "qpu.to_bits"(%r) : (!qillr.result) -> tensor<2xi1>
+  %a = "qpu.to_bits"(%r) : (!qillr.rreg<2>) -> tensor<2xi1>
   // CHECK: "qillr.measure"
-  "qillr.measure"(%q, %r) : (!qillr.qubit, !qillr.result) -> ()
+  "qillr.measure"(%q, %r) : (!qillr.qreg<1>, !qillr.rreg<2>) -> ()
   // CHECK: %[[AFTER:.*]] = "qpu.to_bits"
-  %b = "qpu.to_bits"(%r) : (!qillr.result) -> tensor<2xi1>
+  %b = "qpu.to_bits"(%r) : (!qillr.rreg<2>) -> tensor<2xi1>
   // CHECK: return %[[BEFORE]], %[[AFTER]]
   return %a, %b : tensor<2xi1>, tensor<2xi1>
 }
@@ -36,8 +36,8 @@ func.func @buffers(%m: !quantum.measurement<2>) -> (memref<2xi1>, memref<2xi1>) 
 }
 
 // CHECK-LABEL: @storage_buffer
-func.func @storage_buffer(%r: !qillr.result) -> memref<2xi1> {
-  // CHECK: "qpu.to_bits"(%{{.*}}) : (!qillr.result) -> memref<2xi1>
-  %bits = "qpu.to_bits"(%r) : (!qillr.result) -> memref<2xi1>
+func.func @storage_buffer(%r: !qillr.rreg<2>) -> memref<2xi1> {
+  // CHECK: "qpu.to_bits"(%{{.*}}) : (!qillr.rreg<2>) -> memref<2xi1>
+  %bits = "qpu.to_bits"(%r) : (!qillr.rreg<2>) -> memref<2xi1>
   return %bits : memref<2xi1>
 }

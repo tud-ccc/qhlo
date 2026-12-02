@@ -277,7 +277,7 @@ void ConvertScfToRVSDGPass::runOnOperation()
         regions.insert(&op.getElseRegion());
 
         SetVector<Value> usedValues;
-        filterForTypes<qillr::QubitType, quantum::QubitType>(
+        filterForTypes<qillr::QRegType, quantum::QubitType>(
             regions,
             usedValues);
         return usedValues.empty();

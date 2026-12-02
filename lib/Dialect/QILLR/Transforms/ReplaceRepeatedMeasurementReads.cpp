@@ -78,7 +78,7 @@ struct ReplaceRepeatedReads : public OpRewritePattern<qpu::ToBitsOp> {
     LogicalResult
     matchAndRewrite(qpu::ToBitsOp op, PatternRewriter &rewriter) const override
     {
-        if (!llvm::isa<qillr::ResultType>(op.getSrc().getType())
+        if (!llvm::isa<qillr::RRegType>(op.getSrc().getType())
             || !llvm::isa<RankedTensorType>(op.getDst().getType()))
             return failure();
 

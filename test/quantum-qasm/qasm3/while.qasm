@@ -95,7 +95,7 @@ h q;
 // CHECK: "quantum.H"(%[[LOOP]]#0)
 // CHECK: "qpu.return"(%[[LOOP]]#1)
 // QILLR-LABEL: module {
-// QILLR: "qillr.alloc"() <{size = 3 : i64}>
+// QILLR: "qillr.alloc"() : () -> !qillr.qreg<3>
 // QILLR: "qillr.H"(%{{.*}}) <{index = [0]}>
 // QILLR: scf.while
 // QILLR: "qillr.reset"(%{{.*}}) <{index = [0]}>
