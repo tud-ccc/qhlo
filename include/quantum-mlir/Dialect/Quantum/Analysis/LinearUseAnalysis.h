@@ -3,6 +3,8 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
+#pragma once
+
 #include <mlir/Analysis/DataFlow/DenseAnalysis.h>
 #include <mlir/Analysis/DataFlowFramework.h>
 #include <mlir/Interfaces/ControlFlowInterfaces.h>
@@ -51,6 +53,9 @@ class LinearUseAnalysis
         : public mlir::dataflow::DenseForwardDataFlowAnalysis<NoCloneLattice> {
 public:
     using DenseForwardDataFlowAnalysis::DenseForwardDataFlowAnalysis;
+
+    /// Ownership states do not declare equivalent anchors.
+    void initializeEquivalentLatticeAnchor(Operation*) override {}
 
     void setToEntryState(NoCloneLattice* lattice) override;
 

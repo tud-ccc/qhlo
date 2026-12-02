@@ -1,8 +1,10 @@
 add_mlir_dialect_library(QuantumTransforms
+        AffinePhaseMerge.cpp
         Hermitian.cpp
-        GateOptimization.cpp
+        EliminatePhaseBeforeMeasurement.cpp
         PhasePolynomialMerge.cpp
         VerifyLinearity.cpp
+        DecomposeGates.cpp
 
     ENABLE_AGGREGATION
 
