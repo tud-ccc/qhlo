@@ -8,6 +8,7 @@ add_mlir_library(QuantumAnalysis
     affine/GF2AffineRelation.cpp
     affine/GF2Backend.cpp
     RegisterRangesAnalysis.cpp
+    RegisterMapping.cpp
     PhasePolynomialAnalysis.cpp
     LinearUseAnalysis.cpp
 

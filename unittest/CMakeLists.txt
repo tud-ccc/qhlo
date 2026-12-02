@@ -17,6 +17,7 @@ add_executable(quantum-mlir-tests
   GF2BackendTest.cpp
   QuantumOpsTest.cpp
   RegisterRangesTest.cpp
+  RegisterMappingTest.cpp
   main.cpp
 )
 
@@ -37,6 +38,7 @@ target_link_libraries(quantum-mlir-tests
     QuantumTransforms
     MLIRPass
     MLIRParser
+    MLIRFuncDialect
     MLIRSCFDialect
 )
 
