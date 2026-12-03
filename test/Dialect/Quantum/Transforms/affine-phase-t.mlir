@@ -4,19 +4,19 @@
 // Each mode optimizes its own family, preserving complete register gates.
 // CHECK-LABEL: sym_name = "mixed_family"
 // CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64):
-// CHECK-NEXT: %[[A:.*]] = "quantum.Rz"(%[[Q]], %[[THETA]])
-// CHECK-NEXT: %[[B:.*]] = "quantum.Rz"(%[[A]], %[[THETA]])
-// CHECK-NEXT: %[[LANES:.*]]:2 = "quantum.split"(%[[B]])
-// CHECK-NEXT: %[[MERGED:.*]] = "quantum.merge"(%[[LANES]]#0, %[[LANES]]#1)
+// CHECK-NEXT: %[[A:.*]] = quantum.Rz(%[[THETA]]) %[[Q]]
+// CHECK-NEXT: %[[B:.*]] = quantum.Rz(%[[THETA]]) %[[A]]
+// CHECK-NEXT: %[[LANES:.*]]:2 = quantum.split %[[B]]
+// CHECK-NEXT: %[[MERGED:.*]] = quantum.merge %[[LANES]]#0, %[[LANES]]#1
 // CHECK-NEXT: "qpu.return"(%[[MERGED]])
 // RZ-LABEL: sym_name = "mixed_family"
 // RZ: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64):
-// RZ-NEXT: %[[T:.*]] = "quantum.T"(%[[Q]])
+// RZ-NEXT: %[[T:.*]] = quantum.T %[[Q]]
 // RZ-NEXT: %[[SUM:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
-// RZ-NEXT: %[[R:.*]] = "quantum.Rz"(%[[T]], %[[SUM]])
-// RZ-NEXT: %[[LANES:.*]]:2 = "quantum.split"(%[[R]])
-// RZ-NEXT: %[[MERGED:.*]] = "quantum.merge"(%[[LANES]]#0, %[[LANES]]#1)
-// RZ-NEXT: %[[TDG:.*]] = "quantum.Tdg"(%[[MERGED]])
+// RZ-NEXT: %[[R:.*]] = quantum.Rz(%[[SUM]]) %[[T]]
+// RZ-NEXT: %[[LANES:.*]]:2 = quantum.split %[[R]]
+// RZ-NEXT: %[[MERGED:.*]] = quantum.merge %[[LANES]]#0, %[[LANES]]#1
+// RZ-NEXT: %[[TDG:.*]] = quantum.Tdg %[[MERGED]]
 // RZ-NEXT: "qpu.return"(%[[TDG]])
 module {
   qpu.module @test {
@@ -38,8 +38,8 @@ module {
 // Equal pairs become the corresponding Clifford phase gate.
 // CHECK-LABEL: sym_name = "clifford_pairs"
 // CHECK: ^bb0(%[[A:.*]]: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>):
-// CHECK-NEXT: %[[S:.*]] = "quantum.S"(%[[A]])
-// CHECK-NEXT: %[[SDG:.*]] = "quantum.Sdg"(%[[B]])
+// CHECK-NEXT: %[[S:.*]] = quantum.S %[[A]]
+// CHECK-NEXT: %[[SDG:.*]] = quantum.Sdg %[[B]]
 // CHECK-NEXT: "qpu.return"(%[[S]], %[[SDG]])
 module {
   qpu.module @test {
@@ -59,9 +59,9 @@ module {
 // Both arms preserve the control predicate of the two outer gates.
 // CHECK-LABEL: sym_name = "conditional_t"
 // CHECK: ^bb0(%[[COND:.*]]: i1, %[[A:.*]]: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>):
-// CHECK-NEXT: %[[S:.*]] = "quantum.S"(%[[A]])
+// CHECK-NEXT: %[[S:.*]] = quantum.S %[[A]]
 // CHECK-NEXT: %[[OUT:.*]]:2 = scf.if %[[COND]] -> (!quantum.qubit<1>, !quantum.qubit<1>) {
-// CHECK-NEXT: %[[C:.*]], %[[T:.*]] = "quantum.CNOT"(%[[S]], %[[B]])
+// CHECK-NEXT: %[[C:.*]], %[[T:.*]] = quantum.CNOT %[[S]], %[[B]]
 // CHECK-NEXT: scf.yield %[[C]], %[[T]]
 // CHECK-NEXT: } else {
 // CHECK-NEXT: scf.yield %[[S]], %[[B]]
@@ -89,10 +89,10 @@ module {
 // Gates in exclusive arms cannot cancel one another.
 // CHECK-LABEL: sym_name = "exclusive_phases"
 // CHECK: scf.if
-// CHECK-NEXT: %[[T:.*]] = "quantum.T"
+// CHECK-NEXT: %[[T:.*]] = quantum.T
 // CHECK-NEXT: scf.yield %[[T]]
 // CHECK-NEXT: } else {
-// CHECK-NEXT: %[[TDG:.*]] = "quantum.Tdg"
+// CHECK-NEXT: %[[TDG:.*]] = quantum.Tdg
 // CHECK-NEXT: scf.yield %[[TDG]]
 // CHECK-NEXT: }
 // CHECK-NEXT: "qpu.return"
@@ -116,9 +116,9 @@ module {
 
 // Complemented predicates have different scalar phase conventions.
 // CHECK-LABEL: sym_name = "complemented_phase"
-// CHECK: %[[T:.*]] = "quantum.T"
-// CHECK-NEXT: %[[X:.*]] = "quantum.X"(%[[T]])
-// CHECK-NEXT: %[[TDG:.*]] = "quantum.Tdg"(%[[X]])
+// CHECK: %[[T:.*]] = quantum.T
+// CHECK-NEXT: %[[X:.*]] = quantum.X %[[T]]
+// CHECK-NEXT: %[[TDG:.*]] = quantum.Tdg %[[X]]
 // CHECK-NEXT: "qpu.return"(%[[TDG]])
 module {
   qpu.module @test {

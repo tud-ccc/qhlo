@@ -5,9 +5,9 @@
 // CHECK: IR Dump After AffinePhaseMerge Failed
 // CHECK: sym_name = "failure_atomicity"
 // CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[A:.*]]: f64, %[[B:.*]]: f64):
-// CHECK-NEXT: %[[FIRST:.*]] = "quantum.Rz"(%[[Q]], %[[A]])
-// CHECK-NEXT: %[[SECOND:.*]] = "quantum.Rz"(%[[FIRST]], %[[B]])
-// CHECK-NEXT: %[[Z:.*]] = "quantum.Z"(%[[SECOND]])
+// CHECK-NEXT: %[[FIRST:.*]] = quantum.Rz(%[[A]]) %[[Q]]
+// CHECK-NEXT: %[[SECOND:.*]] = quantum.Rz(%[[B]]) %[[FIRST]]
+// CHECK-NEXT: %[[Z:.*]] = quantum.Z %[[SECOND]]
 // CHECK-NEXT: "qpu.return"(%[[Z]])
 module {
   qpu.module @test {

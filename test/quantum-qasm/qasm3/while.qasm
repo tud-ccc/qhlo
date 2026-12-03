@@ -16,17 +16,17 @@ h q;
 if (count == 3) z q;
 
 // CHECK-LABEL: module {
-// CHECK: %[[Q:.*]] = "quantum.alloc"
+// CHECK: %[[Q:.*]] = quantum.alloc
 // CHECK: %[[INITIAL:.*]] = arith.constant 0 : i64
 // CHECK: %[[LOOP:.*]]:2 = scf.while (%[[BEFORE_Q:.*]] = %[[Q]], %[[BEFORE_COUNT:.*]] = %[[INITIAL]]) : (!quantum.qubit<1>, i64) -> (!quantum.qubit<1>, i64) {
 // CHECK: %[[COND:.*]] = arith.cmpi slt, %[[BEFORE_COUNT]],
 // CHECK: scf.condition(%[[COND]]) %[[BEFORE_Q]], %[[BEFORE_COUNT]]
 // CHECK: } do {
 // CHECK: ^bb0(%[[BODY_Q:.*]]: !quantum.qubit<1>, %[[BODY_COUNT:.*]]: i64):
-// CHECK: %[[UPDATED_Q:.*]] = "quantum.X"(%[[BODY_Q]])
+// CHECK: %[[UPDATED_Q:.*]] = quantum.X %[[BODY_Q]]
 // CHECK: %[[UPDATED_COUNT:.*]] = arith.addi %[[BODY_COUNT]],
 // CHECK: scf.yield %[[UPDATED_Q]], %[[UPDATED_COUNT]]
-// CHECK: "quantum.H"(%[[LOOP]]#0)
+// CHECK: quantum.H %[[LOOP]]#0
 // CHECK: arith.cmpi eq, %[[LOOP]]#1,
 // CHECK: scf.if
 // QILLR-LABEL: module {
@@ -45,7 +45,7 @@ while (!flag) {
 reset q;
 
 // CHECK-LABEL: module {
-// CHECK: %[[Q:.*]] = "quantum.alloc"
+// CHECK: %[[Q:.*]] = quantum.alloc
 // CHECK: %[[BITS:.*]] = arith.constant dense<false> : tensor<1xi1>
 // CHECK: %[[LOOP:.*]]:2 = scf.while (%[[BEFORE_Q:.*]] = %[[Q]], %[[BEFORE_BITS:.*]] = %[[BITS]])
 // CHECK: %[[EQUAL:.*]] = "qpu.bits_eq"(%[[BEFORE_BITS]],
@@ -53,11 +53,11 @@ reset q;
 // CHECK: scf.condition(%[[COND]]) %[[BEFORE_Q]], %[[BEFORE_BITS]]
 // CHECK: } do {
 // CHECK: ^bb0(%[[BODY_Q:.*]]: !quantum.qubit<1>, %[[BODY_BITS:.*]]: tensor<1xi1>):
-// CHECK: %[[H:.*]] = "quantum.H"(%[[BODY_Q]])
-// CHECK: %[[MEAS:.*]], %[[RESULT:.*]] = "quantum.measure"(%[[H]])
+// CHECK: %[[H:.*]] = quantum.H %[[BODY_Q]]
+// CHECK: %[[MEAS:.*]], %[[RESULT:.*]] = quantum.measure %[[H]]
 // CHECK: %[[READ:.*]] = "qpu.to_bits"(%[[MEAS]])
 // CHECK: scf.yield %[[RESULT]], %[[READ]]
-// CHECK: "quantum.reset"(%[[LOOP]]#0)
+// CHECK: quantum.reset %[[LOOP]]#0
 // CHECK: "qpu.return"(%[[LOOP]]#1)
 // QILLR-LABEL: module {
 
@@ -77,22 +77,22 @@ while (bits == 0) {
 h q;
 
 // CHECK-LABEL: module {
-// CHECK: %[[INPUT:.*]] = "quantum.merge"
+// CHECK: %[[INPUT:.*]] = quantum.merge
 // CHECK: %[[LOOP:.*]]:2 = scf.while (%[[BEFORE_Q:.*]] = %[[INPUT]], %[[BEFORE_BITS:.*]] = %{{.*}}) : (!quantum.qubit<3>, tensor<3xi1>) -> (!quantum.qubit<3>, tensor<3xi1>) {
 // CHECK: "qpu.bits_eq"(%[[BEFORE_BITS]],
 // CHECK: scf.condition
 // CHECK: } do {
-// CHECK: "quantum.split"
-// CHECK: "quantum.reset"
+// CHECK: quantum.split
+// CHECK: quantum.reset
 // CHECK: %[[IF:.*]]:2 = scf.if
-// CHECK: "quantum.X"
-// CHECK: "quantum.merge"
-// CHECK: "quantum.Z"
-// CHECK: "quantum.merge"
-// CHECK: %[[MEAS:.*]], %[[RESULT:.*]] = "quantum.measure"(%[[IF]]#0)
+// CHECK: quantum.X
+// CHECK: quantum.merge
+// CHECK: quantum.Z
+// CHECK: quantum.merge
+// CHECK: %[[MEAS:.*]], %[[RESULT:.*]] = quantum.measure %[[IF]]#0
 // CHECK: %[[READ:.*]] = "qpu.to_bits"(%[[MEAS]])
 // CHECK: scf.yield %[[RESULT]], %[[READ]]
-// CHECK: "quantum.H"(%[[LOOP]]#0)
+// CHECK: quantum.H %[[LOOP]]#0
 // CHECK: "qpu.return"(%[[LOOP]]#1)
 // QILLR-LABEL: module {
 // QILLR: qillr.alloc : !qillr.qreg<3>
@@ -136,13 +136,13 @@ reset q;
 // CHECK: scf.condition
 // CHECK: } do {
 // CHECK: arith.constant 5.000000e-01 : f64
-// CHECK: "quantum.Rx"
+// CHECK: quantum.Rx
 // CHECK: arith.addi
 // CHECK: scf.yield
 // CHECK: arith.addi %[[INNER]]#2,
 // CHECK: scf.yield %[[INNER]]#0,
 // CHECK: scf.yield %[[OUTER]]#0, %[[OUTER]]#2
-// CHECK: "quantum.reset"(%[[IF]]#0)
+// CHECK: quantum.reset %[[IF]]#0
 // QILLR-LABEL: module {
 
 // -----

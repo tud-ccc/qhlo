@@ -11,8 +11,8 @@
 // CHECK: "qpu.to_bits"
 // CHECK: "qpu.bits_eq"
 // CHECK: scf.if
-// CHECK: "quantum.Z"
+// CHECK: quantum.Z
 // CHECK: "qpu.bits_eq"
 // CHECK: scf.if
-// CHECK: "quantum.X"
+// CHECK: quantum.X
 // CHECK: "qpu.return"

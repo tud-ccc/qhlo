@@ -82,7 +82,7 @@ func.func @convertFunc() -> () {
 func.func @convert_split() -> () {
     // CHECK-DAG: %[[Q:.+]] = qillr.alloc : !qillr.qreg<2>
     %q = "quantum.alloc"() : () -> (!quantum.qubit<2>)
-    // CHECK-NOT: "quantum.split"
+    // CHECK-NOT: quantum.split
     %q1, %q2 = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
     // CHECK-DAG: qillr.deallocate %[[Q]][0] : !qillr.qreg<2>
     "quantum.deallocate"(%q1) : (!quantum.qubit<1>) -> ()
@@ -97,9 +97,9 @@ func.func @convert_split() -> () {
 func.func @convert_split_merge() -> () {
     // CHECK-DAG: %[[Q:.+]] = qillr.alloc : !qillr.qreg<2>
     %q = "quantum.alloc"() : () -> (!quantum.qubit<2>)
-    // CHECK-NOT: "quantum.split"
+    // CHECK-NOT: quantum.split
     %q1, %q2 = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-    // CHECK-NOT: "quantum.merge"
+    // CHECK-NOT: quantum.merge
     %q3 = "quantum.merge" (%q1, %q2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<2>)
     // CHECK-DAG: qillr.deallocate %[[Q]] : !qillr.qreg<2>
     "quantum.deallocate"(%q3) : (!quantum.qubit<2>) -> ()

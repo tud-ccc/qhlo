@@ -12,8 +12,8 @@
 // RUN: ln -sf %t.cycle.qasm %t.alias.inc
 // RUN: not quantum-qasm %t.cycle.qasm 2>&1 | FileCheck %s --check-prefix=CYCLE --implicit-check-not=qpu.module
 
-// ABSOLUTE: sym_name = "identity"
-// ABSOLUTE: callee = @identity
+// ABSOLUTE: quantum.gate @identity
+// ABSOLUTE: quantum.call @identity
 // CYCLE: error: include cycle detected for '
 // NO-IR-NOT: qpu.module
 
@@ -32,22 +32,22 @@ c = measure q;
 include "Inputs/includes/reset.inc";
 include 'Inputs/includes/reset.inc';
 
-// IR: sym_name = "imported"
-// IR: ^bb0(%{{.*}}: !quantum.qubit<1>, %[[ANGLE:.*]]: f64):
-// IR: "quantum.Rx"(%{{.*}}, %[[ANGLE]])
-// IR: sym_name = "nested"
+// IR: quantum.gate @imported
+// IR-SAME: (%{{.*}}: !quantum.qubit<1>, %[[ANGLE:.*]]: f64)
+// IR: quantum.Rx(%[[ANGLE]]) %{{.*}}
+// IR: quantum.gate @nested
 // IR: arith.constant 2.500000e-01 : f64
-// IR: callee = @imported
+// IR: quantum.call @imported
 // IR: "qpu.circuit"
 // IR: arith.constant 1.000000e+00 : f64
 // IR: !quantum.qubit<3>
 // IR: %[[THETA:.*]] = arith.constant 2.500000e+00 : f64
-// IR: "quantum.call"(%{{.*}}, %[[THETA]]) <{callee = @imported}>
-// IR: callee = @nested
+// IR: quantum.call @imported(%{{.*}}, %[[THETA]])
+// IR: quantum.call @nested
 // IR: tensor<3xi1>
-// IR: "quantum.measure"
-// IR: "quantum.reset"
-// IR: "quantum.reset"
+// IR: quantum.measure
+// IR: quantum.reset
+// IR: quantum.reset
 
 //--- errors.qasm
 OPENQASM 3.0;
