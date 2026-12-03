@@ -53,6 +53,9 @@ llvm::SmallVector<RegisterOperandGroup> getRegisterOperandGroups(Operation* op);
 /// Resolve and verify constant accesses, emitting operation diagnostics on
 /// invalid descriptors. This is intended for verifiers and pass preconditions,
 /// not pattern match failures.
+FailureOr<ResolvedRegisterAccess>
+resolveRegisterAccess(Operation* op, const RegisterOperandGroup &group);
+
 FailureOr<llvm::SmallVector<ResolvedRegisterAccess>>
 resolveRegisterAccesses(Operation* op);
 

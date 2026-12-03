@@ -2,19 +2,6 @@
 
 // Unsupported calling conventions fail pattern matching and therefore legalization.
 
-"quantum.gate"() <{sym_name = "identity", function_type = (!quantum.qubit<1>) -> !quantum.qubit<1>}> ({
-^bb0(%q: !quantum.qubit<1>):
-  "quantum.return"(%q) : (!quantum.qubit<1>) -> ()
-}) : () -> ()
-func.func @selected_argument() {
-  %a = "quantum.alloc"() : () -> !quantum.qubit<2>
-  %a0, %a1 = "quantum.split"(%a) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-  // expected-error @+1 {{failed to legalize operation 'quantum.call'}}
-  %r = "quantum.call"(%a1) <{callee = @identity}> : (!quantum.qubit<1>) -> !quantum.qubit<1>
-  return
-}
-
-// -----
 "quantum.gate"() <{sym_name = "identity", function_type = (!quantum.qubit<2>) -> !quantum.qubit<2>}> ({
 ^bb0(%q: !quantum.qubit<2>):
   "quantum.return"(%q) : (!quantum.qubit<2>) -> ()

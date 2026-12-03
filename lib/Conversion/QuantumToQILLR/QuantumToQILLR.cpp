@@ -103,7 +103,7 @@ public:
     explicit QILLRTypeConverter(const RegisterMappingInfo &mappings)
     {
         addConversion([](Type type) { return type; });
-        // Function signatures describe whole-register arguments.
+        // Function signatures describe logical argument extents.
         addConversion([](QubitType type) {
             return qillr::QRegType::get(type.getContext(), type.getSize());
         });
@@ -722,34 +722,52 @@ struct GateCallOpLowering : QuantumToQILLRPattern<GateCallOp> {
         OneToNOpAdaptor adaptor,
         ConversionPatternRewriter &rewriter) const override
     {
-        for (Value operand : op.getOperands())
-            if (llvm::isa<QubitType>(operand.getType())
-                && !mappings.isWholeRegister(operand))
-                return rewriter.notifyMatchFailure(
-                    op,
-                    "selected or concatenated gate arguments require a "
-                    "selection-aware callable ABI");
         auto replacements =
             getResultReplacements(op, adaptor.getOperands(), mappings);
         if (failed(replacements))
             return rewriter.notifyMatchFailure(
                 op,
                 "cannot resolve call result registers");
-        auto operands = getOneToOneAdaptorOperands(adaptor.getOperands());
-        if (failed(operands))
-            return rewriter.notifyMatchFailure(
-                op,
-                "requires whole-register call operands");
+        SmallVector<Value> operands;
+        SmallVector<Attribute> accesses;
+        for (auto [operand, converted] :
+             llvm::zip_equal(op.getOperands(), adaptor.getOperands())) {
+            if (!llvm::isa<QubitType>(operand.getType())) {
+                if (converted.size() != 1)
+                    return rewriter.notifyMatchFailure(
+                        op,
+                        "requires one converted classical argument");
+                operands.push_back(converted.front());
+                accesses.push_back(rewriter.getUnitAttr());
+                continue;
+            }
+            auto access =
+                convertRegisterAccess(operand, converted, mappings, rewriter);
+            if (failed(access) || access->registers.size() != 1)
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "requires one backing register selection per gate "
+                    "argument");
+            operands.push_back(access->registers.front());
+            accesses.push_back(
+                mappings.isWholeRegister(operand)
+                    ? Attribute(rewriter.getUnitAttr())
+                    : access->accesses.front());
+        }
         auto call = qillr::GateCallOp::create(
             rewriter,
             op.getLoc(),
             op.getCalleeAttr(),
             TypeRange{},
-            *operands);
+            operands);
         NamedAttrList attrs(op->getAttrs());
         attrs.erase(op.getCalleeAttrName());
         attrs.erase(op.getResAttrsAttrName());
         for (auto attr : attrs) call->setAttr(attr.getName(), attr.getValue());
+        if (llvm::any_of(accesses, [](Attribute access) {
+                return !llvm::isa<UnitAttr>(access);
+            }))
+            call.setArgumentAccessesAttr(rewriter.getArrayAttr(accesses));
         rewriter.replaceOpWithMultiple(op, *replacements);
         return success();
     }

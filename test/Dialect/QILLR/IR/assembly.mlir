@@ -57,6 +57,15 @@ module {
     qillr.barrier (%a[1], %b[2], %t) : !qillr.qreg<8>, !qillr.qreg<4>, !qillr.qreg<6>
     // CHECK: qillr.call @custom(%{{.*}}) : (!qillr.qreg<1>) -> ()
     qillr.call @custom(%single) : (!qillr.qreg<1>) -> ()
+    // Legacy barrier indices retain the same selected-operand spelling.
+    // CHECK: qillr.barrier (%[[A]][1], %[[B]][2]) : !qillr.qreg<8>, !qillr.qreg<4>
+    qillr.barrier (%a, %b) {indices = [1, 2]} : !qillr.qreg<8>, !qillr.qreg<4>
+    // CHECK: qillr.U2(%[[THETA:.*]], %[[THETA]]) %[[A]][0] : !qillr.qreg<8>
+    qillr.U2(%theta, %theta) %a[0] : !qillr.qreg<8>
+    // All three register groups can have more than one backing operand.
+    // CHECK: qillr.cswap (%[[A]][0], %[[A]][1]), (%[[B]][0], %[[B]][1]), (%[[T]][0], %[[T]][1]) : !qillr.qreg<8>, !qillr.qreg<8>, !qillr.qreg<4>, !qillr.qreg<4>, !qillr.qreg<6>, !qillr.qreg<6>
+    qillr.cswap (%a[0], %a[1]), (%b[0], %b[1]), (%t[0], %t[1])
+      : !qillr.qreg<8>, !qillr.qreg<8>, !qillr.qreg<4>, !qillr.qreg<4>, !qillr.qreg<6>, !qillr.qreg<6>
     // CHECK: qillr.show_state
     qillr.show_state
     // CHECK: qillr.deallocate %[[A]] : !qillr.qreg<8>

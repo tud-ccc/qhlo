@@ -8,7 +8,7 @@ func.func @zero_stride(%q: !qillr.qreg<4>) {
 
 // -----
 func.func @missing_type(%q: !qillr.qreg<4>) {
-  // expected-error @+1 {{expected one type per backing register operand}}
+  // expected-error @+1 {{number of operands and types do not match: got 2 operands and 1 types}}
   qillr.H (%q[0], %q[1]) : !qillr.qreg<4>
   return
 }
@@ -38,5 +38,12 @@ func.func @release_range(%q: !qillr.qreg<4>) {
 func.func @explicit_segments(%a: !qillr.qreg<4>, %b: !qillr.qreg<4>) {
   // expected-error @+1 {{operandSegmentSizes is inferred from register groups}}
   qillr.CNOT %a, %b {operand_segment_sizes = array<i32: 1, 1>} : !qillr.qreg<4>, !qillr.qreg<4>
+  return
+}
+
+// -----
+func.func @missing_group_type(%a: !qillr.qreg<4>, %b: !qillr.qreg<4>) {
+  // expected-error @+1 {{expected one type per backing register operand}}
+  qillr.CNOT (%a[0], %a[1]), %b[0:1] : !qillr.qreg<4>, !qillr.qreg<4>
   return
 }

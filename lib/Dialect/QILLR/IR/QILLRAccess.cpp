@@ -158,98 +158,99 @@ getRegisterOperandGroups(Operation* operation)
     return groups;
 }
 
+FailureOr<ResolvedRegisterAccess>
+resolveRegisterAccess(Operation* op, const RegisterOperandGroup &group)
+{
+    if (group.registers.empty()) {
+        op->emitOpError("register operand groups must not be empty");
+        return failure();
+    }
+    ArrayAttr accesses = group.accesses;
+    if (auto barrier = llvm::dyn_cast<BarrierOp>(op)) {
+        if (barrier.getIndices()) {
+            if (accesses) {
+                op->emitOpError("cannot combine indices and inputAccesses");
+                return failure();
+            }
+            accesses = *barrier.getIndices();
+        }
+    }
+    if (accesses && group.legacyIndex) {
+        op->emitOpError() << "cannot combine " << group.accessName << " and "
+                          << group.indexName;
+        return failure();
+    }
+    if (accesses && accesses.size() != group.registers.size()) {
+        op->emitOpError()
+            << group.accessName << " must have one entry per register operand";
+        return failure();
+    }
+    if (group.legacyIndex && group.registers.size() != 1) {
+        op->emitOpError()
+            << group.indexName << " requires exactly one register operand";
+        return failure();
+    }
+    ResolvedRegisterAccess access;
+    for (auto [position, reg] : llvm::enumerate(group.registers)) {
+        Attribute descriptor = accesses ? accesses[position] : Attribute();
+        int64_t extent = llvm::isa<QRegType>(reg.getType())
+                             ? llvm::cast<QRegType>(reg.getType()).getSize()
+                             : llvm::cast<RRegType>(reg.getType()).getSize();
+        RegisterAccessSegment segment{reg, 0, 1, static_cast<uint64_t>(extent)};
+        bool scalar = false;
+        if (group.legacyIndex) {
+            segment.start = *group.legacyIndex;
+            segment.count = 1;
+            scalar = true;
+        } else if (
+            auto index = llvm::dyn_cast_if_present<IntegerAttr>(descriptor)) {
+            // The old barrier index list uses i64 attributes.
+            if (!index.getType().isIndex() && !llvm::isa<BarrierOp>(op)) {
+                op->emitOpError("scalar accesses must have index type");
+                return failure();
+            }
+            segment.start = index.getInt();
+            segment.count = 1;
+            scalar = true;
+        } else if (
+            auto range = llvm::dyn_cast_if_present<RangeAttr>(descriptor)) {
+            segment.start = range.getStart();
+            segment.stride = range.getStride();
+            segment.count = range.getNumElements();
+        } else if (descriptor && !llvm::isa<UnitAttr>(descriptor)) {
+            op->emitOpError(
+                "access entries must be index integers, ranges, or unit");
+            return failure();
+        }
+        int64_t last =
+            segment.start
+            + static_cast<int64_t>(segment.count - 1) * segment.stride;
+        if (segment.start < 0 || segment.start >= extent || last < 0
+            || last >= extent) {
+            op->emitOpError("register access is out of bounds");
+            return failure();
+        }
+        if (segment.count
+            > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())
+                  - access.count) {
+            op->emitOpError("logical register extent overflows int64");
+            return failure();
+        }
+        access.count += segment.count;
+        access.scalar = group.registers.size() == 1 && scalar;
+        access.segments.push_back(segment);
+    }
+    return access;
+}
+
 FailureOr<llvm::SmallVector<ResolvedRegisterAccess>>
 resolveRegisterAccesses(Operation* op)
 {
     llvm::SmallVector<ResolvedRegisterAccess> resolved;
-    auto groups = getRegisterOperandGroups(op);
-    for (const auto &group : groups) {
-        if (group.registers.empty()) {
-            op->emitOpError("register operand groups must not be empty");
-            return failure();
-        }
-        ArrayAttr accesses = group.accesses;
-        if (auto barrier = llvm::dyn_cast<BarrierOp>(op)) {
-            if (barrier.getIndices()) {
-                if (accesses) {
-                    op->emitOpError("cannot combine indices and inputAccesses");
-                    return failure();
-                }
-                accesses = *barrier.getIndices();
-            }
-        }
-        if (accesses && group.legacyIndex) {
-            op->emitOpError() << "cannot combine " << group.accessName
-                              << " and " << group.indexName;
-            return failure();
-        }
-        if (accesses && accesses.size() != group.registers.size()) {
-            op->emitOpError() << group.accessName
-                              << " must have one entry per register operand";
-            return failure();
-        }
-        if (group.legacyIndex && group.registers.size() != 1) {
-            op->emitOpError()
-                << group.indexName << " requires exactly one register operand";
-            return failure();
-        }
-        ResolvedRegisterAccess access;
-        for (auto [position, reg] : llvm::enumerate(group.registers)) {
-            Attribute descriptor = accesses ? accesses[position] : Attribute();
-            int64_t extent =
-                llvm::isa<QRegType>(reg.getType())
-                    ? llvm::cast<QRegType>(reg.getType()).getSize()
-                    : llvm::cast<RRegType>(reg.getType()).getSize();
-            RegisterAccessSegment segment{
-                reg,
-                0,
-                1,
-                static_cast<uint64_t>(extent)};
-            bool scalar = false;
-            if (group.legacyIndex) {
-                segment.start = *group.legacyIndex;
-                segment.count = 1;
-                scalar = true;
-            } else if (
-                auto index =
-                    llvm::dyn_cast_if_present<IntegerAttr>(descriptor)) {
-                // The old barrier index list uses i64 attributes.
-                if (!index.getType().isIndex() && !llvm::isa<BarrierOp>(op)) {
-                    op->emitOpError("scalar accesses must have index type");
-                    return failure();
-                }
-                segment.start = index.getInt();
-                segment.count = 1;
-                scalar = true;
-            } else if (
-                auto range = llvm::dyn_cast_if_present<RangeAttr>(descriptor)) {
-                segment.start = range.getStart();
-                segment.stride = range.getStride();
-                segment.count = range.getNumElements();
-            } else if (descriptor && !llvm::isa<UnitAttr>(descriptor)) {
-                op->emitOpError(
-                    "access entries must be index integers, ranges, or unit");
-                return failure();
-            }
-            int64_t last =
-                segment.start
-                + static_cast<int64_t>(segment.count - 1) * segment.stride;
-            if (segment.start < 0 || segment.start >= extent || last < 0
-                || last >= extent) {
-                op->emitOpError("register access is out of bounds");
-                return failure();
-            }
-            if (segment.count
-                > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())
-                      - access.count) {
-                op->emitOpError("logical register extent overflows int64");
-                return failure();
-            }
-            access.count += segment.count;
-            access.scalar = group.registers.size() == 1 && scalar;
-            access.segments.push_back(segment);
-        }
-        resolved.push_back(std::move(access));
+    for (const auto &group : getRegisterOperandGroups(op)) {
+        auto access = resolveRegisterAccess(op, group);
+        if (failed(access)) return failure();
+        resolved.push_back(std::move(*access));
     }
     return resolved;
 }
