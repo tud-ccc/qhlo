@@ -32,8 +32,8 @@ public:
 
     LogicalResult initialize(Operation* top) override;
 
-    /// Callable quantum arguments establish symbolic origins; other unmodeled
-    /// entry values and unsupported producers have unknown provenance.
+    /// Callable and controlled-region quantum arguments establish symbolic
+    /// origins; other unmodeled entry values have unknown provenance.
     void setToEntryState(RegisterMappingLattice* lattice) override;
 
     LogicalResult visitOperation(

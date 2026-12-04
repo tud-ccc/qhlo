@@ -639,6 +639,81 @@ struct BarrierOpLowering : QuantumToQILLRPattern<BarrierOp> {
     }
 };
 
+struct CtrlOpLowering : QuantumToQILLRPattern<CtrlOp> {
+    using QuantumToQILLRPattern::QuantumToQILLRPattern;
+    LogicalResult matchAndRewrite(
+        CtrlOp op,
+        OneToNOpAdaptor adaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto &body = op.getBody().front();
+        auto yield = llvm::cast<YieldOp>(body.getTerminator());
+        for (auto [argument, value] :
+             llvm::zip_equal(body.getArguments(), yield.getArgs()))
+            if (!(mappings.get(argument).mapping
+                  == mappings.get(value).mapping))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "controlled targets must preserve their storage "
+                    "correspondence");
+
+        auto replacements =
+            getResultReplacements(op, adaptor.getOperands(), mappings);
+        if (failed(replacements))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot resolve controlled result registers");
+        RegisterAccess controls, targets;
+        SmallVector<int32_t> segments;
+        unsigned count = op.getNctrls().getZExtValue();
+        for (auto [i, operand, converted] :
+             llvm::enumerate(op.getInput(), adaptor.getOperands())) {
+            auto access =
+                convertRegisterAccess(operand, converted, mappings, rewriter);
+            if (failed(access))
+                return rewriter.notifyMatchFailure(
+                    op,
+                    "cannot resolve controlled register accesses");
+            auto &group = i < count ? controls : targets;
+            group.registers.append(access->registers);
+            group.accesses.append(access->accesses);
+            if (i >= count) segments.push_back(access->registers.size());
+        }
+        if (failed(rewriter.convertRegionTypes(
+                &op.getBody(),
+                *getTypeConverter())))
+            return rewriter.notifyMatchFailure(
+                op,
+                "cannot convert controlled body arguments");
+        auto ctrl = qillr::CtrlOp::create(
+            rewriter,
+            op.getLoc(),
+            controls.registers,
+            targets.registers,
+            rewriter.getDenseI32ArrayAttr(segments),
+            controls.getAccessAttr(rewriter),
+            targets.getAccessAttr(rewriter));
+        rewriter.inlineRegionBefore(
+            op.getBody(),
+            ctrl.getBody(),
+            ctrl.getBody().end());
+        rewriter.replaceOpWithMultiple(op, *replacements);
+        return success();
+    }
+};
+
+struct CtrlYieldOpLowering : OpConversionPattern<YieldOp> {
+    using OpConversionPattern::OpConversionPattern;
+    LogicalResult matchAndRewrite(
+        YieldOp op,
+        OneToNOpAdaptor,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        rewriter.replaceOpWithNewOp<qillr::YieldOp>(op);
+        return success();
+    }
+};
+
 struct GateOpLowering : QuantumToQILLRPattern<GateOp> {
     using QuantumToQILLRPattern::QuantumToQILLRPattern;
     LogicalResult matchAndRewrite(
@@ -953,10 +1028,13 @@ static void populateQuantumToQILLRPatterns(
     RewritePatternSet &patterns)
 {
     auto* context = patterns.getContext();
-    patterns.add<AllocOpLowering, GateReturnOpLowering>(converter, context);
+    patterns.add<AllocOpLowering, GateReturnOpLowering, CtrlYieldOpLowering>(
+        converter,
+        context);
     patterns.add<
         ForwardingOpLowering<SplitOp>,
         ForwardingOpLowering<MergeOp>,
+        CtrlOpLowering,
         GateOpLowering,
         GateCallOpLowering,
         FunctionCallOpLowering,

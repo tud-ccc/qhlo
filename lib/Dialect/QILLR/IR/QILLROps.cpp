@@ -93,6 +93,78 @@ struct QILLRInlinerInterface : public DialectInlinerInterface {
 // QILLRDialect Operations
 //===----------------------------------------------------------------------===//
 
+LogicalResult CtrlOp::verify()
+{
+    if (getControls().empty())
+        return emitOpError("requires at least one control");
+    auto controls = resolveRegisterAccess(
+        *this,
+        {getControls(),
+         getControlAccessesAttr(),
+         std::nullopt,
+         "controlAccesses",
+         ""});
+    if (failed(controls)) return failure();
+    if (controls->count != getControls().size())
+        return emitOpError("each control must select one qubit");
+    if (getBody().empty()) return emitOpError("requires a non-empty body");
+    auto segments = getTargetSegments();
+    if (segments.size() != getBody().front().getNumArguments())
+        return emitOpError(
+            "targetSegments must have one entry per body argument");
+    int64_t total = 0;
+    for (int32_t size : segments) {
+        if (size <= 0) return emitOpError("target segments must be nonempty");
+        total += size;
+    }
+    if (total != static_cast<int64_t>(getTargets().size()))
+        return emitOpError("targetSegments must partition the target operands");
+    auto accesses = getTargetAccessesAttr();
+    if (accesses && accesses.size() != getTargets().size())
+        return emitOpError(
+            "targetAccesses must have one entry per target operand");
+    unsigned offset = 0;
+    for (auto [argument, size] :
+         llvm::zip_equal(getBody().front().getArguments(), segments)) {
+        auto type = llvm::dyn_cast<QRegType>(argument.getType());
+        if (!type)
+            return emitOpError("body arguments must be quantum registers");
+        auto selection = resolveRegisterAccess(
+            *this,
+            {getTargets().slice(offset, size),
+             accesses ? ArrayAttr::get(
+                            getContext(),
+                            accesses.getValue().slice(offset, size))
+                      : ArrayAttr(),
+             std::nullopt,
+             "targetAccesses",
+             ""});
+        if (failed(selection)) return failure();
+        if (selection->count != static_cast<uint64_t>(type.getSize()))
+            return emitOpError(
+                "target selection extent must match its body argument");
+        offset += size;
+    }
+    return success();
+}
+
+LogicalResult CtrlOp::verifyRegions()
+{
+    if (!llvm::isa<YieldOp>(getBody().front().getTerminator()))
+        return emitOpError("body must terminate with qillr.yield");
+    auto walk = getBody().walk([&](Operation* op) {
+        for (Value operand : op->getOperands())
+            if (llvm::isa<QRegType>(operand.getType())
+                && !getBody().isAncestor(operand.getParentRegion())) {
+                op->emitOpError(
+                    "qubits must be passed through qillr.ctrl body arguments");
+                return WalkResult::interrupt();
+            }
+        return WalkResult::advance();
+    });
+    return failure(walk.wasInterrupted());
+}
+
 //=----------------------------------------------------------------------===//
 // GateCallOp
 //===----------------------------------------------------------------------===//

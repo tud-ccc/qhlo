@@ -2,6 +2,7 @@
 
 #include "quantum-mlir/Dialect/Quantum/Analysis/RegisterMappingAnalysis.h"
 
+#include "quantum-mlir/Dialect/Quantum/IR/QuantumOps.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
 #include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.h"
 
@@ -71,17 +72,19 @@ LogicalResult RegisterMappingAnalysis::initialize(Operation* top)
 void RegisterMappingAnalysis::setToEntryState(RegisterMappingLattice* lattice)
 {
     // The base initialization also calls this before visiting a callable root.
-    // Initialize formals with symbolic origins: joining a known mapping into an
-    // already unknown entry state cannot recover precision.
+    // Initialize callable and controlled-region formals with symbolic origins:
+    // joining a known mapping into an unknown entry cannot recover precision.
     RegisterMappingValue value = RegisterMappingValue::unknown();
     auto argument = llvm::dyn_cast<BlockArgument>(lattice->getAnchor());
     if (argument && argument.getOwner()->isEntryBlock()) {
         auto callable = llvm::dyn_cast<CallableOpInterface>(
             argument.getOwner()->getParentOp());
         auto type = llvm::dyn_cast<QubitType>(argument.getType());
-        if (callable && type
-            && callable.getCallableRegion()
-                   == argument.getOwner()->getParent()) {
+        bool symbolic = llvm::isa<CtrlOp>(argument.getOwner()->getParentOp())
+                        || (callable
+                            && callable.getCallableRegion()
+                                   == argument.getOwner()->getParent());
+        if (symbolic && type) {
             auto segment =
                 RegisterSegment::get(argument, 0, type.getSize() - 1);
             if (succeeded(segment)) {
@@ -164,6 +167,42 @@ LogicalResult RegisterMappingAnalysis::visitOperation(
     ArrayRef<const RegisterMappingLattice*> operands,
     ArrayRef<RegisterMappingLattice*> results)
 {
+    if (auto ctrl = llvm::dyn_cast<CtrlOp>(op)) {
+        // Keep body mappings relative to target formals, then substitute actual
+        // storage at the boundary, as for a gate call.
+        unsigned count = ctrl.getNctrls().getZExtValue();
+        auto* point = getProgramPointAfter(op);
+        auto arguments = llvm::map_to_vector(
+            operands.drop_front(count),
+            [](const RegisterMappingLattice* lattice) {
+                return lattice->getValue();
+            });
+        auto yield =
+            llvm::cast<YieldOp>(ctrl.getBody().front().getTerminator());
+        for (unsigned i = 0; i < count; ++i)
+            propagateIfChanged(
+                results[i],
+                results[i]->join(operands[i]->getValue()));
+        for (auto [i, value] : llvm::enumerate(yield.getArgs())) {
+            const auto &summary =
+                getLatticeElementFor(point, value)->getValue();
+            const auto &formal = getLatticeElementFor(
+                                     point,
+                                     ctrl.getBody().front().getArgument(i))
+                                     ->getValue();
+            auto mapping =
+                instantiateMapping(summary, ctrl.getBody().front(), arguments);
+            // A reordered yield would select different storage depending on
+            // the coherent controls. It is not a fixed reference permutation.
+            if (summary.isKnown() && formal.isKnown()
+                && !(summary.getMapping() == formal.getMapping()))
+                mapping = RegisterMappingValue::unknown();
+            propagateIfChanged(
+                results[count + i],
+                results[count + i]->join(mapping));
+        }
+        return success();
+    }
     auto inferrable = llvm::dyn_cast<InferRegisterMappingInterface>(op);
     if (!inferrable) {
         setAllToEntryStates(results);

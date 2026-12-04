@@ -518,6 +518,44 @@ def QILLR_BarrierOp : Gate_Op<"barrier", [MemoryEffects<[MemRead, MemWrite]>]> {
   );
 }
 
+def QILLR_CtrlOp : Gate_Op<"ctrl", [
+  SingleBlock, AttrSizedOperandSegments, RecursiveMemoryEffects,
+  MemoryEffects<[MemRead, MemWrite]>
+]> {
+  let summary = "Coherently controls a unitary region";
+  let description = [{
+    Applies the body's exact unitary when all controls are one, and identity
+    otherwise. Controls and targets reference storage updated in place.
+    Controls must select distinct qubits disjoint from the targets.
+    targetSegments partitions the target operands into ordered selections bound
+    to the body arguments. Access descriptors use the usual register selection
+    rules. The body may capture classical values; qubits enter through its
+    arguments. It ends with qillr.yield and must preserve target correspondence.
+    Measurement, reset and storage lifetime changes are not unitary body actions.
+  }];
+  let arguments = (ins
+    Variadic<QILLR_QRegType>:$controls,
+    Variadic<QILLR_QRegType>:$targets,
+    DenseI32ArrayAttr:$targetSegments,
+    OptionalAttr<ArrayAttr>:$controlAccesses,
+    OptionalAttr<ArrayAttr>:$targetAccesses
+  );
+  let regions = (region AnyRegion:$body);
+  let assemblyFormat = [{
+    ` ` `(` $controls `)` `targets` `(` $targets `)` attr-dict
+    `:` functional-type(operands, results) $body
+  }];
+  let hasVerifier = 1;
+  let hasRegionVerifier = 1;
+}
+
+def QILLR_YieldOp : QILLR_Op<"yield", [
+  Pure, HasParent<"CtrlOp">, Terminator
+]> {
+  let summary = "Terminates a controlled region";
+  let assemblyFormat = "attr-dict";
+}
+
 def QILLR_GateCallOp : Gate_Op<"call", [
   CallOpInterface,
   DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
