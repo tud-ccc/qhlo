@@ -117,8 +117,35 @@ std::any QASM2Visitor::visitVersion(qasm2Parser::VersionContext* ctx)
 }
 
 std::any QASM2Visitor::visitOldStyleDeclarationStatement(
-    qasm2Parser::OldStyleDeclarationStatementContext*)
-{ return unimplemented("visitOldStyleDeclarationStatement"); }
+    qasm2Parser::OldStyleDeclarationStatementContext* ctx)
+{
+    ast::TypeSyntax type;
+    type.kind = ctx->QREG() ? ast::Type::Kind::Qubit : ast::Type::Kind::Bit;
+    auto* literal = ctx->designator()->DecimalIntegerLiteral()->getSymbol();
+    auto location = getSourceLocation(
+        context.sources,
+        unit.sourceBuffer,
+        literal->getLine(),
+        literal->getCharPositionInLine());
+    auto end = llvm::SMLoc::getFromPointer(
+        location.getPointer() + literal->getText().size());
+    auto* size = context.addExpr(
+        ast::Expr{
+            ast::Expr::Literal{
+                               ast::Expr::LiteralKind::Integer,
+                               literal->getText()                  },
+            llvm::SMRange{                       location, end}
+    });
+    type.dimensions.push_back(size);
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Variable,
+        .name = ctx->Identifier()->getText(),
+        .type = std::move(type)};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any
 QASM2Visitor::visitGateCallStatement(qasm2Parser::GateCallStatementContext*)

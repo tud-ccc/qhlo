@@ -125,8 +125,26 @@ std::any QASM3Visitor::visitVersion(qasm3Parser::VersionContext* ctx)
 }
 
 std::any QASM3Visitor::visitQuantumDeclarationStatement(
-    qasm3Parser::QuantumDeclarationStatementContext*)
-{ return unimplemented("visitQuantumDeclarationStatement"); }
+    qasm3Parser::QuantumDeclarationStatementContext* ctx)
+{
+    ast::TypeSyntax type;
+    type.kind = ast::Type::Kind::Qubit;
+    if (auto* designator = ctx->qubitType()->designator()) {
+        auto result = visit(designator->expression());
+        if (hadError) return {};
+        auto* size = std::any_cast<ast::Expr*>(&result);
+        if (!size || !*size) return unimplemented("register size expression");
+        type.dimensions.push_back(*size);
+    }
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Variable,
+        .name = ctx->Identifier()->getText(),
+        .type = std::move(type)};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM3Visitor::visitClassicalDeclarationStatement(
     qasm3Parser::ClassicalDeclarationStatementContext*)
