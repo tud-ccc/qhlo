@@ -8,13 +8,13 @@
 // CHECK-NEXT:             %[[VAL_2:.*]] = quantum.U3(%[[VAL_1]], %[[CONSTANT_0]], %[[CONSTANT_1]]) %[[VAL_0]] : !quantum.qubit<1>
 // CHECK-NEXT:             quantum.return %[[VAL_2]] : !quantum.qubit<1>
 // CHECK-NEXT:           }
-// CHECK-NEXT:           "qpu.circuit"() <{function_type = () -> (), sym_name = "main"}> ({
+// CHECK-NEXT:           qpu.circuit @main() {
 // CHECK-NEXT:             %[[VAL_3:.*]] = quantum.alloc : !quantum.qubit<1>
 // CHECK-NEXT:             %[[CONSTANT_2:.*]] = arith.constant 5.000000e-01 : f64
 // CHECK-NEXT:             %[[VAL_4:.*]] = quantum.call @rotate(%[[VAL_3]], %[[CONSTANT_2]]) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
 // CHECK-NEXT:             quantum.deallocate %[[VAL_4]] : !quantum.qubit<1>
-// CHECK-NEXT:             "qpu.return"() : () -> ()
-// CHECK-NEXT:           }) : () -> ()
+// CHECK-NEXT:             qpu.return
+// CHECK-NEXT:           }
 // CHECK-NEXT:         }
 // CHECK-NEXT:         func.func @qasm_main() {
 // CHECK-NEXT:           qpu.execute @custom_gate_parameter::@main ins () outs ()

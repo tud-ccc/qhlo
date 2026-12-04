@@ -15,20 +15,20 @@ reset q[1];
 // Check the complete operation sequence and SSA wiring.
 // CHECK-LABEL: module {
 // CHECK-NEXT:         qpu.module @"qasm-multiqubit-regs" {
-// CHECK-NEXT:           "qpu.circuit"() <{function_type = () -> (tensor<1xi1>, tensor<1xi1>), sym_name = "main"}> ({
+// CHECK-NEXT:           qpu.circuit @main() -> (tensor<1xi1>, tensor<1xi1>) {
 // CHECK-NEXT:             %[[CONSTANT_0:.*]] = arith.constant false
 // CHECK-NEXT:             %[[VAL_0:.*]] = qillr.alloc : !qillr.qreg<2>
 // CHECK-NEXT:             %[[VAL_1:.*]] = qillr.ralloc : !qillr.rreg<1>
 // CHECK-NEXT:             qillr.measure %[[VAL_0]][0], %[[VAL_1]][0] : !qillr.qreg<2>, !qillr.rreg<1>
-// CHECK-NEXT:             %[[VAL_2:.*]] = "qpu.to_bits"(%[[VAL_1]]) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK-NEXT:             %[[BITS_EQ_0:.*]] = "qpu.bits_eq"(%[[VAL_2]], %[[CONSTANT_0]]) : (tensor<1xi1>, i1) -> i1
+// CHECK-NEXT:             %[[VAL_2:.*]] = qpu.to_bits %[[VAL_1]] : !qillr.rreg<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[BITS_EQ_0:.*]] = qpu.bits_eq %[[VAL_2]], %[[CONSTANT_0]] : tensor<1xi1>, i1
 // CHECK-NEXT:             scf.if %[[BITS_EQ_0]] {
 // CHECK-NEXT:               qillr.X %[[VAL_0]][0] : !qillr.qreg<2>
 // CHECK-NEXT:             }
 // CHECK-NEXT:             %[[VAL_3:.*]] = qillr.ralloc : !qillr.rreg<1>
 // CHECK-NEXT:             qillr.measure %[[VAL_0]][1], %[[VAL_3]][0] : !qillr.qreg<2>, !qillr.rreg<1>
-// CHECK-NEXT:             %[[VAL_4:.*]] = "qpu.to_bits"(%[[VAL_3]]) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK-NEXT:             %[[BITS_EQ_1:.*]] = "qpu.bits_eq"(%[[VAL_4]], %[[CONSTANT_0]]) : (tensor<1xi1>, i1) -> i1
+// CHECK-NEXT:             %[[VAL_4:.*]] = qpu.to_bits %[[VAL_3]] : !qillr.rreg<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[BITS_EQ_1:.*]] = qpu.bits_eq %[[VAL_4]], %[[CONSTANT_0]] : tensor<1xi1>, i1
 // CHECK-NEXT:             scf.if %[[BITS_EQ_1]] {
 // CHECK-NEXT:               qillr.X %[[VAL_0]][1] : !qillr.qreg<2>
 // CHECK-NEXT:             }
@@ -36,8 +36,8 @@ reset q[1];
 // CHECK-NEXT:             qillr.reset %[[VAL_0]][1] : !qillr.qreg<2>
 // CHECK-NEXT:             qillr.deallocate %[[VAL_0]][0] : !qillr.qreg<2>
 // CHECK-NEXT:             qillr.deallocate %[[VAL_0]][1] : !qillr.qreg<2>
-// CHECK-NEXT:             "qpu.return"(%[[VAL_2]], %[[VAL_4]]) : (tensor<1xi1>, tensor<1xi1>) -> ()
-// CHECK-NEXT:           }) : () -> ()
+// CHECK-NEXT:             qpu.return %[[VAL_2]], %[[VAL_4]] : tensor<1xi1>, tensor<1xi1>
+// CHECK-NEXT:           }
 // CHECK-NEXT:         }
 // CHECK-NEXT:         func.func @qasm_main() -> (tensor<1xi1>, tensor<1xi1>) {
 // CHECK-NEXT:           %[[EMPTY_0:.*]] = tensor.empty() : tensor<1xi1>

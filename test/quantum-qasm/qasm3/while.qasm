@@ -48,17 +48,17 @@ reset q;
 // CHECK: %[[Q:.*]] = quantum.alloc
 // CHECK: %[[BITS:.*]] = arith.constant dense<false> : tensor<1xi1>
 // CHECK: %[[LOOP:.*]]:2 = scf.while (%[[BEFORE_Q:.*]] = %[[Q]], %[[BEFORE_BITS:.*]] = %[[BITS]])
-// CHECK: %[[EQUAL:.*]] = "qpu.bits_eq"(%[[BEFORE_BITS]],
+// CHECK: %[[EQUAL:.*]] = qpu.bits_eq %[[BEFORE_BITS]],
 // CHECK: %[[COND:.*]] = arith.xori %[[EQUAL]],
 // CHECK: scf.condition(%[[COND]]) %[[BEFORE_Q]], %[[BEFORE_BITS]]
 // CHECK: } do {
 // CHECK: ^bb0(%[[BODY_Q:.*]]: !quantum.qubit<1>, %[[BODY_BITS:.*]]: tensor<1xi1>):
 // CHECK: %[[H:.*]] = quantum.H %[[BODY_Q]]
 // CHECK: %[[MEAS:.*]], %[[RESULT:.*]] = quantum.measure %[[H]]
-// CHECK: %[[READ:.*]] = "qpu.to_bits"(%[[MEAS]])
+// CHECK: %[[READ:.*]] = qpu.to_bits %[[MEAS]]
 // CHECK: scf.yield %[[RESULT]], %[[READ]]
 // CHECK: quantum.reset %[[LOOP]]#0
-// CHECK: "qpu.return"(%[[LOOP]]#1)
+// CHECK: qpu.return %[[LOOP]]#1
 // QILLR-LABEL: module {
 
 // -----
@@ -79,7 +79,7 @@ h q;
 // CHECK-LABEL: module {
 // CHECK: %[[INPUT:.*]] = quantum.merge
 // CHECK: %[[LOOP:.*]]:2 = scf.while (%[[BEFORE_Q:.*]] = %[[INPUT]], %[[BEFORE_BITS:.*]] = %{{.*}}) : (!quantum.qubit<3>, tensor<3xi1>) -> (!quantum.qubit<3>, tensor<3xi1>) {
-// CHECK: "qpu.bits_eq"(%[[BEFORE_BITS]],
+// CHECK: qpu.bits_eq %[[BEFORE_BITS]],
 // CHECK: scf.condition
 // CHECK: } do {
 // CHECK: quantum.split
@@ -90,10 +90,10 @@ h q;
 // CHECK: quantum.Z
 // CHECK: quantum.merge
 // CHECK: %[[MEAS:.*]], %[[RESULT:.*]] = quantum.measure %[[IF]]#0
-// CHECK: %[[READ:.*]] = "qpu.to_bits"(%[[MEAS]])
+// CHECK: %[[READ:.*]] = qpu.to_bits %[[MEAS]]
 // CHECK: scf.yield %[[RESULT]], %[[READ]]
 // CHECK: quantum.H %[[LOOP]]#0
-// CHECK: "qpu.return"(%[[LOOP]]#1)
+// CHECK: qpu.return %[[LOOP]]#1
 // QILLR-LABEL: module {
 // QILLR: qillr.alloc : !qillr.qreg<3>
 // QILLR: qillr.H %{{.*}}[0]
@@ -176,7 +176,7 @@ while (false) bool local = true;
 // CHECK: } do {
 // CHECK: arith.constant true
 // CHECK: scf.yield
-// CHECK: "qpu.return"()
+// CHECK: qpu.return
 // QILLR-LABEL: module {
 
 // -----

@@ -13,7 +13,7 @@
 // CHECK: quantum.yield %[[PHASE]]
 // CHECK: quantum.return %[[CTRL]]#0, %[[CTRL]]#1
 
-// CHECK: "qpu.circuit"() <{function_type = () -> tensor<4xi1>, sym_name = "main"}>
+// CHECK: qpu.circuit @main() -> tensor<4xi1>
 // CHECK: %[[ALLOC:.*]] = quantum.alloc : !quantum.qubit<4>
 // CHECK: %[[RESET:.*]] = quantum.reset %[[ALLOC]]
 // CHECK: %[[LEFT:.*]]:2 = quantum.split %[[RESET]]
@@ -39,8 +39,8 @@
 // CHECK: %[[H3:.*]] = quantum.H %[[C5]]#0
 // CHECK: %[[MERGED:.*]] = quantum.merge %[[C3]]#1, %[[C4]]#1, %[[C5]]#1, %[[H3]]
 // CHECK: %[[MEASURE:.*]], %[[AFTER:.*]] = quantum.measure %[[MERGED]]
-// CHECK: %[[BITS:.*]] = "qpu.to_bits"(%[[MEASURE]]) : (!quantum.measurement<4>) -> tensor<4xi1>
+// CHECK: %[[BITS:.*]] = qpu.to_bits %[[MEASURE]] : !quantum.measurement<4> to tensor<4xi1>
 // CHECK: quantum.deallocate %[[AFTER]]
-// CHECK: "qpu.return"(%[[BITS]]) : (tensor<4xi1>) -> ()
+// CHECK: qpu.return %[[BITS]] : tensor<4xi1>
 // CHECK-LABEL: func.func @qasm_main() -> tensor<4xi1>
 // CHECK: qpu.execute @qft::@main

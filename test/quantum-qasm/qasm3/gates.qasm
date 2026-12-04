@@ -47,7 +47,7 @@ reset q;
 // CHECK: quantum.return %[[RX]]
 // CHECK: quantum.gate @identity(%[[ID:.*]]: !quantum.qubit<1>) -> !quantum.qubit<1>
 // CHECK-NEXT: quantum.return %[[ID]]
-// CHECK: "qpu.circuit"
+// CHECK: qpu.circuit
 // CHECK: %[[ALLOC:.*]] = quantum.alloc
 // CHECK: %[[FIRST:.*]] = quantum.call @outer(%[[ALLOC]], {{.*}})
 // CHECK: %[[SECOND:.*]] = quantum.call @outer(%[[FIRST]], {{.*}})
@@ -146,7 +146,7 @@ controlledPhase(0.5) q[0], q[1];
 // CHECK: quantum.yield %[[CALL]]
 // CHECK: quantum.return %[[CTRL]]#0, %[[CTRL]]#1
 // CHECK: quantum.gate @userPhase
-// CHECK: "qpu.circuit"
+// CHECK: qpu.circuit
 // CHECK: quantum.call @controlledPhase
 
 // -----
@@ -170,7 +170,7 @@ include "official/Inputs/cphase.qasm";
 // CHECK: %[[HALF2:.*]] = arith.divf %[[THETA]], %{{.*}} : f64
 // CHECK: %[[U2:.*]] = quantum.U3(%{{.*}}, %{{.*}}, %[[HALF2]]) %[[T1]]
 // CHECK: quantum.return %[[C1]], %[[U2]]
-// CHECK: "qpu.circuit"
+// CHECK: qpu.circuit
 // CHECK: quantum.call @cphase(%{{.*}}, %{{.*}}, %{{.*}})
 
 // -----
@@ -205,7 +205,7 @@ p(wide - small) q;
 // CHECK: %[[INTEGER_HALF:.*]] = arith.constant 2.000000e+00 : f64
 // CHECK: %[[MIXED:.*]] = arith.addf %[[THETA]], %[[INTEGER_HALF]] : f64
 // CHECK: quantum.P(%[[MIXED]]) %{{.*}}
-// CHECK: "qpu.circuit"
+// CHECK: qpu.circuit
 // CHECK: %[[FOLDED:.*]] = arith.constant -1.350000e+01 : f64
 // CHECK: quantum.call @arithmetic(%{{.*}}, %[[FOLDED]])
 // CHECK: %[[DIVIDED:.*]] = arith.constant 2.000000e+00 : f64

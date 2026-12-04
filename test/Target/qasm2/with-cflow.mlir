@@ -11,7 +11,7 @@ module {
 %r = "qillr.ralloc"() : () -> !qillr.rreg<1>
  // CHECK-NEXT: measure [[q]][0] -> [[c]][0];
 "qillr.measure"(%q, %r) <{inputIndex = [0], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [0]}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-// CHECK-NOT: "qpu.to_bits"
+// CHECK-NOT: qpu.to_bits
 %mt = "qpu.to_bits"(%r) : (!qillr.rreg<1>) -> tensor<1xi1>
 %cst = arith.constant dense<true> : tensor<1xi1>
 %cmp = arith.cmpi eq, %mt, %cst : tensor<1xi1>

@@ -6,7 +6,7 @@
 // order, returning the two measurement bits to the host.
 
 // CHECK-LABEL: qpu.module @rb
-// CHECK: "qpu.circuit"() <{function_type = () -> tensor<2xi1>, sym_name = "main"}>
+// CHECK: qpu.circuit @main() -> tensor<2xi1>
 // CHECK: %[[Q:.*]] = quantum.alloc : !quantum.qubit<2>
 // CHECK: %[[RESET:.*]] = quantum.reset %[[Q]] : !quantum.qubit<2> -> !quantum.qubit<2>
 // CHECK-NEXT: %[[SPLIT:.*]]:2 = quantum.split %[[RESET]] : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
@@ -23,9 +23,9 @@
 // CHECK-NEXT: %[[BARRIER4:.*]]:2 = quantum.barrier (%[[H2]], %[[BARRIER3]]#1)
 // CHECK-NEXT: %[[MERGED:.*]] = quantum.merge %[[BARRIER4]]#0, %[[BARRIER4]]#1
 // CHECK-NEXT: %[[MEAS:.*]], %[[MEASURED_Q:.*]] = quantum.measure %[[MERGED]] : (!quantum.qubit<2>) -> (!quantum.measurement<2>, !quantum.qubit<2>)
-// CHECK-NEXT: %[[BITS:.*]] = "qpu.to_bits"(%[[MEAS]]) : (!quantum.measurement<2>) -> tensor<2xi1>
+// CHECK-NEXT: %[[BITS:.*]] = qpu.to_bits %[[MEAS]] : !quantum.measurement<2> to tensor<2xi1>
 // CHECK-NEXT: quantum.deallocate %[[MEASURED_Q]] : !quantum.qubit<2>
-// CHECK-NEXT: "qpu.return"(%[[BITS]]) : (tensor<2xi1>) -> ()
+// CHECK-NEXT: qpu.return %[[BITS]] : tensor<2xi1>
 
 // CHECK-LABEL: func.func @qasm_main() -> tensor<2xi1>
 // CHECK-NEXT: %[[OUT:.*]] = tensor.empty() : tensor<2xi1>

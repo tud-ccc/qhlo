@@ -32,7 +32,7 @@ reset q[size];
 // CHECK: quantum.return
 // CHECK: quantum.gate @shadow
 // CHECK: quantum.Rx
-// CHECK: "qpu.circuit"() <{function_type = () -> ()
+// CHECK: qpu.circuit @main()
 // CHECK: arith.constant 2.000000e+00 : f64
 // CHECK: arith.constant 3 : i32
 // CHECK: arith.constant 4 : i32
@@ -67,7 +67,7 @@ include "Inputs/includes/builtin-constants.inc";
 // CHECK: quantum.Rx(%[[PARAM]]) %{{.*}}
 // CHECK: %[[CAPTURED:.*]] = arith.constant [[PI:3\.14159[0-9]*]] : f64
 // CHECK: quantum.Rz(%[[CAPTURED]]) %{{.*}}
-// CHECK: "qpu.circuit"
+// CHECK: qpu.circuit
 // CHECK: arith.constant [[PI]] : f64
 // CHECK: arith.constant [[PI]] : f64
 // CHECK: arith.constant [[TAU:6\.28318[0-9]*]] : f64
@@ -115,7 +115,7 @@ rx(rotation) q;
 // CHECK: %[[CAPTURED:.*]] = arith.constant 2.500000e-01 : f64
 // CHECK: quantum.Rz(%[[CAPTURED]]) %{{.*}}
 // Local classical registers do not become circuit outputs.
-// CHECK: "qpu.circuit"() <{function_type = () -> ()
+// CHECK: qpu.circuit @main()
 // CHECK: %[[OUTER:.*]] = arith.constant 1.000000e+00 : f64
 // CHECK: %[[INNER:.*]] = arith.constant 2.000000e+00 : f64
 // CHECK: quantum.call @rotate(%{{.*}}, %[[INNER]])
@@ -168,7 +168,7 @@ cp(pi / 8) q[0], q[1];
 // CHECK: quantum.gate @foldedPhase
 // CHECK: %[[GATE_PHASE:.*]] = arith.constant 1.5707963267948966 : f64
 // CHECK: quantum.Rz(%[[GATE_PHASE]]) %{{.*}}
-// CHECK: "qpu.circuit"
+// CHECK: qpu.circuit
 // CHECK: arith.constant 3.500000e+00 : f64
 // CHECK: arith.constant 3.500000e+00 : f64
 // CHECK: arith.constant 1.200000e+01 : f64

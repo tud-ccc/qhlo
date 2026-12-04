@@ -5,10 +5,10 @@
 // Based on Feynman loop-simple, loop-h and loop-null. Only outer phases merge.
 module {
 qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "loop_preserves_control_phase"
+// CHECK-LABEL: qpu.circuit @loop_preserves_control_phase
 "qpu.circuit"() <{function_type = (i64, f64, f64, f64) -> (), sym_name = "loop_preserves_control_phase"}> ({
 ^bb0(%limit: i64, %alpha: f64, %beta: f64, %gamma: f64):
-  // CHECK: ^bb0(%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64, %[[GAMMA:.*]]: f64):
+  // CHECK-SAME: (%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64, %[[GAMMA:.*]]: f64)
   // CHECK: %[[A:.*]] = quantum.alloc
   %a = "quantum.alloc"() : () -> !quantum.qubit<1>
   %b = "quantum.alloc"() : () -> !quantum.qubit<1>
@@ -54,10 +54,10 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
 // Based on Feynman loop-swap. SWAP preserves XOR parity but changes individual wire parity.
 module {
 qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "loop_swap_preserves_xor_phase"
+// CHECK-LABEL: qpu.circuit @loop_swap_preserves_xor_phase
 "qpu.circuit"() <{function_type = (i64, f64, f64) -> (), sym_name = "loop_swap_preserves_xor_phase"}> ({
 ^bb0(%limit: i64, %alpha: f64, %beta: f64):
-  // CHECK: ^bb0(%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
+  // CHECK-SAME: (%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64)
   // CHECK: %[[A:.*]] = quantum.alloc
   %a = "quantum.alloc"() : () -> !quantum.qubit<1>
   // CHECK-NEXT: %[[B:.*]] = quantum.alloc
@@ -105,10 +105,10 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
 // Based on Feynman loop-swap. SWAP preserves XOR parity but changes individual wire parity.
 module {
 qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "loop_swap_changes_wire_phase"
+// CHECK-LABEL: qpu.circuit @loop_swap_changes_wire_phase
 "qpu.circuit"() <{function_type = (i64, f64, f64) -> (), sym_name = "loop_swap_changes_wire_phase"}> ({
 ^bb0(%limit: i64, %alpha: f64, %beta: f64):
-  // CHECK: ^bb0(%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
+  // CHECK-SAME: (%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64)
   // CHECK: %[[A:.*]] = quantum.alloc
   %a = "quantum.alloc"() : () -> !quantum.qubit<1>
   // CHECK-NEXT: %[[B:.*]] = quantum.alloc

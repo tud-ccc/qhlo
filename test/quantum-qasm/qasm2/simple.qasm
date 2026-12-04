@@ -20,7 +20,7 @@ sxdg q[0];
 // CHECK-NEXT:             %[[VAL_3:.*]] = quantum.S %[[VAL_2]] : !quantum.qubit<1>
 // CHECK-NEXT:             quantum.return %[[VAL_3]] : !quantum.qubit<1>
 // CHECK-NEXT:           }
-// CHECK-NEXT:           "qpu.circuit"() <{function_type = () -> (), sym_name = "main"}> ({
+// CHECK-NEXT:           qpu.circuit @main() {
 // CHECK-NEXT:             %[[VAL_4:.*]] = quantum.alloc : !quantum.qubit<2>
 // CHECK-NEXT:             %[[VAL_5:.*]]:2 = quantum.split %[[VAL_4]] : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
 // CHECK-NEXT:             %[[CONSTANT_0:.*]] = arith.constant 3.1415926535897931 : f64
@@ -33,8 +33,8 @@ sxdg q[0];
 // CHECK-NEXT:             %[[VAL_9:.*]] = quantum.call @sxdg(%[[VAL_7]]) : (!quantum.qubit<1>) -> !quantum.qubit<1>
 // CHECK-DAG:             quantum.deallocate %[[VAL_9]] : !quantum.qubit<1>
 // CHECK-DAG:             quantum.deallocate %[[VAL_8]] : !quantum.qubit<1>
-// CHECK-NEXT:             "qpu.return"() : () -> ()
-// CHECK-NEXT:           }) : () -> ()
+// CHECK-NEXT:             qpu.return
+// CHECK-NEXT:           }
 // CHECK-NEXT:         }
 // CHECK-NEXT:         func.func @qasm_main() {
 // CHECK-NEXT:           qpu.execute @simple::@main ins () outs ()

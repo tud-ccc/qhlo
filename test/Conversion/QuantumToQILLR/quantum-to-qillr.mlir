@@ -8,7 +8,7 @@ func.func @return_single_qubit() -> tensor<1xi1> {
     // CHECK-DAG: %[[R:.+]] = qillr.ralloc : !qillr.rreg<1>
     %c = "arith.constant"() <{value = dense<false> : tensor<1xi1>}> : () -> tensor<1xi1>
     // CHECK-DAG: qillr.measure %[[Q]][0], %[[R]][0] : !qillr.qreg<1>, !qillr.rreg<1>
-    // CHECK-DAG: %[[MT:.+]] = "qpu.to_bits"(%[[R]]) : (!qillr.rreg<1>) -> tensor<1xi1>
+    // CHECK-DAG: %[[MT:.+]] = qpu.to_bits %[[R]] : !qillr.rreg<1> to tensor<1xi1>
     %m, %q_m = "quantum.measure" (%q) : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
     %mt = "qpu.to_bits"(%m) : (!quantum.measurement<1>) -> (tensor<1xi1>)
     %cnew = "tensor.insert_slice"(%mt, %c) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (tensor<1xi1>, tensor<1xi1>) -> tensor<1xi1>
@@ -28,7 +28,7 @@ func.func @return_single_measurement_result() -> (tensor<1xi1>) {
     // CHECK-DAG: %[[R:.+]] = qillr.ralloc : !qillr.rreg<1>
     %c = "arith.constant"() <{value = dense<false> : tensor<1xi1>}> : () -> tensor<1xi1>
     // CHECK-DAG: qillr.measure %[[Q]][0], %[[R]][0] : !qillr.qreg<1>, !qillr.rreg<1>
-    // CHECK-DAG: %[[MT:.+]] = "qpu.to_bits"(%[[R]]) : (!qillr.rreg<1>) -> tensor<1xi1>
+    // CHECK-DAG: %[[MT:.+]] = qpu.to_bits %[[R]] : !qillr.rreg<1> to tensor<1xi1>
     %m, %q_m = "quantum.measure" (%q) : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
     %mt = "qpu.to_bits"(%m) : (!quantum.measurement<1>) -> (tensor<1xi1>)
     %cnew = "tensor.insert_slice"(%mt, %c) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (tensor<1xi1>, tensor<1xi1>) -> tensor<1xi1>

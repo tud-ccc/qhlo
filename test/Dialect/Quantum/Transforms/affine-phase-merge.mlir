@@ -3,9 +3,9 @@
 // Native diagonals stay native while the register-wide Rz gates merge.
 module {
   qpu.module @test {
-    // CHECK-LABEL: sym_name = "native_gates"
+    // CHECK-LABEL: qpu.circuit @native_gates
     "qpu.circuit"() <{sym_name = "native_gates", function_type = (!quantum.qubit<2>, f64) -> (!quantum.qubit<2>)}> ({
-      // CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64):
+      // CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64)
     ^bb0(%q: !quantum.qubit<2>, %theta: f64):
       // CHECK: %[[SUM:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
       // CHECK-NEXT: %[[RZ:.*]] = quantum.Rz(%[[SUM]]) %[[Q]]
@@ -18,7 +18,7 @@ module {
       %s = "quantum.S"(%td) : (!quantum.qubit<2>) -> !quantum.qubit<2>
       // CHECK-NOT: quantum.Rz
       %r1 = "quantum.Rz"(%s, %theta) : (!quantum.qubit<2>, f64) -> !quantum.qubit<2>
-      // CHECK: "qpu.return"(%[[S]])
+      // CHECK: qpu.return %[[S]]
       "qpu.return"(%r1) : (!quantum.qubit<2>) -> ()
     }) : () -> ()
   }
@@ -29,9 +29,9 @@ module {
 // Three CNOTs exchange the wires; the rotations still have the same predicate.
 module {
   qpu.module @test {
-    // CHECK-LABEL: sym_name = "three_cnot_exchange"
+    // CHECK-LABEL: qpu.circuit @three_cnot_exchange
     "qpu.circuit"() <{sym_name = "three_cnot_exchange", function_type = (!quantum.qubit<1>, !quantum.qubit<1>, f64) -> (!quantum.qubit<1>, !quantum.qubit<1>)}> ({
-      // CHECK: ^bb0(%{{.*}}: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>, %[[ANGLE:.*]]: f64):
+      // CHECK-SAME: (%{{.*}}: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>, %[[ANGLE:.*]]: f64)
     ^bb0(%a: !quantum.qubit<1>, %b: !quantum.qubit<1>, %theta: f64):
       // CHECK: %[[TOTAL:.*]] = arith.addf %[[ANGLE]], %[[ANGLE]] : f64
       // CHECK-NEXT: %{{.*}} = quantum.Rz(%[[TOTAL]]) %[[B]]
@@ -41,7 +41,7 @@ module {
       %a3, %b3 = "quantum.CNOT"(%a2, %b2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
       // CHECK-NOT: quantum.Rz
       %after = "quantum.Rz"(%a3, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-      // CHECK: "qpu.return"
+      // CHECK: qpu.return
       "qpu.return"(%after, %b3) : (!quantum.qubit<1>, !quantum.qubit<1>) -> ()
     }) : () -> ()
   }
@@ -52,9 +52,9 @@ module {
 // A late angle cannot move to the first rotation, but later rotations can merge.
 module {
   qpu.module @test {
-    // CHECK-LABEL: sym_name = "late_angle"
+    // CHECK-LABEL: qpu.circuit @late_angle
     "qpu.circuit"() <{sym_name = "late_angle", function_type = (!quantum.qubit<1>, f64, f64) -> (!quantum.qubit<1>)}> ({
-      // CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<1>, %[[A:.*]]: f64, %[[B:.*]]: f64):
+      // CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<1>, %[[A:.*]]: f64, %[[B:.*]]: f64)
     ^bb0(%q: !quantum.qubit<1>, %alpha: f64, %beta: f64):
       // CHECK: %[[FIRST:.*]] = quantum.Rz(%[[A]]) %[[Q]]
       %r0 = "quantum.Rz"(%q, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
@@ -65,7 +65,7 @@ module {
       %r1 = "quantum.Rz"(%r0, %late) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       %r2 = "quantum.Rz"(%r1, %late) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       // CHECK-NOT: quantum.Rz
-      // CHECK: "qpu.return"(%[[LAST]])
+      // CHECK: qpu.return %[[LAST]]
       "qpu.return"(%r2) : (!quantum.qubit<1>) -> ()
     }) : () -> ()
   }
@@ -76,10 +76,10 @@ module {
 // Equality of one lane does not permit merging a whole-register rotation.
 module {
   qpu.module @test {
-    // CHECK-LABEL: sym_name = "partial_register_match"
+    // CHECK-LABEL: qpu.circuit @partial_register_match
     // CHECK-COUNT-2: quantum.Rz
     // CHECK-NOT: quantum.Rz
-    // CHECK: "qpu.return"
+    // CHECK: qpu.return
     "qpu.circuit"() <{sym_name = "partial_register_match", function_type = (!quantum.qubit<2>, f64) -> (!quantum.qubit<2>)}> ({
     ^bb0(%q: !quantum.qubit<2>, %theta: f64):
       %r0 = "quantum.Rz"(%q, %theta) : (!quantum.qubit<2>, f64) -> !quantum.qubit<2>
@@ -97,10 +97,10 @@ module {
 // A complement and a fresh H output both change the phase predicate.
 module {
   qpu.module @test {
-    // CHECK-LABEL: sym_name = "predicate_changes"
+    // CHECK-LABEL: qpu.circuit @predicate_changes
     // CHECK-COUNT-3: quantum.Rz
     // CHECK-NOT: quantum.Rz
-    // CHECK: "qpu.return"
+    // CHECK: qpu.return
     "qpu.circuit"() <{sym_name = "predicate_changes", function_type = (!quantum.qubit<1>, f64) -> (!quantum.qubit<1>)}> ({
     ^bb0(%q: !quantum.qubit<1>, %theta: f64):
       %r0 = "quantum.Rz"(%q, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
@@ -118,9 +118,9 @@ module {
 // Recomputing a parity permits merging rotations separated by CNOTs.
 module {
   qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
-    // CHECK-LABEL: sym_name = "simple_rz_cancelling"
+    // CHECK-LABEL: qpu.circuit @simple_rz_cancelling
     "qpu.circuit"() <{function_type = (f64, f64, f64, f64) -> (), sym_name = "simple_rz_cancelling"}>({
-      // CHECK: ^bb0(%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}, %[[T3:.+]]: {{.*}}, %[[T4:.+]]: {{.*}}):
+      // CHECK-SAME: (%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}, %[[T3:.+]]: {{.*}}, %[[T4:.+]]: {{.*}})
     ^bb0(%theta1: f64, %theta2: f64, %theta3: f64, %theta4: f64):
       // CHECK: %[[X0:.+]] = quantum.alloc : !quantum.qubit<1>
       %x0 = "quantum.alloc"() : () -> (!quantum.qubit<1>)
@@ -155,9 +155,9 @@ module {
 // H on an unrelated wire does not destroy a reusable parity.
 module {
   qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
-    // CHECK-LABEL: sym_name = "rz_with_h_cancelling"
+    // CHECK-LABEL: qpu.circuit @rz_with_h_cancelling
     "qpu.circuit"() <{function_type = (f64, f64, f64, f64) -> (), sym_name = "rz_with_h_cancelling"}>({
-      // CHECK: ^bb0(%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}, %[[T3:.+]]: {{.*}}, %[[T4:.+]]: {{.*}}):
+      // CHECK-SAME: (%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}, %[[T3:.+]]: {{.*}}, %[[T4:.+]]: {{.*}})
     ^bb0(%theta1: f64, %theta2: f64, %theta3: f64, %theta4: f64):
       // CHECK: %[[X0:.+]] = quantum.alloc : !quantum.qubit<1>
       %x0 = "quantum.alloc"() : () -> !quantum.qubit<1>
@@ -221,9 +221,9 @@ module {
 // The same parity can move between different physical wires.
 module {
   qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
-    // CHECK-LABEL: sym_name = "rz_diff_wires_cancelling"
+    // CHECK-LABEL: qpu.circuit @rz_diff_wires_cancelling
     "qpu.circuit"() <{function_type = (f64, f64) -> (), sym_name = "rz_diff_wires_cancelling"}>({
-      // CHECK: ^bb0(%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}):
+      // CHECK-SAME: (%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}})
     ^bb0(%theta1: f64, %theta2: f64):
 
       // CHECK: %[[X0:.+]] = quantum.alloc : !quantum.qubit<1>
@@ -265,9 +265,9 @@ module {
 // Rotations merge on each side of H, but never across it.
 module {
   qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
-    // CHECK-LABEL: sym_name = "merge_rz_diff_h"
+    // CHECK-LABEL: qpu.circuit @merge_rz_diff_h
     "qpu.circuit"() <{function_type = (f64, f64, f64, f64) -> (), sym_name = "merge_rz_diff_h"}>({
-      // CHECK: ^bb0(%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}, %[[T3:.+]]: {{.*}}, %[[T4:.+]]: {{.*}}):
+      // CHECK-SAME: (%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}, %[[T3:.+]]: {{.*}}, %[[T4:.+]]: {{.*}})
     ^bb0(%theta1: f64, %theta2: f64, %theta3: f64, %theta4: f64):
 
       // CHECK: %[[X0:.+]] = quantum.alloc : !quantum.qubit<1>
@@ -299,9 +299,9 @@ module {
 // Native SWAP preserves the exchanged affine predicates.
 module {
   qpu.module @test [#qpu.target<qubits = 3, coupling = [[0, 1], [1, 2]]>] {
-    // CHECK-LABEL: sym_name = "swap_rz"
+    // CHECK-LABEL: qpu.circuit @swap_rz
     "qpu.circuit"() <{function_type = (f64, f64) -> (), sym_name = "swap_rz"}>({
-      // CHECK: ^bb0(%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}}):
+      // CHECK-SAME: (%[[T1:.+]]: {{.*}}, %[[T2:.+]]: {{.*}})
     ^bb0(%theta1: f64, %theta2: f64):
       // CHECK: %[[X0:.+]] = quantum.alloc : !quantum.qubit<1>
       %x0 = "quantum.alloc"() : () -> !quantum.qubit<1>

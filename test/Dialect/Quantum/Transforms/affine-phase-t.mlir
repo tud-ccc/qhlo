@@ -2,22 +2,22 @@
 // RUN: quantum-opt --quantum-affine-phase-merge='target=rz' --quantum-verify-linearity --split-input-file %s | FileCheck %s --check-prefix=RZ
 
 // Each mode optimizes its own family, preserving complete register gates.
-// CHECK-LABEL: sym_name = "mixed_family"
-// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64):
+// CHECK-LABEL: qpu.circuit @mixed_family
+// CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64)
 // CHECK-NEXT: %[[A:.*]] = quantum.Rz(%[[THETA]]) %[[Q]]
 // CHECK-NEXT: %[[B:.*]] = quantum.Rz(%[[THETA]]) %[[A]]
 // CHECK-NEXT: %[[LANES:.*]]:2 = quantum.split %[[B]]
 // CHECK-NEXT: %[[MERGED:.*]] = quantum.merge %[[LANES]]#0, %[[LANES]]#1
-// CHECK-NEXT: "qpu.return"(%[[MERGED]])
-// RZ-LABEL: sym_name = "mixed_family"
-// RZ: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64):
+// CHECK-NEXT: qpu.return %[[MERGED]]
+// RZ-LABEL: qpu.circuit @mixed_family
+// RZ-SAME: (%[[Q:.*]]: !quantum.qubit<2>, %[[THETA:.*]]: f64)
 // RZ-NEXT: %[[T:.*]] = quantum.T %[[Q]]
 // RZ-NEXT: %[[SUM:.*]] = arith.addf %[[THETA]], %[[THETA]] : f64
 // RZ-NEXT: %[[R:.*]] = quantum.Rz(%[[SUM]]) %[[T]]
 // RZ-NEXT: %[[LANES:.*]]:2 = quantum.split %[[R]]
 // RZ-NEXT: %[[MERGED:.*]] = quantum.merge %[[LANES]]#0, %[[LANES]]#1
 // RZ-NEXT: %[[TDG:.*]] = quantum.Tdg %[[MERGED]]
-// RZ-NEXT: "qpu.return"(%[[TDG]])
+// RZ-NEXT: qpu.return %[[TDG]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "mixed_family", function_type = (!quantum.qubit<2>, f64) -> (!quantum.qubit<2>)}> ({
@@ -36,11 +36,11 @@ module {
 // -----
 
 // Equal pairs become the corresponding Clifford phase gate.
-// CHECK-LABEL: sym_name = "clifford_pairs"
-// CHECK: ^bb0(%[[A:.*]]: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>):
+// CHECK-LABEL: qpu.circuit @clifford_pairs
+// CHECK-SAME: (%[[A:.*]]: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>)
 // CHECK-NEXT: %[[S:.*]] = quantum.S %[[A]]
 // CHECK-NEXT: %[[SDG:.*]] = quantum.Sdg %[[B]]
-// CHECK-NEXT: "qpu.return"(%[[S]], %[[SDG]])
+// CHECK-NEXT: qpu.return %[[S]], %[[SDG]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "clifford_pairs", function_type = (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)}> ({
@@ -57,8 +57,8 @@ module {
 // -----
 
 // Both arms preserve the control predicate of the two outer gates.
-// CHECK-LABEL: sym_name = "conditional_t"
-// CHECK: ^bb0(%[[COND:.*]]: i1, %[[A:.*]]: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>):
+// CHECK-LABEL: qpu.circuit @conditional_t
+// CHECK-SAME: (%[[COND:.*]]: i1, %[[A:.*]]: !quantum.qubit<1>, %[[B:.*]]: !quantum.qubit<1>)
 // CHECK-NEXT: %[[S:.*]] = quantum.S %[[A]]
 // CHECK-NEXT: %[[OUT:.*]]:2 = scf.if %[[COND]] -> (!quantum.qubit<1>, !quantum.qubit<1>) {
 // CHECK-NEXT: %[[C:.*]], %[[T:.*]] = quantum.CNOT %[[S]], %[[B]]
@@ -66,7 +66,7 @@ module {
 // CHECK-NEXT: } else {
 // CHECK-NEXT: scf.yield %[[S]], %[[B]]
 // CHECK-NEXT: }
-// CHECK-NEXT: "qpu.return"(%[[OUT]]#0, %[[OUT]]#1)
+// CHECK-NEXT: qpu.return %[[OUT]]#0, %[[OUT]]#1
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "conditional_t", function_type = (i1, !quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)}> ({
@@ -87,7 +87,7 @@ module {
 // -----
 
 // Gates in exclusive arms cannot cancel one another.
-// CHECK-LABEL: sym_name = "exclusive_phases"
+// CHECK-LABEL: qpu.circuit @exclusive_phases
 // CHECK: scf.if
 // CHECK-NEXT: %[[T:.*]] = quantum.T
 // CHECK-NEXT: scf.yield %[[T]]
@@ -95,7 +95,7 @@ module {
 // CHECK-NEXT: %[[TDG:.*]] = quantum.Tdg
 // CHECK-NEXT: scf.yield %[[TDG]]
 // CHECK-NEXT: }
-// CHECK-NEXT: "qpu.return"
+// CHECK-NEXT: qpu.return
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "exclusive_phases", function_type = (i1, !quantum.qubit<1>) -> (!quantum.qubit<1>)}> ({
@@ -115,11 +115,11 @@ module {
 // -----
 
 // Complemented predicates have different scalar phase conventions.
-// CHECK-LABEL: sym_name = "complemented_phase"
+// CHECK-LABEL: qpu.circuit @complemented_phase
 // CHECK: %[[T:.*]] = quantum.T
 // CHECK-NEXT: %[[X:.*]] = quantum.X %[[T]]
 // CHECK-NEXT: %[[TDG:.*]] = quantum.Tdg %[[X]]
-// CHECK-NEXT: "qpu.return"(%[[TDG]])
+// CHECK-NEXT: qpu.return %[[TDG]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "complemented_phase", function_type = (!quantum.qubit<1>) -> (!quantum.qubit<1>)}> ({

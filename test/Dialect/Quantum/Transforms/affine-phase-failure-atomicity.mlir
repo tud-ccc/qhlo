@@ -3,12 +3,12 @@
 // A rejected circuit must be diagnosed before any earlier rotations merge.
 // CHECK: affine phase analysis failed: quantum primitive or effect is outside the eligible set
 // CHECK: IR Dump After AffinePhaseMerge Failed
-// CHECK: sym_name = "failure_atomicity"
-// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[A:.*]]: f64, %[[B:.*]]: f64):
+// CHECK: qpu.circuit @failure_atomicity
+// CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>, %[[A:.*]]: f64, %[[B:.*]]: f64)
 // CHECK-NEXT: %[[FIRST:.*]] = quantum.Rz(%[[A]]) %[[Q]]
 // CHECK-NEXT: %[[SECOND:.*]] = quantum.Rz(%[[B]]) %[[FIRST]]
 // CHECK-NEXT: %[[Z:.*]] = quantum.Z %[[SECOND]]
-// CHECK-NEXT: "qpu.return"(%[[Z]])
+// CHECK-NEXT: qpu.return %[[Z]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "failure_atomicity", function_type = (!quantum.qubit<2>, f64, f64) -> !quantum.qubit<2>}> ({

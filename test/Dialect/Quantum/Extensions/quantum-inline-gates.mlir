@@ -31,7 +31,7 @@ module {
         "quantum.return"(%q1) : (!quantum.qubit<1>) -> ()
     }) : () -> ()
 
-    // CHECK: "qpu.circuit"() {{.*}} sym_name = "test_circuit"}
+    // CHECK: qpu.circuit @test_circuit()
     "qpu.circuit"() <{function_type = () -> (), sym_name = "test_circuit"}>({
       // CHECK-NEXT: %[[Q:.+]] = quantum.alloc : !quantum.qubit<1>
       %q = "quantum.alloc"() : () -> (!quantum.qubit<1>)

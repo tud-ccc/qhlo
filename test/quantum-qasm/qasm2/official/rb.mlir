@@ -6,7 +6,7 @@
 
 // CHECK-LABEL: module {
 // CHECK-NEXT:         qpu.module @rb {
-// CHECK-NEXT:           "qpu.circuit"() <{function_type = () -> tensor<2xi1>, sym_name = "main"}> ({
+// CHECK-NEXT:           qpu.circuit @main() -> tensor<2xi1> {
 // CHECK-NEXT:             %[[VAL_0:.*]] = quantum.alloc : !quantum.qubit<2>
 // CHECK-NEXT:             %[[VAL_1:.*]]:2 = quantum.split %[[VAL_0]] : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
 // CHECK-NEXT:             %[[VAL_2:.*]] = quantum.H %[[VAL_1]]#0 : !quantum.qubit<1>
@@ -22,15 +22,15 @@
 // CHECK-NEXT:             %[[VAL_14:.*]]:2 = quantum.barrier (%[[VAL_13]], %[[VAL_10]]#1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
 // CHECK-NEXT:             %[[CONSTANT_0:.*]] = arith.constant dense<false> : tensor<2xi1>
 // CHECK-NEXT:             %[[VAL_15:.*]], %[[VAL_16:.*]] = quantum.measure %[[VAL_14]]#0 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_17:.*]] = "qpu.to_bits"(%[[VAL_15]]) : (!quantum.measurement<1>) -> tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_17:.*]] = qpu.to_bits %[[VAL_15]] : !quantum.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_0:.*]] = tensor.insert_slice %[[VAL_17]] into %[[CONSTANT_0]][0] [1] [1] : tensor<1xi1> into tensor<2xi1>
 // CHECK-NEXT:             %[[VAL_18:.*]], %[[VAL_19:.*]] = quantum.measure %[[VAL_14]]#1 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_20:.*]] = "qpu.to_bits"(%[[VAL_18]]) : (!quantum.measurement<1>) -> tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_20:.*]] = qpu.to_bits %[[VAL_18]] : !quantum.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_1:.*]] = tensor.insert_slice %[[VAL_20]] into %[[INSERT_SLICE_0]][1] [1] [1] : tensor<1xi1> into tensor<2xi1>
 // CHECK-DAG:             quantum.deallocate %[[VAL_16]] : !quantum.qubit<1>
 // CHECK-DAG:             quantum.deallocate %[[VAL_19]] : !quantum.qubit<1>
-// CHECK-NEXT:             "qpu.return"(%[[INSERT_SLICE_1]]) : (tensor<2xi1>) -> ()
-// CHECK-NEXT:           }) : () -> ()
+// CHECK-NEXT:             qpu.return %[[INSERT_SLICE_1]] : tensor<2xi1>
+// CHECK-NEXT:           }
 // CHECK-NEXT:         }
 // CHECK-NEXT:         func.func @qasm_main() -> tensor<2xi1> {
 // CHECK-NEXT:           %[[EMPTY_0:.*]] = tensor.empty() : tensor<2xi1>

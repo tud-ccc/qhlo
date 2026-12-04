@@ -38,7 +38,7 @@ include 'Inputs/includes/reset.inc';
 // IR: quantum.gate @nested
 // IR: arith.constant 2.500000e-01 : f64
 // IR: quantum.call @imported
-// IR: "qpu.circuit"
+// IR: qpu.circuit
 // IR: arith.constant 1.000000e+00 : f64
 // IR: !quantum.qubit<3>
 // IR: %[[THETA:.*]] = arith.constant 2.500000e+00 : f64

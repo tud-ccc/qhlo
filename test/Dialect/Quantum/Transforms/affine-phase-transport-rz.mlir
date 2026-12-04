@@ -2,8 +2,8 @@
 
 // Check phase transport and exact native phase identities.
 
-// CHECK-LABEL: sym_name = "wire_exchange"
-// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[A:.*]]: f64, %[[B:.*]]: f64):
+// CHECK-LABEL: qpu.circuit @wire_exchange
+// CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>, %[[A:.*]]: f64, %[[B:.*]]: f64)
 // CHECK-NEXT: %[[LANES:.*]]:2 = quantum.split %[[Q]]
 // CHECK-NEXT: %[[H:.*]] = quantum.H %[[LANES]]#0
 // CHECK-NEXT: %[[SUM:.*]] = arith.addf %[[A]], %[[B]]
@@ -12,7 +12,7 @@
 // CHECK-NEXT: %[[C1:.*]], %[[T1:.*]] = quantum.CNOT %[[T0]], %[[C0]]
 // CHECK-NEXT: %[[C2:.*]], %[[T2:.*]] = quantum.CNOT %[[T1]], %[[C1]]
 // CHECK-NEXT: %[[MERGE:.*]] = quantum.merge %[[C2]], %[[T2]]
-// CHECK-NEXT: "qpu.return"(%[[MERGE]])
+// CHECK-NEXT: qpu.return %[[MERGE]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "wire_exchange", function_type = (!quantum.qubit<2>, f64, f64) -> !quantum.qubit<2>}> ({
@@ -34,8 +34,8 @@ module {
 
 // -----
 
-// CHECK-LABEL: sym_name = "nested_transport"
-// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>, %[[A:.*]]: f64, %[[B:.*]]: f64):
+// CHECK-LABEL: qpu.circuit @nested_transport
+// CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>, %[[A:.*]]: f64, %[[B:.*]]: f64)
 // CHECK-NEXT: %[[LANES:.*]]:2 = quantum.split %[[Q]]
 // CHECK-NEXT: %[[COND:.*]] = arith.cmpf ogt, %[[A]], %[[B]]
 // CHECK-NEXT: %[[SUM:.*]] = arith.addf %[[A]], %[[B]]
@@ -51,7 +51,7 @@ module {
 // CHECK-NEXT: %[[EC:.*]], %[[ET:.*]] = quantum.CNOT %[[RZ]], %[[LANES]]#1
 // CHECK-NEXT: scf.yield %[[EC]], %[[ET]]
 // CHECK: %[[MERGE:.*]] = quantum.merge %[[OUT]]#0, %[[OUT]]#1
-// CHECK-NEXT: "qpu.return"(%[[MERGE]])
+// CHECK-NEXT: qpu.return %[[MERGE]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "nested_transport", function_type = (!quantum.qubit<2>, f64, f64) -> !quantum.qubit<2>}> ({

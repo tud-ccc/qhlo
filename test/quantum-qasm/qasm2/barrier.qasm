@@ -17,7 +17,7 @@ U(0, 0, 0) s;
 // Check the complete operation sequence and SSA wiring.
 // CHECK-LABEL: module {
 // CHECK-NEXT:         qpu.module @barrier {
-// CHECK-NEXT:           "qpu.circuit"() <{function_type = () -> (), sym_name = "main"}> ({
+// CHECK-NEXT:           qpu.circuit @main() {
 // CHECK-NEXT:             %[[VAL_0:.*]] = quantum.alloc : !quantum.qubit<2>
 // CHECK-NEXT:             %[[VAL_1:.*]] = quantum.alloc : !quantum.qubit<1>
 // CHECK-NEXT:             %[[VAL_2:.*]]:2 = quantum.split %[[VAL_0]] : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
@@ -41,8 +41,8 @@ U(0, 0, 0) s;
 // CHECK-DAG:             quantum.deallocate %[[VAL_5]]#1 : !quantum.qubit<1>
 // CHECK-DAG:             quantum.deallocate %[[VAL_6]] : !quantum.qubit<1>
 // CHECK-DAG:             quantum.deallocate %[[VAL_5]]#0 : !quantum.qubit<1>
-// CHECK-NEXT:             "qpu.return"() : () -> ()
-// CHECK-NEXT:           }) : () -> ()
+// CHECK-NEXT:             qpu.return
+// CHECK-NEXT:           }
 // CHECK-NEXT:         }
 // CHECK-NEXT:         func.func @qasm_main() {
 // CHECK-NEXT:           qpu.execute @barrier::@main ins () outs ()

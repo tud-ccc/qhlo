@@ -12,7 +12,7 @@
 // CHECK-NEXT:           quantum.gate @post(%[[POST_ARG:.*]]: !quantum.qubit<1>) -> !quantum.qubit<1> {
 // CHECK-NEXT:             quantum.return %[[POST_ARG]] : !quantum.qubit<1>
 // CHECK-NEXT:           }
-// CHECK-NEXT:           "qpu.circuit"() <{function_type = () -> tensor<1xi1>, sym_name = "main"}> ({
+// CHECK-NEXT:           qpu.circuit @main() -> tensor<1xi1> {
 // CHECK-NEXT:             %[[Q:.*]] = quantum.alloc : !quantum.qubit<1>
 // CHECK-NEXT:             %[[PRE:.*]] = quantum.call @pre(%[[Q]]) : (!quantum.qubit<1>) -> !quantum.qubit<1>
 // CHECK-NEXT:             %[[BARRIER1:.*]] = quantum.barrier (%[[PRE]]) : (!quantum.qubit<1>) -> !quantum.qubit<1>
@@ -21,11 +21,11 @@
 // CHECK-NEXT:             %[[POST:.*]] = quantum.call @post(%[[BARRIER2]]) : (!quantum.qubit<1>) -> !quantum.qubit<1>
 // CHECK-NEXT:             %[[CONSTANT_0:.*]] = arith.constant dense<false> : tensor<1xi1>
 // CHECK-NEXT:             %[[MEASUREMENT:.*]], %[[MEASURED_Q:.*]] = quantum.measure %[[POST]] : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[BITS:.*]] = "qpu.to_bits"(%[[MEASUREMENT]]) : (!quantum.measurement<1>) -> tensor<1xi1>
+// CHECK-NEXT:             %[[BITS:.*]] = qpu.to_bits %[[MEASUREMENT]] : !quantum.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_0:.*]] = tensor.insert_slice %[[BITS]] into %[[CONSTANT_0]][0] [1] [1] : tensor<1xi1> into tensor<1xi1>
 // CHECK-DAG:             quantum.deallocate %[[MEASURED_Q]] : !quantum.qubit<1>
-// CHECK-NEXT:             "qpu.return"(%[[INSERT_SLICE_0]]) : (tensor<1xi1>) -> ()
-// CHECK-NEXT:           }) : () -> ()
+// CHECK-NEXT:             qpu.return %[[INSERT_SLICE_0]] : tensor<1xi1>
+// CHECK-NEXT:           }
 // CHECK-NEXT:         }
 // CHECK-NEXT:         func.func @qasm_main() -> tensor<1xi1> {
 // CHECK-NEXT:           %[[EMPTY_0:.*]] = tensor.empty() : tensor<1xi1>

@@ -2,11 +2,11 @@
 
 // Check phase transport and exact native phase identities.
 
-// CHECK-LABEL: sym_name = "exponent_minus_3"
-// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>):
+// CHECK-LABEL: qpu.circuit @exponent_minus_3
+// CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>)
 // CHECK-NEXT: %[[S:.*]] = quantum.Sdg %[[Q]]
 // CHECK-NEXT: %[[T:.*]] = quantum.Tdg %[[S]]
-// CHECK-NEXT: "qpu.return"(%[[T]])
+// CHECK-NEXT: qpu.return %[[T]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "exponent_minus_3", function_type = (!quantum.qubit<2>) -> !quantum.qubit<2>}> ({
@@ -21,11 +21,11 @@ module {
 
 // -----
 
-// CHECK-LABEL: sym_name = "exponent_3"
-// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>):
+// CHECK-LABEL: qpu.circuit @exponent_3
+// CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>)
 // CHECK-NEXT: %[[S:.*]] = quantum.S %[[Q]]
 // CHECK-NEXT: %[[T:.*]] = quantum.T %[[S]]
-// CHECK-NEXT: "qpu.return"(%[[T]])
+// CHECK-NEXT: qpu.return %[[T]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "exponent_3", function_type = (!quantum.qubit<2>) -> !quantum.qubit<2>}> ({
@@ -40,9 +40,9 @@ module {
 
 // -----
 
-// CHECK-LABEL: sym_name = "exponent_8"
-// CHECK: ^bb0(%[[Q:.*]]: !quantum.qubit<2>):
-// CHECK-NEXT: "qpu.return"(%[[Q]])
+// CHECK-LABEL: qpu.circuit @exponent_8
+// CHECK-SAME: (%[[Q:.*]]: !quantum.qubit<2>)
+// CHECK-NEXT: qpu.return %[[Q]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "exponent_8", function_type = (!quantum.qubit<2>) -> !quantum.qubit<2>}> ({
@@ -62,7 +62,7 @@ module {
 
 // -----
 
-// CHECK-LABEL: sym_name = "nested_transport"
+// CHECK-LABEL: qpu.circuit @nested_transport
 // CHECK: %[[LANES:.*]]:2 = quantum.split
 // CHECK-NEXT: %[[COND:.*]] = arith.cmpf
 // CHECK-NEXT: %[[OUT:.*]]:2 = scf.if %[[COND]]
@@ -76,7 +76,7 @@ module {
 // CHECK-NEXT: %[[EC:.*]], %[[ET:.*]] = quantum.CNOT %[[LANES]]#0, %[[LANES]]#1
 // CHECK-NEXT: scf.yield %[[EC]], %[[ET]]
 // CHECK: %[[MERGE:.*]] = quantum.merge %[[OUT]]#0, %[[OUT]]#1
-// CHECK-NEXT: "qpu.return"(%[[MERGE]])
+// CHECK-NEXT: qpu.return %[[MERGE]]
 module {
   qpu.module @test {
     "qpu.circuit"() <{sym_name = "nested_transport", function_type = (!quantum.qubit<2>, f64, f64) -> !quantum.qubit<2>}> ({

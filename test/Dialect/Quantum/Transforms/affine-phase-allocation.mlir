@@ -4,10 +4,10 @@
 // subsequent allocations must have distinct identities, local to each circuit.
 module {
   qpu.module @test {
-    // CHECK-LABEL: sym_name = "register_offsets"
+    // CHECK-LABEL: qpu.circuit @register_offsets
     "qpu.circuit"() <{function_type = (f64, f64) -> (), sym_name = "register_offsets"}> ({
     ^bb0(%alpha: f64, %beta: f64):
-      // CHECK: ^bb0(%[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
+      // CHECK-SAME: (%[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64)
       // CHECK-NEXT: %[[REG:.*]] = quantum.alloc : !quantum.qubit<2>
       %reg = "quantum.alloc"() : () -> !quantum.qubit<2>
       // CHECK-NEXT: %[[C:.*]] = quantum.alloc : !quantum.qubit<1>
@@ -32,14 +32,14 @@ module {
       "quantum.deallocate"(%b2) : (!quantum.qubit<1>) -> ()
       // CHECK-NEXT: quantum.deallocate %[[RZ2]]
       "quantum.deallocate"(%c2) : (!quantum.qubit<1>) -> ()
-      // CHECK-NEXT: "qpu.return"()
+      // CHECK-NEXT: qpu.return
       "qpu.return"() : () -> ()
     }) : () -> ()
 
-    // CHECK-LABEL: sym_name = "independent_circuit"
+    // CHECK-LABEL: qpu.circuit @independent_circuit
     "qpu.circuit"() <{function_type = (f64, f64) -> (), sym_name = "independent_circuit"}> ({
     ^bb0(%alpha: f64, %beta: f64):
-      // CHECK: ^bb0(%[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
+      // CHECK-SAME: (%[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64)
       // CHECK-NEXT: %[[REG:.*]] = quantum.alloc : !quantum.qubit<2>
       %reg = "quantum.alloc"() : () -> !quantum.qubit<2>
       // CHECK-NEXT: %[[C:.*]] = quantum.alloc : !quantum.qubit<1>
@@ -64,7 +64,7 @@ module {
       "quantum.deallocate"(%b2) : (!quantum.qubit<1>) -> ()
       // CHECK-NEXT: quantum.deallocate %[[RZ2]]
       "quantum.deallocate"(%c2) : (!quantum.qubit<1>) -> ()
-      // CHECK-NEXT: "qpu.return"()
+      // CHECK-NEXT: qpu.return
       "qpu.return"() : () -> ()
     }) : () -> ()
 

@@ -102,7 +102,7 @@ func.func @main() {
 // CHECK: qillr.measure %[[Q2]], %[[R2]] : !qillr.qreg<1>, !qillr.rreg<1>
 
   %m0 = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK: %[[M0:.+]] = "qpu.to_bits"(%[[R0]]) : (!qillr.rreg<1>) -> tensor<1xi1>
+// CHECK: %[[M0:.+]] = qpu.to_bits %[[R0]] : !qillr.rreg<1> to tensor<1xi1>
 
   // Reset
   "qillr.reset"(%q0)                : (!qillr.qreg<1>) -> ()

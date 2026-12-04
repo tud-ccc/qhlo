@@ -60,7 +60,7 @@ module {
 // Measurement utilities
 // CHECK-NEXT: measure [[q0]][2] -> [[c0]][1];
 "qillr.measure"(%q0, %r0) <{inputIndex = [2], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [1]}> : (!qillr.qreg<3>, !qillr.rreg<2>) -> ()
-// CHECK-NOT: "qpu.to_bits"
+// CHECK-NOT: qpu.to_bits
 %mread = "qpu.to_bits"(%r0) : (!qillr.rreg<2>) -> tensor<2xi1>
 // CHECK-NEXT: reset [[q0]][2];
 "qillr.reset"(%q0) <{index = [2]}> : (!qillr.qreg<3>) -> ()

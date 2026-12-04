@@ -3,15 +3,15 @@
 // Executing a circuit must remain a call to its device module after inlining.
 // CHECK-LABEL: qpu.module @test
 qpu.module @test {
-    // CHECK: "qpu.circuit"()
-    // CHECK-SAME: sym_name = "test_circuit"
+    // CHECK: qpu.circuit
+    // CHECK-SAME: @test_circuit
     "qpu.circuit"() <{function_type = () -> (tensor<1xi1>), sym_name = "test_circuit"}>({
         ^bb0():
         %q = "quantum.alloc"() : () -> (!quantum.qubit<1>)
         %m, %qm = "quantum.measure"(%q) : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
         %mt = "qpu.to_bits"(%m) : (!quantum.measurement<1>) -> (tensor<1xi1>)
         "quantum.deallocate"(%qm) : (!quantum.qubit<1>) -> ()
-        // CHECK: "qpu.return"
+        // CHECK: qpu.return
         "qpu.return"(%mt) : (tensor<1xi1>) -> ()
     }) : () -> ()
 }

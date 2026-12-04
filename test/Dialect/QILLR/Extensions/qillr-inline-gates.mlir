@@ -36,7 +36,7 @@ qpu.module @qpu {
     "qillr.return"() : () -> ()
 }) : () -> ()
 
-// CHECK: "qpu.circuit"() {{.*}} sym_name = "test_circuit"}
+// CHECK: qpu.circuit @test_circuit()
 "qpu.circuit"() <{function_type = () -> (), sym_name = "test_circuit"}>({
   // CHECK-NEXT: %[[Q:.+]] = qillr.alloc : !qillr.qreg<1>
   %q = "qillr.alloc"() : () -> (!qillr.qreg<1>)

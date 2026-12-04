@@ -13,7 +13,7 @@
 // CHECK: quantum.CNOT(
 // CHECK: quantum.CNOT(
 // CHECK: quantum.return(
-// CHECK: function_type = () -> tensor<4xi1>, sym_name = "main"
+// CHECK: qpu.circuit @main() -> tensor<4xi1>
 // CHECK: quantum.alloc : !quantum.qubit<2>
 
 // Iteration 0: controlled powers, feedback, and output bit 0.
@@ -21,7 +21,7 @@
 // CHECK-COUNT-8: quantum.call @cu
 // CHECK: quantum.H(
 // CHECK: %[[M0:.*]], %[[Q0:.*]] = quantum.measure(
-// CHECK-NEXT: %[[T0:.*]] = "qpu.to_bits"(%[[M0]]) : (!quantum.measurement<1>) -> tensor<1xi1>
+// CHECK-NEXT: %[[T0:.*]] = qpu.to_bits %[[M0]] : !quantum.measurement<1> to tensor<1xi1>
 // CHECK-NEXT: %[[C0:.*]] = tensor.insert_slice %[[T0]] into %{{.*}}[0] [1] [1] : tensor<1xi1> into tensor<4xi1>
 
 // Iteration 1: controlled powers, feedback, and output bit 1.
@@ -31,7 +31,7 @@
 // CHECK-COUNT-1: scf.if
 // CHECK: quantum.H(
 // CHECK: %[[M1:.*]], %[[Q1:.*]] = quantum.measure(
-// CHECK-NEXT: %[[T1:.*]] = "qpu.to_bits"(%[[M1]]) : (!quantum.measurement<1>) -> tensor<1xi1>
+// CHECK-NEXT: %[[T1:.*]] = qpu.to_bits %[[M1]] : !quantum.measurement<1> to tensor<1xi1>
 // CHECK-NEXT: %[[C1:.*]] = tensor.insert_slice %[[T1]] into %{{.*}}[1] [1] [1] : tensor<1xi1> into tensor<4xi1>
 
 // Iteration 2: controlled powers, feedback, and output bit 2.
@@ -41,7 +41,7 @@
 // CHECK-COUNT-3: scf.if
 // CHECK: quantum.H(
 // CHECK: %[[M2:.*]], %[[Q2:.*]] = quantum.measure(
-// CHECK-NEXT: %[[T2:.*]] = "qpu.to_bits"(%[[M2]]) : (!quantum.measurement<1>) -> tensor<1xi1>
+// CHECK-NEXT: %[[T2:.*]] = qpu.to_bits %[[M2]] : !quantum.measurement<1> to tensor<1xi1>
 // CHECK-NEXT: %[[C2:.*]] = tensor.insert_slice %[[T2]] into %{{.*}}[2] [1] [1] : tensor<1xi1> into tensor<4xi1>
 
 // Iteration 3: controlled powers, feedback, and output bit 3.
@@ -51,10 +51,10 @@
 // CHECK-COUNT-7: scf.if
 // CHECK: quantum.H(
 // CHECK: %[[M3:.*]], %[[Q3:.*]] = quantum.measure(
-// CHECK-NEXT: %[[T3:.*]] = "qpu.to_bits"(%[[M3]]) : (!quantum.measurement<1>) -> tensor<1xi1>
+// CHECK-NEXT: %[[T3:.*]] = qpu.to_bits %[[M3]] : !quantum.measurement<1> to tensor<1xi1>
 // CHECK-NEXT: %[[C3:.*]] = tensor.insert_slice %[[T3]] into %{{.*}}[3] [1] [1] : tensor<1xi1> into tensor<4xi1>
 // CHECK: quantum.deallocate(
-// CHECK: "qpu.return"(%[[C3]]) : (tensor<4xi1>) -> ()
+// CHECK: qpu.return %[[C3]] : tensor<4xi1>
 // CHECK: func.func @qasm_main() -> tensor<4xi1> {
 // CHECK-NEXT: %[[OUT:.*]] = tensor.empty() : tensor<4xi1>
 // CHECK-NEXT: %[[RESULT:.*]] = qpu.execute @ipea_3_pi_8::@main ins () outs (%[[OUT]] : tensor<4xi1>)
