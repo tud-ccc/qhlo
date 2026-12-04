@@ -62,6 +62,7 @@ struct Type {
 /// Type spelling retains expressions until semantic resolution.
 struct TypeSyntax {
     Type::Kind kind = Type::Kind::Void;
+    TypeSyntax* element = nullptr;
     Expr* width = nullptr;
     std::vector<Expr*> dimensions;
     Direction direction = Direction::None;
@@ -319,6 +320,12 @@ public:
         return units.back().get();
     }
 
+    TypeSyntax* addTypeSyntax(TypeSyntax value)
+    {
+        typeSyntaxes.push_back(std::make_unique<TypeSyntax>(std::move(value)));
+        return typeSyntaxes.back().get();
+    }
+
     Expr* addExpr(Expr value)
     {
         expressions.push_back(std::make_unique<Expr>(std::move(value)));
@@ -356,6 +363,7 @@ private:
     std::vector<std::unique_ptr<Expr>> expressions;
     std::vector<std::unique_ptr<Stmt>> statements;
     std::vector<std::unique_ptr<Type>> types;
+    std::vector<std::unique_ptr<TypeSyntax>> typeSyntaxes;
     std::vector<std::unique_ptr<Symbol>> symbols;
     std::vector<std::unique_ptr<Scope>> scopes;
 };

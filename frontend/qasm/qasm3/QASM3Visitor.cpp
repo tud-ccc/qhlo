@@ -35,6 +35,56 @@ std::any QASM3Visitor::unimplemented(llvm::StringRef method)
     return {};
 }
 
+ast::Expr* QASM3Visitor::buildExpression(antlr4::ParserRuleContext* expression)
+{
+    auto result = visit(expression);
+    if (hadError) return nullptr;
+    auto* value = std::any_cast<ast::Expr*>(&result);
+    if (!value || !*value) {
+        unimplemented("expression");
+        return nullptr;
+    }
+    return *value;
+}
+
+std::optional<ast::TypeSyntax>
+QASM3Visitor::buildScalarType(qasm3Parser::ScalarTypeContext* scalar)
+{
+    ast::TypeSyntax type;
+    switch (scalar->getStart()->getType()) {
+    case qasm3Parser::BIT: type.kind = ast::Type::Kind::Bit; break;
+    case qasm3Parser::INT: type.kind = ast::Type::Kind::Int; break;
+    case qasm3Parser::UINT: type.kind = ast::Type::Kind::UInt; break;
+    case qasm3Parser::FLOAT: type.kind = ast::Type::Kind::Float; break;
+    case qasm3Parser::ANGLE: type.kind = ast::Type::Kind::Angle; break;
+    case qasm3Parser::BOOL: type.kind = ast::Type::Kind::Bool; break;
+    case qasm3Parser::COMPLEX:
+        type.kind = ast::Type::Kind::Complex;
+        if (auto* element = scalar->scalarType()) {
+            auto elementType = buildScalarType(element);
+            if (!elementType) return std::nullopt;
+            type.element = context.addTypeSyntax(std::move(*elementType));
+        }
+        break;
+    default:
+        context.sources.PrintMessage(
+            getSourceRange(context.sources, unit.sourceBuffer, scalar).Start,
+            llvm::SourceMgr::DK_Error,
+            "timing types are not supported");
+        hadError = true;
+        return std::nullopt;
+    }
+    if (auto* designator = scalar->designator()) {
+        auto* size = buildExpression(designator->expression());
+        if (!size) return std::nullopt;
+        if (type.kind == ast::Type::Kind::Bit)
+            type.dimensions.push_back(size);
+        else
+            type.width = size;
+    }
+    return type;
+}
+
 std::any QASM3Visitor::visitProgram(qasm3Parser::ProgramContext* ctx)
 {
     if (auto* version = ctx->version()) {
@@ -130,11 +180,9 @@ std::any QASM3Visitor::visitQuantumDeclarationStatement(
     ast::TypeSyntax type;
     type.kind = ast::Type::Kind::Qubit;
     if (auto* designator = ctx->qubitType()->designator()) {
-        auto result = visit(designator->expression());
-        if (hadError) return {};
-        auto* size = std::any_cast<ast::Expr*>(&result);
-        if (!size || !*size) return unimplemented("register size expression");
-        type.dimensions.push_back(*size);
+        auto* size = buildExpression(designator->expression());
+        if (!size) return {};
+        type.dimensions.push_back(size);
     }
     ast::Stmt::Declaration declaration{
         .kind = ast::SymbolKind::Variable,
@@ -147,8 +195,39 @@ std::any QASM3Visitor::visitQuantumDeclarationStatement(
 }
 
 std::any QASM3Visitor::visitClassicalDeclarationStatement(
-    qasm3Parser::ClassicalDeclarationStatementContext*)
-{ return unimplemented("visitClassicalDeclarationStatement"); }
+    qasm3Parser::ClassicalDeclarationStatementContext* ctx)
+{
+    ast::TypeSyntax type;
+    if (auto* array = ctx->arrayType()) {
+        auto element = buildScalarType(array->scalarType());
+        if (!element) return {};
+        type.kind = ast::Type::Kind::Array;
+        type.element = context.addTypeSyntax(std::move(*element));
+        for (auto* dimension : array->expressionList()->expression()) {
+            auto* size = buildExpression(dimension);
+            if (!size) return {};
+            type.dimensions.push_back(size);
+        }
+    } else {
+        auto scalar = buildScalarType(ctx->scalarType());
+        if (!scalar) return {};
+        type = std::move(*scalar);
+    }
+    ast::Expr* initializer = nullptr;
+    if (auto* expression = ctx->declarationExpression()) {
+        initializer = buildExpression(expression);
+        if (!initializer) return {};
+    }
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Variable,
+        .name = ctx->Identifier()->getText(),
+        .type = std::move(type),
+        .initializer = initializer};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM3Visitor::visitParenthesisExpression(
     qasm3Parser::ParenthesisExpressionContext*)

@@ -12,6 +12,7 @@
 
 #include <any>
 #include <llvm/ADT/StringRef.h>
+#include <optional>
 
 namespace quantum::frontend::qasm3 {
 
@@ -77,6 +78,9 @@ public:
 
 private:
     std::any unimplemented(llvm::StringRef method);
+    ast::Expr* buildExpression(antlr4::ParserRuleContext* expression);
+    std::optional<ast::TypeSyntax>
+    buildScalarType(qasm3Parser::ScalarTypeContext* scalar);
 
     ast::ASTContext &context;
     ast::CompilationUnit &unit;
