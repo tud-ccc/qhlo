@@ -1,0 +1,362 @@
+/// Shared, source-owned OpenQASM syntax and semantic records.
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMAST_H
+#define QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMAST_H
+
+#include <cassert>
+#include <cstdint>
+#include <llvm/ADT/StringMap.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/SourceMgr.h>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace quantum::frontend::ast {
+
+struct Expr;
+struct Stmt;
+struct Type;
+struct Symbol;
+struct Scope;
+struct CompilationUnit;
+
+enum class Language { QASM2, QASM3 };
+enum class SymbolKind {
+    Variable,
+    Constant,
+    Alias,
+    Gate,
+    Subroutine,
+    Opaque,
+    Extern
+};
+enum class Direction { None, Input, Output, InOut };
+
+struct Type {
+    enum class Kind {
+        Void,
+        Qubit,
+        Bit,
+        Bool,
+        Int,
+        UInt,
+        Float,
+        Angle,
+        Complex,
+        Array,
+        Callable
+    };
+    Kind kind = Kind::Void;
+    std::optional<uint64_t> width;
+    Type* element = nullptr;
+    // Empty shape is scalar; {1} remains a one-element register/array.
+    std::vector<std::optional<uint64_t>> shape;
+    std::vector<Type*> parameters;
+    std::vector<Direction> directions;
+    Type* result = nullptr;
+};
+
+/// Type spelling retains expressions until semantic resolution.
+struct TypeSyntax {
+    Type::Kind kind = Type::Kind::Void;
+    Expr* width = nullptr;
+    std::vector<Expr*> dimensions;
+    Direction direction = Direction::None;
+    bool isConst = false;
+};
+
+struct Expr {
+    enum class LiteralKind { Integer, Real, Imaginary, Boolean, BitString };
+    enum class Operator {
+        Plus,
+        Minus,
+        LogicalNot,
+        BitNot,
+        Add,
+        Subtract,
+        Multiply,
+        Divide,
+        Remainder,
+        Power,
+        ShiftLeft,
+        ShiftRight,
+        BitAnd,
+        BitOr,
+        BitXor,
+        LogicalAnd,
+        LogicalOr,
+        Equal,
+        NotEqual,
+        Less,
+        LessEqual,
+        Greater,
+        GreaterEqual
+    };
+    enum class ValueCategory { Unresolved, Value, MutableStorage, Reference };
+    struct Literal {
+        LiteralKind kind;
+        std::string spelling;
+    };
+    struct Name {
+        std::string spelling;
+    };
+    struct Operation {
+        Operator op;
+        std::vector<Expr*> operands;
+    };
+    struct Call {
+        Expr* callee = nullptr;
+        std::vector<Expr*> arguments;
+    };
+    struct Cast {
+        TypeSyntax type;
+        Expr* operand = nullptr;
+    };
+    struct Measure {
+        Expr* operand = nullptr;
+    };
+    struct Index {
+        Expr* base = nullptr;
+        std::vector<Expr*> selectors;
+    };
+    // Missing bounds stay absent; endpoints are inclusive in source semantics.
+    struct Range {
+        Expr* start = nullptr;
+        Expr* step = nullptr;
+        Expr* stop = nullptr;
+    };
+    struct Aggregate {
+        enum class Kind { Set, Array, Concat };
+        Kind kind;
+        std::vector<Expr*> elements;
+    };
+    using Payload = std::variant<
+        Literal,
+        Name,
+        Operation,
+        Call,
+        Cast,
+        Measure,
+        Index,
+        Range,
+        Aggregate>;
+    Expr(Payload value, llvm::SMRange source = {})
+            : payload(std::move(value)),
+              source(source)
+    {}
+    Payload payload;
+    llvm::SMRange source;
+    Type* type = nullptr;
+    Symbol* symbol = nullptr;
+    ValueCategory category = ValueCategory::Unresolved;
+};
+
+struct Stmt {
+    struct Declaration {
+        SymbolKind kind;
+        std::string name;
+        TypeSyntax type;
+        Expr* initializer = nullptr;
+        std::vector<Stmt*> parameters;
+        Stmt* body = nullptr;
+        Symbol* symbol = nullptr;
+    };
+    struct Block {
+        std::vector<Stmt*> statements;
+        Scope* scope = nullptr;
+    };
+    struct Assignment {
+        Expr* target = nullptr;
+        Expr* value = nullptr;
+        // Absent for '='; otherwise the operation in a compound assignment.
+        std::optional<Expr::Operator> compound;
+    };
+    struct Gate {
+        struct Modifier {
+            enum class Kind { Control, NegativeControl, Inverse, Power };
+            Kind kind;
+            Expr* argument = nullptr;
+            llvm::SMRange source;
+        };
+        Expr* callee = nullptr;
+        std::vector<Expr*> parameters;
+        std::vector<Expr*> operands;
+        std::vector<Modifier> modifiers;
+    };
+    struct Action {
+        enum class Kind { Expression, Reset, Barrier };
+        Kind kind;
+        std::vector<Expr*> operands;
+    };
+    struct Control {
+        enum class Kind { If, For, While, Switch };
+        struct Case {
+            std::vector<Expr*> labels;
+            Stmt* body = nullptr;
+        };
+        Kind kind;
+        Expr* condition = nullptr;
+        Stmt* variable = nullptr;
+        Expr* iterable = nullptr;
+        Stmt* body = nullptr;
+        Stmt* elseBody = nullptr;
+        // An empty label list denotes a default arm.
+        std::vector<Case> cases;
+    };
+    struct Exit {
+        enum class Kind { Return, Break, Continue, End };
+        Kind kind;
+        Expr* value = nullptr;
+    };
+    struct Include {
+        std::string spelling;
+        CompilationUnit* unit = nullptr;
+    };
+    using Payload = std::variant<
+        Declaration,
+        Block,
+        Assignment,
+        Gate,
+        Action,
+        Control,
+        Exit,
+        Include>;
+    Stmt(Payload value, llvm::SMRange source = {})
+            : payload(std::move(value)),
+              source(source)
+    {}
+    Payload payload;
+    llvm::SMRange source;
+};
+
+struct Symbol {
+    std::string name;
+    SymbolKind kind;
+    Stmt* declaration = nullptr;
+    Type* type = nullptr;
+    bool isMutable = false;
+    Direction direction = Direction::None;
+};
+
+struct Scope {
+    enum class Kind { Global, Block, Gate, Subroutine };
+    Scope* parent = nullptr;
+    size_t parentDeclarationCount = 0;
+    Kind kind = Kind::Global;
+    llvm::StringMap<Symbol*> symbols;
+    // Preserve declaration order for position-sensitive deferred lookup.
+    std::vector<Symbol*> declarations;
+
+    const Symbol* lookupLocal(llvm::StringRef name) const
+    { return symbols.lookup(name); }
+
+    Symbol* lookupLocal(llvm::StringRef name)
+    { return const_cast<Symbol*>(std::as_const(*this).lookupLocal(name)); }
+
+    /// Resolve at a declaration position, retaining each parent's entry cutoff.
+    const Symbol* lookup(llvm::StringRef name, size_t declarationCount) const
+    {
+        bool restrictCapture = false;
+        for (auto* scope = this; scope; scope = scope->parent) {
+            assert(declarationCount <= scope->declarations.size());
+            for (size_t i = declarationCount; i > 0; --i) {
+                const auto* symbol = scope->declarations[i - 1];
+                if (symbol->name != name) continue;
+                // An inaccessible binding still hides outer declarations.
+                if (restrictCapture && symbol->kind != SymbolKind::Constant
+                    && symbol->kind != SymbolKind::Gate
+                    && symbol->kind != SymbolKind::Opaque
+                    && symbol->kind != SymbolKind::Subroutine
+                    && symbol->kind != SymbolKind::Extern)
+                    return nullptr;
+                return symbol;
+            }
+            restrictCapture |=
+                scope->kind == Kind::Gate || scope->kind == Kind::Subroutine;
+            declarationCount = scope->parentDeclarationCount;
+        }
+        return nullptr;
+    }
+
+    Symbol* lookup(llvm::StringRef name, size_t declarationCount)
+    {
+        return const_cast<Symbol*>(
+            std::as_const(*this).lookup(name, declarationCount));
+    }
+
+    const Symbol* lookup(llvm::StringRef name) const
+    { return lookup(name, declarations.size()); }
+
+    Symbol* lookup(llvm::StringRef name)
+    { return lookup(name, declarations.size()); }
+};
+
+struct CompilationUnit {
+    Language language;
+    std::string version;
+    unsigned sourceBuffer;
+    std::vector<Stmt*> statements;
+};
+
+/// Owns every node and source buffer; links between records are non-owning.
+/// Nodes and source ranges remain valid until this context is destroyed.
+class ASTContext {
+public:
+    CompilationUnit* addUnit(
+        Language language,
+        std::string version,
+        std::unique_ptr<llvm::MemoryBuffer> buffer)
+    {
+        unsigned source = sources.AddNewSourceBuffer(std::move(buffer), {});
+        units.push_back(
+            std::make_unique<CompilationUnit>(
+                CompilationUnit{language, std::move(version), source, {}}));
+        return units.back().get();
+    }
+
+    Expr* addExpr(Expr value)
+    {
+        expressions.push_back(std::make_unique<Expr>(std::move(value)));
+        return expressions.back().get();
+    }
+
+    Stmt* addStmt(Stmt value)
+    {
+        statements.push_back(std::make_unique<Stmt>(std::move(value)));
+        return statements.back().get();
+    }
+
+    Type* addType(Type value)
+    {
+        types.push_back(std::make_unique<Type>(std::move(value)));
+        return types.back().get();
+    }
+
+    Symbol* addSymbol(Symbol value)
+    {
+        symbols.push_back(std::make_unique<Symbol>(std::move(value)));
+        return symbols.back().get();
+    }
+
+    Scope* addScope(Scope value)
+    {
+        scopes.push_back(std::make_unique<Scope>(std::move(value)));
+        return scopes.back().get();
+    }
+
+    llvm::SourceMgr sources;
+
+private:
+    std::vector<std::unique_ptr<CompilationUnit>> units;
+    std::vector<std::unique_ptr<Expr>> expressions;
+    std::vector<std::unique_ptr<Stmt>> statements;
+    std::vector<std::unique_ptr<Type>> types;
+    std::vector<std::unique_ptr<Symbol>> symbols;
+    std::vector<std::unique_ptr<Scope>> scopes;
+};
+
+} // namespace quantum::frontend::ast
+#endif
