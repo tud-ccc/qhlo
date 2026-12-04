@@ -12,18 +12,21 @@
 #include "quantum-mlir/Dialect/QILLR/IR/QILLR.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPU.h"
 #include "quantum-mlir/Dialect/Quantum/IR/Quantum.h"
-#include "quantum-mlir/Dialect/RVSDG/IR/RVSDG.h"
 
 #include <mlir/InitAllExtensions.h>
 
 using namespace mlir;
+
+#ifdef QUANTUM_INCLUDE_TESTS
+void registerTestRegisterMappingPass();
+void registerTestAffinePhasePasses();
+#endif
 
 int main(int argc, char* argv[])
 {
     DialectRegistry registry;
     registerAllDialects(registry);
 
-    registry.insert<rvsdg::RVSDGDialect>();
     registry.insert<quantum::QuantumDialect>();
     registry.insert<qpu::QPUDialect>();
     registry.insert<qillr::QILLRDialect>();
@@ -33,7 +36,11 @@ int main(int argc, char* argv[])
     quantum::registerQuantumPasses();
     quantum::registerConversionPasses();
     qillr::registerQILLRPasses();
-    rvsdg::registerRVSDGPasses();
+
+#ifdef QUANTUM_INCLUDE_TESTS
+    registerTestRegisterMappingPass();
+    registerTestAffinePhasePasses();
+#endif
 
     registerAllExtensions(registry);
 

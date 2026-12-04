@@ -9,6 +9,8 @@
 #include "mlir-c/IR.h"
 #include "mlir-c/Support.h"
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,24 +18,30 @@ extern "C" {
 MLIR_DECLARE_CAPI_DIALECT_REGISTRATION(QILLR, qillr);
 
 //===---------------------------------------------------------------------===//
-// QubitType
+// QRegType
 //===---------------------------------------------------------------------===//
 
-/// Returns `true` if the given type is a qillr::QubitType dialect type.
-MLIR_CAPI_EXPORTED bool mlirTypeIsAQubitType(MlirType type);
+/// Returns `true` if the given type is a qillr::QRegType dialect type.
+MLIR_CAPI_EXPORTED bool mlirTypeIsAQRegType(MlirType type);
 
-/// Creates an qillr.QubitType type.
-MLIR_CAPI_EXPORTED MlirType mlirQubitTypeGet(MlirContext ctx);
+/// Creates a fixed-size QILLR register reference type.
+MLIR_CAPI_EXPORTED MlirType mlirQRegTypeGet(MlirContext ctx, int64_t size);
+
+/// Returns the register extent.
+MLIR_CAPI_EXPORTED int64_t mlirQRegTypeGetSize(MlirType type);
 
 //===---------------------------------------------------------------------===//
-// ResultType
+// RRegType
 //===---------------------------------------------------------------------===//
 
-/// Returns `true` if the given type is a qillr::ResultType dialect type.
-MLIR_CAPI_EXPORTED bool mlirTypeIsAResultType(MlirType type);
+/// Returns `true` if the given type is a qillr::RRegType dialect type.
+MLIR_CAPI_EXPORTED bool mlirTypeIsARRegType(MlirType type);
 
-/// Creates an qillr.QubitType type.
-MLIR_CAPI_EXPORTED MlirType mlirResultTypeGet(MlirContext ctx);
+/// Creates a fixed-size QILLR register reference type.
+MLIR_CAPI_EXPORTED MlirType mlirRRegTypeGet(MlirContext ctx, int64_t size);
+
+/// Returns the register extent.
+MLIR_CAPI_EXPORTED int64_t mlirRRegTypeGetSize(MlirType type);
 
 #ifdef __cplusplus
 }

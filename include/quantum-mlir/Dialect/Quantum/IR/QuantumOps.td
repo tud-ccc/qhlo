@@ -9,7 +9,7 @@
 
 include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.td"
-include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.td"
+include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/NativePhaseOpInterface.td"
 include "mlir/Interfaces/CastInterfaces.td"
@@ -84,6 +84,7 @@ def Quantum_GateOp : Quantum_Op<
     FunctionOpInterface,
     NoClone
   ]> {
+  let hasCustomAssemblyFormat = 1;
   let summary = "A quantum gate operation";
   let description = [{ A quantum gate operation. }];
   let arguments = (ins
@@ -135,6 +136,7 @@ def Quantum_GateCallOp : Gate_Op<
     DeclareOpInterfaceMethods<SymbolUserOpInterface>,
     NoClone
   ]> {
+  let assemblyFormat = [{ $callee `(` $operands `)` attr-dict `:` functional-type($operands, results) }];
   let summary = "Gate call operation";
   let description = [{ Gate call operation. }];
 
@@ -206,6 +208,7 @@ def Quantum_ReturnOp : Quantum_Op<
     Terminator,
     NoClone
   ]> {
+  let assemblyFormat = [{ attr-dict ($operands^ `:` qualified(type($operands)))? }];
   let summary = "Quantum gate return operation";
   let description = [{
     The `quantum.return` operation represents a return operation within a
@@ -237,10 +240,11 @@ def Quantum_AllocOp : Memory_Op<
       MemRead
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
+  let assemblyFormat = [{ attr-dict `:` qualified(type($result)) }];
   let summary = "Allocate n qubits into a quantum register.";
   let description = [{
     Allocates a fixed number of N qubits into a single quantum register.
@@ -265,11 +269,12 @@ def Quantum_DeallocateOp : Memory_Op<
       MemWrite
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
-    let summary = "Deallocate a quantum register.";
+    let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
+  let summary = "Deallocate a quantum register.";
     let description = [{
     Use this operation on all qubit registers that are not measured.
     Deallocated qubits no longer can be used.
@@ -294,11 +299,12 @@ def Quantum_ResetOp : Memory_Op<
       MemRead,
       MemWrite
     ]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface,
     NoClone
   ]> {
-    let summary = "Reset a quantum register.";
+    let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) `->` qualified(type($result)) }];
+  let summary = "Reset a quantum register.";
     let description = [{
     Reset qubits.
 
@@ -328,14 +334,15 @@ def Quantum_SplitOp : Memory_Op<
       MemWrite
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >,
     NoClone
   ]> {
-    let summary = "Split a qubit register into two sub-registers.";
+    let assemblyFormat = [{ $input attr-dict `:` functional-type(operands, results) }];
+  let summary = "Split a qubit register into two sub-registers.";
     let description = [{
     Example: 
 
@@ -361,11 +368,12 @@ def Quantum_MergeOp : Memory_Op<
       MemWrite
     ]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
-    let summary = "Combine qubit registers into a single one.";
+    let assemblyFormat = [{ $input attr-dict `:` functional-type(operands, results) }];
+  let summary = "Combine qubit registers into a single one.";
     let description = [{
     Example:
 
@@ -402,9 +410,10 @@ def Quantum_IdOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "Identity gate operation";
   let description = [{
     Example:
@@ -422,11 +431,12 @@ def Quantum_HOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "Hadamard gate operation";
   let description = [{
     Example:
@@ -444,9 +454,10 @@ def Quantum_XOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface
   ]>{
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "X gate operation (NOT gate)";
   let description = [{%out = "quantum.X"(%qubit) : !quantum.qubit<1> -> !quantum.qubit<1>}]; 
   let arguments = (ins Quantum_QubitType:$input);
@@ -459,8 +470,9 @@ def Quantum_YOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "Y gate operation (Pauli-Y gate)";
   let description = [{%out = "quantum.Y"(%qubit) : !quantum.qubit<1> -> !quantum.qubit<1>}];
   let arguments = (ins Quantum_QubitType:$input);
@@ -473,8 +485,9 @@ def Quantum_ZOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "Z gate operation (Pauli-Z gate)";
   let description = [{%out = "quantum.Z"(%qubit) : !quantum.qubit<1> -> !quantum.qubit<1>}];
   let arguments = (ins Quantum_QubitType:$input);
@@ -490,8 +503,9 @@ def Quantum_SOp : PrimitiveGate_Op<
     AdjointTo<"SdgOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "S (phase) gate";
   let description = [{
     Example:
@@ -507,8 +521,9 @@ def Quantum_SXOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "SX (phase) gate";
   let description = [{
     Example:
@@ -528,8 +543,9 @@ def Quantum_TOp : PrimitiveGate_Op<
     AdjointTo<"TdgOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "T (pi/8) gate";
   let description = [{
     Example:
@@ -548,8 +564,9 @@ def Quantum_SdgOp : PrimitiveGate_Op<
     AdjointTo<"SOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "S-dagger gate";
   let description = [{
     Example:
@@ -568,8 +585,9 @@ def Quantum_TdgOp : PrimitiveGate_Op<
     AdjointTo<"TOp">,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
   let summary = "T-dagger gate";
   let description = [{
     Example:
@@ -589,11 +607,12 @@ def Quantum_CNOTOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["input", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
   ]> {
+  let assemblyFormat = [{ $input `,` $target attr-dict `:` qualified(type($input)) }];
   let summary = "CNOT gate operation";
   let description = [{
     Example:
@@ -618,8 +637,9 @@ def Quantum_CZOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $control `,` $target attr-dict `:` qualified(type($control)) }];
   let summary = "Controlled-Z gate";
   let description = [{
     Example:
@@ -636,11 +656,12 @@ def Quantum_SWAPOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<[ "lhs", "rhs","result_lhs", "result_rhs"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
   ]> {
+  let assemblyFormat = [{ $lhs `,` $rhs attr-dict `:` qualified(type($lhs)) }];
   let summary = "SWAP gate";
   let description = [{
     Swaps the states of two qubits.
@@ -664,8 +685,9 @@ def Quantum_RxOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $theta `)` $input attr-dict `:` qualified(type($input)) }];
   let summary = "x rotation gate operation";
   let description = [{
     Example:
@@ -687,8 +709,9 @@ def Quantum_RyOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $theta `)` $input attr-dict `:` qualified(type($input)) }];
   let summary = "y rotation gate operation";
   let description = [{
     Example:
@@ -711,9 +734,10 @@ def Quantum_RzOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     InferPhasePolynomialInterface
   ]> {
+  let assemblyFormat = [{ `(` $theta `)` $input attr-dict `:` qualified(type($input)) }];
   let summary = "z rotation gate operation";
   let description = [{
     Example:
@@ -735,8 +759,9 @@ def Quantum_PhaseOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $theta `)` $input attr-dict `:` qualified(type($input)) }];
   let summary = "Phase gate";
   let description = [{
     Example:
@@ -755,8 +780,9 @@ def Quantum_U3Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $theta `,` $phi `,` $lambda `)` $input attr-dict `:` qualified(type($input)) }];
   let summary = "U3 universal single-qubit gate operation";
   let description = [{
     Example:
@@ -772,8 +798,9 @@ def Quantum_U2Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $phi `,` $lambda `)` $input attr-dict `:` qualified(type($input)) }];
   let summary = "U2 single-qubit gate operation";
   let description = [{
     Example:
@@ -789,8 +816,9 @@ def Quantum_U1Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $lambda `)` $input attr-dict `:` qualified(type($input)) }];
   let summary = "U1 phase gate operation";
   let description = [{
     Example:
@@ -809,8 +837,9 @@ def Quantum_CRzOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $angle `)` $control `,` $target attr-dict `:` qualified(type($control)) }];
   let summary = "Controlled-Rz gate operation";
   let description = [{
     Example:
@@ -827,8 +856,9 @@ def Quantum_CRyOp : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $angle `)` $control `,` $target attr-dict `:` qualified(type($control)) }];
   let summary = "Controlled-Ry gate operation";
   let description = [{
     Example:
@@ -845,8 +875,9 @@ def Quantum_CU1Op : PrimitiveGate_Op<
     Unitary,
     NoMemoryEffect,
     AllTypesMatch<["control", "target", "control_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ `(` $angle `)` $control `,` $target attr-dict `:` qualified(type($control)) }];
   let summary = "Controlled-U1 gate operation";
   let description = [{
     Example:
@@ -865,8 +896,9 @@ def Quantum_CCXOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["control1", "control2", "target", "control1_out", "control2_out", "target_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $control1 `,` $control2 `,` $target attr-dict `:` qualified(type($control1)) }];
   let summary = "Toffoli (CCX) gate";
   let description = [{
     Example:
@@ -882,8 +914,9 @@ def Quantum_CSWAPOp : PrimitiveGate_Op<
     Hermitian,
     NoMemoryEffect,
     AllTypesMatch<["control", "control_out", "lhs", "rhs", "lhs_out", "rhs_out"]>,
-    InferRegisterRangesInterface
+    InferRegisterMappingInterface
   ]> {
+  let assemblyFormat = [{ $control `,` $lhs `,` $rhs attr-dict `:` qualified(type($control)) }];
   let summary = "Controlled-SWAP gate";
   let description = [{
     Controlled swap of the states of two qubits.
@@ -904,11 +937,12 @@ def Quantum_BarrierOp : PrimitiveGate_Op<
   "barrier",
   [
     AllTypesMatch<["input", "result"]>,
-    InferRegisterRangesInterface,
+    InferRegisterMappingInterface,
     DeclareOpInterfaceMethods<
       InferPhasePolynomialInterface, ["inferResultPolynomial"]
     >
   ]> {
+  let assemblyFormat = [{ ` ` `(` $input `)` attr-dict `:` functional-type(operands, results) }];
   let summary = "Barrier operation";
   let description = [{
     Barrier operation acting as a synchronization point without modifying qubits.
@@ -929,6 +963,7 @@ def Quantum_CtrlOp : PrimitiveGate_Op<
     SingleBlock,
     AllTypesMatch<["input", "result"]>
   ]> {
+  let assemblyFormat = [{ ` ` `(` $input `)` attr-dict `:` functional-type(operands, results) $body }];
   let summary = "Controlled unitary region";
   let description = [{
     The first `nctrls` input operands are single-qubit controls. The remaining
@@ -966,6 +1001,7 @@ def Quantum_YieldOp : Quantum_Op<
     Terminator,
     NoClone
   ]> {
+  let assemblyFormat = [{ attr-dict ($args^ `:` qualified(type($args)))? }];
   let summary = "Yield updated targets from a controlled region";
   let description = [{
     Terminates a `quantum.ctrl` body. Operands must match the target result
@@ -986,11 +1022,12 @@ def Quantum_MeasureOp : Memory_Op<
     MemoryEffects<[MemRead]>,
     AllTypesMatch<["input", "result"]>,
     DeclareOpInterfaceMethods<
-      InferRegisterRangesInterface, ["inferResultRanges"]
+      InferRegisterMappingInterface, ["inferResultMappings"]
     >,
     NoClone
   ]> {
-    let summary = "Measure a qubit register of size N.";
+    let assemblyFormat = [{ $input attr-dict `:` functional-type(operands, results) }];
+  let summary = "Measure a qubit register of size N.";
     let description = [{
       %q0 = quantum.allocate : !quantum.qubit<2>
       %m, %qm = quantum.measure (%q0) : !quantum.qubit<2> -> (!quantum.measurement<2>, !quantum.qubit<2>)

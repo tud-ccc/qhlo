@@ -7,6 +7,7 @@
 project(check-quantum-mlir)
 
 llvm_canonicalize_cmake_booleans(
+        BUILD_TESTING
         MLIR_ENABLE_BINDINGS_PYTHON
         BACKEND_QIR
         FRONTEND_QASM
@@ -40,7 +41,6 @@ set(COMPILER_TEST_DEPENDS
     FileCheck count not
     quantum-opt
     MLIRCAPIQILLR
-    MLIRCAPIRVSDG
     MLIRCAPIQUANTUM
     MLIRCAPIQPU
 )

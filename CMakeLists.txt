@@ -100,6 +100,11 @@ if(MLIR_ENABLE_BINDINGS_PYTHON)
   add_subdirectory(python)
 endif()
 
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(test/lib)
+endif()
+
 add_subdirectory(frontend)
 add_subdirectory(tools)
 
@@ -108,8 +113,6 @@ add_subdirectory(tools)
 # ---------------------------------------------------------------------------
 
 add_subdirectory(test)
-
-include(CTest)
 if(BUILD_TESTING)
     add_subdirectory(unittest)
 endif()

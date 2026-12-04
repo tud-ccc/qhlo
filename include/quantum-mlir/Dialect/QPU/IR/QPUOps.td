@@ -68,6 +68,7 @@ def QPU_CircuitOp : QPU_Op<"circuit", [
     TypeAttrOf<FunctionType>:$function_type
   );
   let regions = (region AnyRegion:$body);
+  let hasCustomAssemblyFormat = 1;
   let builders = [OpBuilder<(ins
     "StringRef":$sym_name,
     "FunctionType":$type,
@@ -116,10 +117,10 @@ def QPU_ExecuteOp : QPU_Op<"execute", [
   let arguments = (ins
     SymbolRefAttr:$circuit,
     Variadic<AnyType>:$input,
-    Variadic<AnyTensor>:$output
+    Variadic<QPU_BitSequence>:$output
   );
   let results = (outs
-    Variadic<AnyTensor>:$result
+    Variadic<QPU_BitSequence>:$result
   );  
   let assemblyFormat = [{
     $circuit
@@ -151,6 +152,7 @@ def QPU_ReturnOp : QPU_Op<"return", [
   }];
 
   let arguments = (ins Variadic<AnyType>:$operands);
+  let assemblyFormat = [{ attr-dict ($operands^ `:` type($operands))? }];
 
   let builders = [OpBuilder<(ins), [{
     build($_builder, $_state, ::mlir::ValueRange{});
@@ -171,6 +173,7 @@ def QPU_ToBitsOp : QPU_Op<"to_bits", [
   }];
   let arguments = (ins QPU_MeasurementSource:$src);
   let results = (outs QPU_BitSequence:$dst);
+  let assemblyFormat = [{ $src attr-dict `:` type($src) `to` type($dst) }];
 }
 
 def QPU_BitsEqOp : QPU_Op<"bits_eq", [
@@ -187,6 +190,7 @@ def QPU_BitsEqOp : QPU_Op<"bits_eq", [
     AnyInteger:$cmp
   );
   let results = (outs I1:$dst);
+  let assemblyFormat = [{ $bits `,` $cmp attr-dict `:` type($bits) `,` type($cmp) }];
   let hasVerifier = 1;
 }
 

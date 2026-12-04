@@ -24,22 +24,22 @@ reset q[size];
 
 // Constants used by gates must be materialized inside the gate body.
 // CHECK-LABEL: module {
-// CHECK: sym_name = "rotate"
-// CHECK: ^bb0(%{{.*}}: !quantum.qubit<1>, %[[THETA:.*]]: f64):
-// CHECK: "quantum.Rx"(%{{.*}}, %[[THETA]])
+// CHECK: quantum.gate @rotate
+// CHECK-SAME: (%{{.*}}: !quantum.qubit<1>, %[[THETA:.*]]: f64)
+// CHECK: quantum.Rx(%[[THETA]]) %{{.*}}
 // CHECK: %[[STEP:.*]] = arith.constant 1.500000e+00 : f64
-// CHECK: "quantum.Rz"(%{{.*}}, %[[STEP]])
-// CHECK: "quantum.return"
-// CHECK: sym_name = "shadow"
-// CHECK: "quantum.Rx"
-// CHECK: "qpu.circuit"() <{function_type = () -> ()
+// CHECK: quantum.Rz(%[[STEP]]) %{{.*}}
+// CHECK: quantum.return
+// CHECK: quantum.gate @shadow
+// CHECK: quantum.Rx
+// CHECK: qpu.circuit @main()
 // CHECK: arith.constant 2.000000e+00 : f64
 // CHECK: arith.constant 3 : i32
 // CHECK: arith.constant 4 : i32
 // CHECK: arith.constant true
 // CHECK: !quantum.qubit<4>
-// CHECK: callee = @rotate
-// CHECK: callee = @shadow
+// CHECK: quantum.call @rotate
+// CHECK: quantum.call @shadow
 // CHECK: arith.constant -1.500000e+00 : f64
 
 // -----
@@ -62,12 +62,12 @@ rotate(τ) q;
 include "Inputs/includes/builtin-constants.inc";
 
 // CHECK-LABEL: module {
-// CHECK: sym_name = "rotate"
-// CHECK: ^bb0(%{{.*}}: !quantum.qubit<1>, %[[PARAM:.*]]: f64):
-// CHECK: "quantum.Rx"(%{{.*}}, %[[PARAM]])
+// CHECK: quantum.gate @rotate
+// CHECK-SAME: (%{{.*}}: !quantum.qubit<1>, %[[PARAM:.*]]: f64)
+// CHECK: quantum.Rx(%[[PARAM]]) %{{.*}}
 // CHECK: %[[CAPTURED:.*]] = arith.constant [[PI:3\.14159[0-9]*]] : f64
-// CHECK: "quantum.Rz"(%{{.*}}, %[[CAPTURED]])
-// CHECK: "qpu.circuit"
+// CHECK: quantum.Rz(%[[CAPTURED]]) %{{.*}}
+// CHECK: qpu.circuit
 // CHECK: arith.constant [[PI]] : f64
 // CHECK: arith.constant [[PI]] : f64
 // CHECK: arith.constant [[TAU:6\.28318[0-9]*]] : f64
@@ -75,9 +75,9 @@ include "Inputs/includes/builtin-constants.inc";
 // CHECK: arith.constant [[E:2\.71828[0-9]*]] : f64
 // CHECK: arith.constant [[E]] : f64
 // CHECK: %[[ARG:.*]] = arith.constant [[TAU]] : f64
-// CHECK: "quantum.call"(%{{.*}}, %[[ARG]]) <{callee = @rotate}>
+// CHECK: quantum.call @rotate(%{{.*}}, %[[ARG]])
 // CHECK: %[[INCLUDED:.*]] = arith.constant [[E]] : f64
-// CHECK: "quantum.Rx"(%{{.*}}, %[[INCLUDED]])
+// CHECK: quantum.Rx(%[[INCLUDED]]) %{{.*}}
 
 // -----
 
@@ -109,21 +109,21 @@ rx(rotation) q;
 }
 
 // CHECK-LABEL: module {
-// CHECK: sym_name = "rotate"
-// CHECK: "quantum.Rx"
-// CHECK: sym_name = "captured"
+// CHECK: quantum.gate @rotate
+// CHECK: quantum.Rx
+// CHECK: quantum.gate @captured
 // CHECK: %[[CAPTURED:.*]] = arith.constant 2.500000e-01 : f64
-// CHECK: "quantum.Rz"(%{{.*}}, %[[CAPTURED]])
+// CHECK: quantum.Rz(%[[CAPTURED]]) %{{.*}}
 // Local classical registers do not become circuit outputs.
-// CHECK: "qpu.circuit"() <{function_type = () -> ()
+// CHECK: qpu.circuit @main()
 // CHECK: %[[OUTER:.*]] = arith.constant 1.000000e+00 : f64
 // CHECK: %[[INNER:.*]] = arith.constant 2.000000e+00 : f64
-// CHECK: "quantum.call"(%{{.*}}, %[[INNER]]) <{callee = @rotate}>
+// CHECK: quantum.call @rotate(%{{.*}}, %[[INNER]])
 // CHECK: %[[UPDATED:.*]] = arith.constant 3.000000e+00 : f64
-// CHECK: callee = @captured
-// CHECK: "quantum.Rx"(%{{.*}}, %[[UPDATED]])
-// CHECK: "quantum.barrier"(%{{.*}})
-// CHECK: "quantum.Rx"(%{{.*}}, %[[OUTER]])
+// CHECK: quantum.call @captured
+// CHECK: quantum.Rx(%[[UPDATED]]) %{{.*}}
+// CHECK: quantum.barrier (%{{.*}})
+// CHECK: quantum.Rx(%[[OUTER]]) %{{.*}}
 
 // -----
 
@@ -165,10 +165,10 @@ cp(pi / 4) q[0], q[1];
 cp(pi / 8) q[0], q[1];
 
 // CHECK-LABEL: module {
-// CHECK: sym_name = "foldedPhase"
+// CHECK: quantum.gate @foldedPhase
 // CHECK: %[[GATE_PHASE:.*]] = arith.constant 1.5707963267948966 : f64
-// CHECK: "quantum.Rz"(%{{.*}}, %[[GATE_PHASE]])
-// CHECK: "qpu.circuit"
+// CHECK: quantum.Rz(%[[GATE_PHASE]]) %{{.*}}
+// CHECK: qpu.circuit
 // CHECK: arith.constant 3.500000e+00 : f64
 // CHECK: arith.constant 3.500000e+00 : f64
 // CHECK: arith.constant 1.200000e+01 : f64
@@ -177,10 +177,10 @@ cp(pi / 8) q[0], q[1];
 // CHECK: arith.constant -1.000000e+00 : f64
 // CHECK: arith.constant 5.000000e-01 : f64
 // CHECK: arith.constant -1.5707963267948966 : f64
-// CHECK: callee = @foldedPhase
+// CHECK: quantum.call @foldedPhase
 // CHECK: %[[HALF:.*]] = arith.constant 1.5707963267948966 : f64
-// CHECK: "quantum.CU1"(%{{.*}}, %{{.*}}, %[[HALF]])
+// CHECK: quantum.CU1(%[[HALF]]) %{{.*}}, %{{.*}}
 // CHECK: %[[QUARTER:.*]] = arith.constant 0.78539816339744828 : f64
-// CHECK: "quantum.CU1"(%{{.*}}, %{{.*}}, %[[QUARTER]])
+// CHECK: quantum.CU1(%[[QUARTER]]) %{{.*}}, %{{.*}}
 // CHECK: %[[EIGHTH:.*]] = arith.constant 0.39269908169872414 : f64
-// CHECK: "quantum.CU1"(%{{.*}}, %{{.*}}, %[[EIGHTH]])
+// CHECK: quantum.CU1(%[[EIGHTH]]) %{{.*}}, %{{.*}}

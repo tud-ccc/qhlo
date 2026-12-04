@@ -6,9 +6,9 @@
 // Coverage: Scalar measurement bits and classical conditions.
 
 // CHECK: qpu.module @inverseqft2
-// CHECK: sym_name = "main"
-// CHECK: "qpu.to_bits"
-// CHECK: "qpu.bits_eq"
+// CHECK: @main
+// CHECK: qpu.to_bits
+// CHECK: qpu.bits_eq
 // Measurement-dependent rotations must remain conditional.
 // CHECK-COUNT-6: scf.if
-// CHECK: "qpu.return"
+// CHECK: qpu.return

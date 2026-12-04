@@ -1,6 +1,6 @@
 add_mlir_library(QuantumInterfaces
     InferAffineSupportInterface.cpp
-    InferRegisterRangesInterface.cpp
+    InferRegisterMappingInterface.cpp
     InferPhasePolynomialInterface.cpp
     NativePhaseOpInterface.cpp
 

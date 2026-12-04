@@ -8,5 +8,5 @@
 // Require a completed circuit, not just the current empty module/circuit skeleton.
 
 // CHECK: qpu.module @alignment
-// CHECK: sym_name = "main"
-// CHECK: "qpu.return"
+// CHECK: @main
+// CHECK: qpu.return

@@ -6,13 +6,13 @@
 // Coverage: Measurement, conditional correction and empty custom gate.
 
 // CHECK: qpu.module @teleport
-// CHECK: sym_name = "main"
+// CHECK: @main
 // Conditional correction must stay conditional after scalar literals lower.
-// CHECK: "qpu.to_bits"
-// CHECK: "qpu.bits_eq"
+// CHECK: qpu.to_bits
+// CHECK: qpu.bits_eq
 // CHECK: scf.if
-// CHECK: "quantum.Z"
-// CHECK: "qpu.bits_eq"
+// CHECK: quantum.Z
+// CHECK: qpu.bits_eq
 // CHECK: scf.if
-// CHECK: "quantum.X"
-// CHECK: "qpu.return"
+// CHECK: quantum.X
+// CHECK: qpu.return

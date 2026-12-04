@@ -1,4 +1,6 @@
 add_mlir_dialect_library(QILLRIR
+        QILLRAssembly.cpp
+        QILLRAccess.cpp
         QILLRAttributes.cpp
         QILLRBase.cpp
         QILLROps.cpp
@@ -12,6 +14,7 @@ add_mlir_dialect_library(QILLRIR
         MLIRCallInterfaces
         MLIRFunctionInterfaces
         MLIRInferTypeOpInterface
+        MLIRPresburger
         MLIRIR
         QuantumIR
         MLIRParser

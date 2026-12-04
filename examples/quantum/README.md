@@ -78,4 +78,3 @@ Quantum teleportation transfers the state of a qubit from one location (Alice) t
 This protocol highlights the interplay between quantum entanglement and classical communication, demonstrating non-local transfer of quantum information.
 
 ---
-

@@ -24,7 +24,7 @@
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
 #include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.h"
 #include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.h"
-#include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.h"
+#include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.h"
 #include "quantum-mlir/Dialect/Quantum/Interfaces/NativePhaseOpInterface.h"
 
 #include "llvm/ADT/STLExtras.h"

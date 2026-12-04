@@ -45,25 +45,30 @@ struct DecomposeU3Pattern : public OpConversionPattern<qillr::U3Op> {
         auto qubit = adaptor.getInput();
 
         // U3(theta, phi, lambda) = Rz(phi) -> Ry(theta) -> Rz(lambda)
-        qillr::RzOp::create(
+        auto rz1 = qillr::RzOp::create(
             rewriter,
             loc,
             qubit,
             adaptor.getPhi(),
             op.getIndex());
-        qillr::RyOp::create(
+        auto ry = qillr::RyOp::create(
             rewriter,
             loc,
             qubit,
             adaptor.getTheta(),
             op.getIndex());
-        qillr::RzOp::create(
+        auto rz2 = qillr::RzOp::create(
             rewriter,
             loc,
             qubit,
             adaptor.getLambda(),
             op.getIndex());
 
+        if (auto accesses = op.getInputAccessesAttr()) {
+            rz1.setInputAccessesAttr(accesses);
+            ry.setInputAccessesAttr(accesses);
+            rz2.setInputAccessesAttr(accesses);
+        }
         rewriter.eraseOp(op);
 
         return success();

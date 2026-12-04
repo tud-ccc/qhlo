@@ -12,7 +12,7 @@
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumAttributes.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.h"
 #include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.h"
-#include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterRangesInterface.h"
+#include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.h"
 
 #include <array>
 #include <cstddef>
@@ -111,56 +111,91 @@ struct QuantumInlinerInterface : public DialectInlinerInterface {
 } // namespace
 
 //===--------------------------------------------------------------------===//
-// InferRegisterRangesInterface Hooks
+// InferRegisterMappingInterface Hooks
 //===--------------------------------------------------------------------===//
 
-void AllocOp::inferResultRanges(
-    ArrayRef<RegisterRanges>,
-    SetRangeFn setResultRanges)
+void AllocOp::inferResultMappings(
+    ArrayRef<RegisterMappingValue>,
+    SetRegisterMappingFn setResultMapping)
 {
-    auto zero = llvm::APInt(64, 0);
-    auto size = llvm::APInt(64, getResult().getType().getSize());
-    ConstantIntRanges range(zero, size, zero, size);
-    setResultRanges(
+    auto segment = RegisterSegment::get(
         getResult(),
-        RegisterRanges(ConstantRegisterRanges(getResult(), range)));
+        0,
+        getResult().getType().getSize() - 1);
+    if (failed(segment)) {
+        setResultMapping(getResult(), RegisterMappingValue::unknown());
+        return;
+    }
+    auto mapping = RegisterMapping::get({*segment});
+    setResultMapping(
+        getResult(),
+        RegisterMappingValue::known(std::move(*mapping)));
 }
 
-void DeallocateOp::inferResultRanges(ArrayRef<RegisterRanges>, SetRangeFn)
-{ return; }
+void DeallocateOp::inferResultMappings(
+    ArrayRef<RegisterMappingValue>,
+    SetRegisterMappingFn)
+{}
 
-void SplitOp::inferResultRanges(
-    ArrayRef<RegisterRanges> argRanges,
-    SetRangeFn setResultRanges)
+void SplitOp::inferResultMappings(
+    ArrayRef<RegisterMappingValue> operandMappings,
+    SetRegisterMappingFn setResultMapping)
 {
-    // Split op takes an input and returns multiple outputs each holding a
-    // subintervals
-    assert(argRanges.size() == 1 && "Only expect a single input to split");
-    RegisterRanges splitRange = argRanges[0];
+    assert(operandMappings.size() == 1);
+    const auto &input = operandMappings.front();
+    if (!input.isKnown()) {
+        for (auto result : getResults()) setResultMapping(result, input);
+        return;
+    }
+    uint64_t offset = 0;
     for (auto result : getResults()) {
-        auto ty = llvm::dyn_cast_if_present<QubitType>(result.getType());
-        if (!ty) continue;
-        auto resRange = splitRange.take_front(ty.getSize());
-        splitRange = splitRange.drop_front(ty.getSize());
-        setResultRanges(result, resRange);
+        uint64_t size = llvm::cast<QubitType>(result.getType()).getSize();
+        auto mapping = input.getMapping().slice(offset, size);
+        setResultMapping(
+            result,
+            succeeded(mapping)
+                ? RegisterMappingValue::known(std::move(*mapping))
+                : RegisterMappingValue::unknown());
+        offset += size;
     }
 }
 
-void MergeOp::inferResultRanges(
-    ArrayRef<RegisterRanges> argRanges,
-    SetRangeFn setResultRanges)
+void MergeOp::inferResultMappings(
+    ArrayRef<RegisterMappingValue> operandMappings,
+    SetRegisterMappingFn setResultMapping)
 {
-    RegisterRanges result;
-    for (RegisterRanges arg : argRanges)
-        result = RegisterRanges::join(result, arg);
-
-    setResultRanges(getResult(), result);
+    // Any unknown operand makes the complete sequence unknown. Otherwise wait
+    // for every operand before constructing an exact concatenation.
+    if (llvm::any_of(operandMappings, [](const auto &value) {
+            return value.isUnknown();
+        })) {
+        setResultMapping(getResult(), RegisterMappingValue::unknown());
+        return;
+    }
+    if (llvm::any_of(operandMappings, [](const auto &value) {
+            return value.isUninitialized();
+        })) {
+        setResultMapping(getResult(), RegisterMappingValue());
+        return;
+    }
+    RegisterMapping result;
+    for (const auto &operand : operandMappings) {
+        auto combined = result.concat(operand.getMapping());
+        if (failed(combined)) {
+            setResultMapping(getResult(), RegisterMappingValue::unknown());
+            return;
+        }
+        result = std::move(*combined);
+    }
+    setResultMapping(
+        getResult(),
+        RegisterMappingValue::known(std::move(result)));
 }
 
-void MeasureOp::inferResultRanges(
-    ArrayRef<RegisterRanges> argRanges,
-    SetRangeFn setResultRanges)
-{ setResultRanges(getResult(), argRanges[0]); }
+void MeasureOp::inferResultMappings(
+    ArrayRef<RegisterMappingValue> operandMappings,
+    SetRegisterMappingFn setResultMapping)
+{ setResultMapping(getResult(), operandMappings.front()); }
 
 //===--------------------------------------------------------------------===//
 // InferPhasePolynomialInterface Hooks
@@ -586,6 +621,36 @@ FunctionType GateCallOp::getCalleeType()
 //===----------------------------------------------------------------------===//
 // GateOp
 //===----------------------------------------------------------------------===//
+
+ParseResult GateOp::parse(OpAsmParser &parser, OperationState &result)
+{
+    auto buildType = [](Builder &builder,
+                        ArrayRef<Type> arguments,
+                        ArrayRef<Type> results,
+                        function_interface_impl::VariadicFlag,
+                        std::string &) {
+        return builder.getFunctionType(arguments, results);
+    };
+    return function_interface_impl::parseFunctionOp(
+        parser,
+        result,
+        false,
+        getFunctionTypeAttrName(result.name),
+        buildType,
+        getArgAttrsAttrName(result.name),
+        getResAttrsAttrName(result.name));
+}
+
+void GateOp::print(OpAsmPrinter &printer)
+{
+    function_interface_impl::printFunctionOp(
+        printer,
+        *this,
+        false,
+        getFunctionTypeAttrName(),
+        getArgAttrsAttrName(),
+        getResAttrsAttrName());
+}
 
 GateOp GateOp::create(
     Location location,

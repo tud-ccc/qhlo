@@ -8,7 +8,7 @@
 // Require a completed circuit, not just the current empty module/circuit skeleton.
 
 // CHECK: qpu.module @inverseqft1
-// CHECK: sym_name = "main"
+// CHECK: @main
 // Constant folding must not hide the missing measurement-dependent branches.
 // CHECK-COUNT-11: scf.if
-// CHECK: "qpu.return"
+// CHECK: qpu.return

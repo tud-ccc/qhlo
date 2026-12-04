@@ -61,10 +61,10 @@ func.func @quantum_gate(%reg : !quantum.qubit<1>) -> (!quantum.qubit<1>) {
 // An omitted control count means one control; classical parameters may be captured.
 // CHECK-LABEL: func.func @controlled_phase(
 // CHECK-SAME: %[[CONTROL:[^:]+]]: !quantum.qubit<1>, %[[TARGET:[^:]+]]: !quantum.qubit<1>, %[[ANGLE:[^:]+]]: f64
-// CHECK: %[[R:.*]]:2 = "quantum.ctrl"(%[[CONTROL]], %[[TARGET]]) <{nctrls = 1 : index}>
+// CHECK: %[[R:.*]]:2 = quantum.ctrl (%[[CONTROL]], %[[TARGET]])
 // CHECK: ^bb0(%[[ARG:[^:]+]]: !quantum.qubit<1>):
-// CHECK: %[[PHASE:.*]] = "quantum.P"(%[[ARG]], %[[ANGLE]])
-// CHECK: "quantum.yield"(%[[PHASE]]) : (!quantum.qubit<1>) -> ()
+// CHECK: %[[PHASE:.*]] = quantum.P(%[[ANGLE]]) %[[ARG]]
+// CHECK: quantum.yield %[[PHASE]] : !quantum.qubit<1>
 // CHECK: return %[[R]]#0, %[[R]]#1 : !quantum.qubit<1>, !quantum.qubit<1>
 func.func @controlled_phase(%control: !quantum.qubit<1>, %target: !quantum.qubit<1>, %angle: f64) -> (!quantum.qubit<1>, !quantum.qubit<1>) {
     %r:2 = "quantum.ctrl"(%control, %target) ({
@@ -80,10 +80,10 @@ func.func @controlled_phase(%control: !quantum.qubit<1>, %target: !quantum.qubit
 // Controls are scalar; targets can be registers. Only targets enter the body.
 // CHECK-LABEL: func.func @two_controls(
 // CHECK-SAME: %[[C0:[^:]+]]: !quantum.qubit<1>, %[[C1:[^:]+]]: !quantum.qubit<1>, %[[TARGET:[^:]+]]: !quantum.qubit<2>
-// CHECK: %[[R:.*]]:3 = "quantum.ctrl"(%[[C0]], %[[C1]], %[[TARGET]]) <{nctrls = 2 : index}>
+// CHECK: %[[R:.*]]:3 = quantum.ctrl (%[[C0]], %[[C1]], %[[TARGET]]) {nctrls = 2 : index}
 // CHECK: ^bb0(%[[ARG:[^:]+]]: !quantum.qubit<2>):
-// CHECK: %[[X:.*]] = "quantum.X"(%[[ARG]])
-// CHECK: "quantum.yield"(%[[X]]) : (!quantum.qubit<2>) -> ()
+// CHECK: %[[X:.*]] = quantum.X %[[ARG]]
+// CHECK: quantum.yield %[[X]] : !quantum.qubit<2>
 // CHECK: return %[[R]]#0, %[[R]]#1, %[[R]]#2 : !quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<2>
 func.func @two_controls(%c0: !quantum.qubit<1>, %c1: !quantum.qubit<1>, %target: !quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<2>) {
     %r:3 = "quantum.ctrl"(%c0, %c1, %target) <{nctrls = 2 : index}> ({

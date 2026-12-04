@@ -5,18 +5,18 @@
 // Based on Feynman loop-simple, loop-h and loop-null. Only outer phases merge.
 module {
 qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "loop_preserves_control_phase"
+// CHECK-LABEL: qpu.circuit @loop_preserves_control_phase
 "qpu.circuit"() <{function_type = (i64, f64, f64, f64) -> (), sym_name = "loop_preserves_control_phase"}> ({
 ^bb0(%limit: i64, %alpha: f64, %beta: f64, %gamma: f64):
-  // CHECK: ^bb0(%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64, %[[GAMMA:.*]]: f64):
-  // CHECK: %[[A:.*]] = "quantum.alloc"
+  // CHECK-SAME: (%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64, %[[GAMMA:.*]]: f64)
+  // CHECK: %[[A:.*]] = quantum.alloc
   %a = "quantum.alloc"() : () -> !quantum.qubit<1>
   %b = "quantum.alloc"() : () -> !quantum.qubit<1>
   %c = "quantum.alloc"() : () -> !quantum.qubit<1>
   %zero = arith.constant 0 : i64
   %one = arith.constant 1 : i64
   // CHECK: %[[SUM:.*]] = arith.addf %[[ALPHA]], %[[BETA]] : f64
-  // CHECK-NEXT: %[[RZ:.*]] = "quantum.Rz"(%[[A]], %[[SUM]])
+  // CHECK-NEXT: %[[RZ:.*]] = quantum.Rz(%[[SUM]]) %[[A]]
   %a1 = "quantum.Rz"(%a, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
   // CHECK-NEXT: %[[LOOP:.*]]:4 = scf.while (%{{.*}} = %[[RZ]],
   %out:4 = scf.while (%qa = %a1, %qb = %b, %qc = %c, %i = %zero) : (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>, i64) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>, i64) {
@@ -25,24 +25,24 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   } do {
   // CHECK: ^bb0(%[[QA:.*]]: !quantum.qubit<1>, %[[QB:.*]]: !quantum.qubit<1>, %[[QC:.*]]: !quantum.qubit<1>, %[[I:.*]]: i64):
   ^bb0(%qa: !quantum.qubit<1>, %qb: !quantum.qubit<1>, %qc: !quantum.qubit<1>, %i: i64):
-    // CHECK-NEXT: %[[CXA:.*]], %[[CXB:.*]] = "quantum.CNOT"(%[[QA]], %[[QB]])
+    // CHECK-NEXT: %[[CXA:.*]], %[[CXB:.*]] = quantum.CNOT %[[QA]], %[[QB]]
     %a2, %b2 = "quantum.CNOT"(%qa, %qb) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-    // CHECK-NEXT: %[[H:.*]] = "quantum.H"(%[[QC]])
+    // CHECK-NEXT: %[[H:.*]] = quantum.H %[[QC]]
     %c2 = "quantum.H"(%qc) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-    // CHECK-NEXT: %[[BODY:.*]] = "quantum.Rz"(%[[CXA]], %[[GAMMA]])
+    // CHECK-NEXT: %[[BODY:.*]] = quantum.Rz(%[[GAMMA]]) %[[CXA]]
     %a3 = "quantum.Rz"(%a2, %gamma) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
     // CHECK-NEXT: %[[NEXT:.*]] = arith.addi %[[I]],
     %next = arith.addi %i, %one : i64
     // CHECK-NEXT: scf.yield %[[BODY]], %[[CXB]], %[[H]], %[[NEXT]]
     scf.yield %a3, %b2, %c2, %next : !quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>, i64
   }
-  // CHECK-NOT: "quantum.Rz"
+  // CHECK-NOT: quantum.Rz
   %a4 = "quantum.Rz"(%out#0, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK: "quantum.deallocate"(%[[LOOP]]#0)
+  // CHECK: quantum.deallocate %[[LOOP]]#0
   "quantum.deallocate"(%a4) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: "quantum.deallocate"(%[[LOOP]]#1)
+  // CHECK-NEXT: quantum.deallocate %[[LOOP]]#1
   "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: "quantum.deallocate"(%[[LOOP]]#2)
+  // CHECK-NEXT: quantum.deallocate %[[LOOP]]#2
   "quantum.deallocate"(%out#2) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()
@@ -54,22 +54,22 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
 // Based on Feynman loop-swap. SWAP preserves XOR parity but changes individual wire parity.
 module {
 qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "loop_swap_preserves_xor_phase"
+// CHECK-LABEL: qpu.circuit @loop_swap_preserves_xor_phase
 "qpu.circuit"() <{function_type = (i64, f64, f64) -> (), sym_name = "loop_swap_preserves_xor_phase"}> ({
 ^bb0(%limit: i64, %alpha: f64, %beta: f64):
-  // CHECK: ^bb0(%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
-  // CHECK: %[[A:.*]] = "quantum.alloc"
+  // CHECK-SAME: (%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64)
+  // CHECK: %[[A:.*]] = quantum.alloc
   %a = "quantum.alloc"() : () -> !quantum.qubit<1>
-  // CHECK-NEXT: %[[B:.*]] = "quantum.alloc"
+  // CHECK-NEXT: %[[B:.*]] = quantum.alloc
   %b = "quantum.alloc"() : () -> !quantum.qubit<1>
   %zero = arith.constant 0 : i64
   %one = arith.constant 1 : i64
-  // CHECK: %[[PREA:.*]], %[[PREB:.*]] = "quantum.CNOT"(%[[A]], %[[B]])
+  // CHECK: %[[PREA:.*]], %[[PREB:.*]] = quantum.CNOT %[[A]], %[[B]]
   %a1, %b1 = "quantum.CNOT"(%a, %b) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
   // CHECK-NEXT: %[[SUM:.*]] = arith.addf %[[ALPHA]], %[[BETA]] : f64
-  // CHECK-NEXT: %[[RZ:.*]] = "quantum.Rz"(%[[PREB]], %[[SUM]])
+  // CHECK-NEXT: %[[RZ:.*]] = quantum.Rz(%[[SUM]]) %[[PREB]]
   %b2 = "quantum.Rz"(%b1, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK-NEXT: %[[UNCOMPUTEA:.*]], %[[UNCOMPUTEB:.*]] = "quantum.CNOT"(%[[PREA]], %[[RZ]])
+  // CHECK-NEXT: %[[UNCOMPUTEA:.*]], %[[UNCOMPUTEB:.*]] = quantum.CNOT %[[PREA]], %[[RZ]]
   %a3, %b3 = "quantum.CNOT"(%a1, %b2) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
   // CHECK-NEXT: %[[LOOP:.*]]:3 = scf.while (%{{.*}} = %[[UNCOMPUTEA]], %{{.*}} = %[[UNCOMPUTEB]],
   %out:3 = scf.while (%qa = %a3, %qb = %b3, %i = %zero) : (!quantum.qubit<1>, !quantum.qubit<1>, i64) -> (!quantum.qubit<1>, !quantum.qubit<1>, i64) {
@@ -78,22 +78,22 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   } do {
   // CHECK: ^bb0(%[[QA:.*]]: !quantum.qubit<1>, %[[QB:.*]]: !quantum.qubit<1>, %[[I:.*]]: i64):
   ^bb0(%qa: !quantum.qubit<1>, %qb: !quantum.qubit<1>, %i: i64):
-    // CHECK-NEXT: %[[SWAPA:.*]], %[[SWAPB:.*]] = "quantum.SWAP"(%[[QA]], %[[QB]])
+    // CHECK-NEXT: %[[SWAPA:.*]], %[[SWAPB:.*]] = quantum.SWAP %[[QA]], %[[QB]]
     %sa, %sb = "quantum.SWAP"(%qa, %qb) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
     // CHECK-NEXT: %[[NEXT:.*]] = arith.addi %[[I]],
     %next = arith.addi %i, %one : i64
     // CHECK-NEXT: scf.yield %[[SWAPA]], %[[SWAPB]], %[[NEXT]]
     scf.yield %sa, %sb, %next : !quantum.qubit<1>, !quantum.qubit<1>, i64
   }
-  // CHECK-NEXT: %[[POSTA:.*]], %[[POSTB:.*]] = "quantum.CNOT"(%[[LOOP]]#0, %[[LOOP]]#1)
+  // CHECK-NEXT: %[[POSTA:.*]], %[[POSTB:.*]] = quantum.CNOT %[[LOOP]]#0, %[[LOOP]]#1
   %a4, %b4 = "quantum.CNOT"(%out#0, %out#1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-  // CHECK-NOT: "quantum.Rz"
+  // CHECK-NOT: quantum.Rz
   %b5 = "quantum.Rz"(%b4, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK: %[[FINALA:.*]], %[[FINALB:.*]] = "quantum.CNOT"(%[[POSTA]], %[[POSTB]])
+  // CHECK: %[[FINALA:.*]], %[[FINALB:.*]] = quantum.CNOT %[[POSTA]], %[[POSTB]]
   %a6, %b6 = "quantum.CNOT"(%a4, %b5) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-  // CHECK-NEXT: "quantum.deallocate"(%[[FINALA]])
+  // CHECK-NEXT: quantum.deallocate %[[FINALA]]
   "quantum.deallocate"(%a6) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: "quantum.deallocate"(%[[FINALB]])
+  // CHECK-NEXT: quantum.deallocate %[[FINALB]]
   "quantum.deallocate"(%b6) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()
@@ -105,17 +105,17 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
 // Based on Feynman loop-swap. SWAP preserves XOR parity but changes individual wire parity.
 module {
 qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
-// CHECK-LABEL: sym_name = "loop_swap_changes_wire_phase"
+// CHECK-LABEL: qpu.circuit @loop_swap_changes_wire_phase
 "qpu.circuit"() <{function_type = (i64, f64, f64) -> (), sym_name = "loop_swap_changes_wire_phase"}> ({
 ^bb0(%limit: i64, %alpha: f64, %beta: f64):
-  // CHECK: ^bb0(%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64):
-  // CHECK: %[[A:.*]] = "quantum.alloc"
+  // CHECK-SAME: (%[[LIMIT:.*]]: i64, %[[ALPHA:.*]]: f64, %[[BETA:.*]]: f64)
+  // CHECK: %[[A:.*]] = quantum.alloc
   %a = "quantum.alloc"() : () -> !quantum.qubit<1>
-  // CHECK-NEXT: %[[B:.*]] = "quantum.alloc"
+  // CHECK-NEXT: %[[B:.*]] = quantum.alloc
   %b = "quantum.alloc"() : () -> !quantum.qubit<1>
   %zero = arith.constant 0 : i64
   %one = arith.constant 1 : i64
-  // CHECK: %[[RZ:.*]] = "quantum.Rz"(%[[A]], %[[ALPHA]])
+  // CHECK: %[[RZ:.*]] = quantum.Rz(%[[ALPHA]]) %[[A]]
   %a3 = "quantum.Rz"(%a, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
   // CHECK-NEXT: %[[LOOP:.*]]:3 = scf.while (%{{.*}} = %[[RZ]], %{{.*}} = %[[B]],
   %out:3 = scf.while (%qa = %a3, %qb = %b, %i = %zero) : (!quantum.qubit<1>, !quantum.qubit<1>, i64) -> (!quantum.qubit<1>, !quantum.qubit<1>, i64) {
@@ -124,18 +124,18 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   } do {
   // CHECK: ^bb0(%[[QA:.*]]: !quantum.qubit<1>, %[[QB:.*]]: !quantum.qubit<1>, %[[I:.*]]: i64):
   ^bb0(%qa: !quantum.qubit<1>, %qb: !quantum.qubit<1>, %i: i64):
-    // CHECK-NEXT: %[[SWAPA:.*]], %[[SWAPB:.*]] = "quantum.SWAP"(%[[QA]], %[[QB]])
+    // CHECK-NEXT: %[[SWAPA:.*]], %[[SWAPB:.*]] = quantum.SWAP %[[QA]], %[[QB]]
     %sa, %sb = "quantum.SWAP"(%qa, %qb) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
     // CHECK-NEXT: %[[NEXT:.*]] = arith.addi %[[I]],
     %next = arith.addi %i, %one : i64
     // CHECK-NEXT: scf.yield %[[SWAPA]], %[[SWAPB]], %[[NEXT]]
     scf.yield %sa, %sb, %next : !quantum.qubit<1>, !quantum.qubit<1>, i64
   }
-  // CHECK-NEXT: %[[POST:.*]] = "quantum.Rz"(%[[LOOP]]#0, %[[BETA]])
+  // CHECK-NEXT: %[[POST:.*]] = quantum.Rz(%[[BETA]]) %[[LOOP]]#0
   %a4 = "quantum.Rz"(%out#0, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK-NEXT: "quantum.deallocate"(%[[POST]])
+  // CHECK-NEXT: quantum.deallocate %[[POST]]
   "quantum.deallocate"(%a4) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: "quantum.deallocate"(%[[LOOP]]#1)
+  // CHECK-NEXT: quantum.deallocate %[[LOOP]]#1
   "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()

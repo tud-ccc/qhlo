@@ -28,6 +28,8 @@ void populateUGatesDecompositionPatterns(RewritePatternSet &patterns);
 /// Constructs the lower-funnel-shift pass.
 std::unique_ptr<Pass> createDecomposeUGatesPass();
 
+std::unique_ptr<Pass> createExpandRegisterAccessesPass();
+
 void populateReplaceRepeatedMeasurementReadsPatterns(
     RewritePatternSet &patterns,
     DominanceInfo &domInfo);

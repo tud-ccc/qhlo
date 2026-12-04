@@ -133,6 +133,36 @@ static void printExecuteOperandList(
 //===----------------------------------------------------------------------===//
 // CircuitOp
 //===----------------------------------------------------------------------===//
+ParseResult CircuitOp::parse(OpAsmParser &parser, OperationState &result)
+{
+    auto buildType = [](Builder &builder,
+                        ArrayRef<Type> arguments,
+                        ArrayRef<Type> results,
+                        function_interface_impl::VariadicFlag,
+                        std::string &) {
+        return builder.getFunctionType(arguments, results);
+    };
+    return function_interface_impl::parseFunctionOp(
+        parser,
+        result,
+        false,
+        getFunctionTypeAttrName(result.name),
+        buildType,
+        getArgAttrsAttrName(result.name),
+        getResAttrsAttrName(result.name));
+}
+
+void CircuitOp::print(OpAsmPrinter &printer)
+{
+    function_interface_impl::printFunctionOp(
+        printer,
+        *this,
+        false,
+        getFunctionTypeAttrName(),
+        getArgAttrsAttrName(),
+        getResAttrsAttrName());
+}
+
 CircuitOp CircuitOp::create(
     Location location,
     StringRef name,

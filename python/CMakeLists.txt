@@ -19,17 +19,6 @@ declare_mlir_dialect_python_bindings(
   DIALECT_NAME qillr
 )
 
-declare_mlir_python_sources(RVSDGPythonSources)
-
-declare_mlir_dialect_python_bindings(
-  ADD_TO_PARENT RVSDGPythonSources
-  ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mlir_quantum"
-  TD_FILE dialects/RVSDGOps.td
-  SOURCES
-    dialects/rvsdg.py
-  DIALECT_NAME rvsdg
-)
-
 declare_mlir_python_sources(QuantumPythonSources)
 
 declare_mlir_dialect_python_bindings(
@@ -76,20 +65,6 @@ declare_mlir_python_extension(QILLRPythonSources.NanobindExtension
     MLIRCAPIQILLR
 )
 
-declare_mlir_python_extension(RVSDGPythonSources.NanobindExtension
-  MODULE_NAME _mlirDialectsRVSDG
-  ADD_TO_PARENT RVSDGPythonSources
-  ROOT_DIR "${PYTHON_SOURCE_DIR}"
-  PYTHON_BINDINGS_LIBRARY nanobind
-  SOURCES
-    DialectRVSDG.cpp
-  PRIVATE_LINK_LIBS
-    LLVMSupport
-  EMBED_CAPI_LINK_LIBS
-    MLIRCAPIIR
-    MLIRCAPIRVSDG
-)
-
 declare_mlir_python_extension(QuantumPythonSources.NanobindExtension
   MODULE_NAME _mlirDialectsQuantum
   ADD_TO_PARENT QuantumPythonSources
@@ -133,17 +108,6 @@ add_mlir_python_common_capi_library(QILLRPythonCAPI
     MLIRPythonSources.Core
 )
 
-add_mlir_python_common_capi_library(RVSDGPythonCAPI
-  INSTALL_COMPONENT RVSDGPythonModules
-  INSTALL_DESTINATION "${MLIR_BINDINGS_PYTHON_INSTALL_PREFIX}/_mlir_libs"
-  OUTPUT_DIRECTORY "${MLIR_BINARY_DIR}/${MLIR_BINDINGS_PYTHON_INSTALL_PREFIX}/_mlir_libs"
-  RELATIVE_INSTALL_ROOT "../../../.."
-  DECLARED_SOURCES
-    RVSDGPythonSources
-    MLIRPythonExtension.RegisterEverything
-    MLIRPythonSources.Core
-)
-
 add_mlir_python_common_capi_library(QuantumPythonCAPI
   INSTALL_COMPONENT QuantumPythonModules
   INSTALL_DESTINATION "${MLIR_BINDINGS_PYTHON_INSTALL_PREFIX}/_mlir_libs"
@@ -181,15 +145,6 @@ add_mlir_python_modules(QILLRPythonModules
     MLIRPythonSources
   COMMON_CAPI_LINK_LIBS
     QILLRPythonCAPI
-)
-
-add_mlir_python_modules(RVSDGPythonModules
-  ROOT_PREFIX "${StandalonePythonModules_ROOT_PREFIX}"
-  INSTALL_PREFIX "${MLIR_BINDINGS_PYTHON_INSTALL_PREFIX}"
-  DECLARED_SOURCES
-    RVSDGPythonSources
-  COMMON_CAPI_LINK_LIBS
-    RVSDGPythonCAPI
 )
 
 add_mlir_python_modules(QuantumPythonModules

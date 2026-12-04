@@ -17,6 +17,7 @@
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLR.h"
+#include "quantum-mlir/Dialect/QILLR/IR/QILLRAccess.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUOps.h"
 
@@ -42,15 +43,17 @@ struct mlir::qillr::AllocationAnalysis {
 
     AllocationAnalysis(Operation* op)
     {
-        int64_t allocOpId = 0;
-        int64_t allocResultOpId = 0;
 
         // Walk through all operations in the module and find AllocOp
-        op->walk([&](AllocOp allocOp) { allocMapping[allocOp] = allocOpId++; });
+        op->walk([&](AllocOp allocOp) {
+            allocMapping[allocOp] = qubitCount;
+            qubitCount += allocOp.getResult().getType().getSize();
+        });
 
         // Walk through all operations in the module and find AllocResultOp
         op->walk([&](AllocResultOp allocResultOp) {
-            resultMapping[allocResultOp] = allocResultOpId++;
+            resultMapping[allocResultOp] = resultCount;
+            resultCount += allocResultOp.getResult().getType().getSize();
         });
     }
 
@@ -58,8 +61,8 @@ struct mlir::qillr::AllocationAnalysis {
     bool verify() const
     { return (getQubitCount() >= 0) && (getResultCount() >= 0); }
 
-    int64_t getQubitCount() const { return allocMapping.size(); }
-    int64_t getResultCount() const { return resultMapping.size(); }
+    int64_t getQubitCount() const { return qubitCount; }
+    int64_t getResultCount() const { return resultCount; }
 
     int64_t getQubitId(AllocOp allocOp) const
     {
@@ -77,6 +80,8 @@ struct mlir::qillr::AllocationAnalysis {
     }
 
 private:
+    int64_t qubitCount = 0;
+    int64_t resultCount = 0;
     llvm::DenseMap<AllocOp, int64_t> allocMapping;
     llvm::DenseMap<AllocResultOp, int64_t> resultMapping;
 };
@@ -241,7 +246,7 @@ struct ToBitsOpPattern : public ConvertOpToLLVMPattern<qpu::ToBitsOp> {
         qpu::ToBitsOpAdaptor adaptor,
         ConversionPatternRewriter &rewriter) const override
     {
-        if (!llvm::isa<qillr::ResultType>(op.getSrc().getType()))
+        if (!llvm::isa<qillr::RRegType>(op.getSrc().getType()))
             return rewriter.notifyMatchFailure(op, "requires a QILLR result");
         auto tensorType =
             llvm::dyn_cast<RankedTensorType>(op.getDst().getType());
@@ -323,6 +328,30 @@ private:
     AllocationAnalysis &analysis;
 };
 
+static Value getIndexedHandle(
+    Value base,
+    int64_t index,
+    ConversionPatternRewriter &rewriter,
+    Location loc)
+{
+    if (index == 0) return base;
+    auto i64 = rewriter.getI64Type();
+    auto id = LLVM::PtrToIntOp::create(rewriter, loc, i64, base);
+    auto offset = LLVM::ConstantOp::create(
+        rewriter,
+        loc,
+        i64,
+        rewriter.getI64IntegerAttr(index));
+    auto element = LLVM::AddOp::create(rewriter, loc, id, offset);
+    return LLVM::IntToPtrOp::create(
+               rewriter,
+               loc,
+               base.getType(),
+               element.getResult(),
+               nullptr)
+        .getResult();
+}
+
 struct HOpPattern : public ConvertOpToLLVMPattern<HOp> {
     using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
 
@@ -349,7 +378,11 @@ struct HOpPattern : public ConvertOpToLLVMPattern<HOp> {
             ensureFunctionDeclaration(rewriter, op, qirName, qirSignature);
 
         // Get the qubit argument from the operation
-        Value inputQubit = adaptor.getInput();
+        Value inputQubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         // Create the call operation to apply the Hadamard gate
         LLVM::CallOp::create(
@@ -390,7 +423,11 @@ struct XOpPattern : public ConvertOpToLLVMPattern<XOp> {
         LLVM::LLVMFuncOp fnDecl =
             ensureFunctionDeclaration(rewriter, op, qirName, qirSignature);
 
-        Value inputQubit = adaptor.getInput();
+        Value inputQubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         rewriter.replaceOpWithNewOp<LLVM::CallOp>(
             op,
             TypeRange{},
@@ -424,7 +461,11 @@ struct YOpPattern : public ConvertOpToLLVMPattern<YOp> {
 
         LLVM::LLVMFuncOp fnDecl =
             ensureFunctionDeclaration(rewriter, op, qirName, qirSignature);
-        Value inputQubit = adaptor.getInput();
+        Value inputQubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         LLVM::CallOp::create(
             rewriter,
             loc,
@@ -459,7 +500,11 @@ struct ZOpPattern : public ConvertOpToLLVMPattern<ZOp> {
 
         LLVM::LLVMFuncOp fnDecl =
             ensureFunctionDeclaration(rewriter, op, qirName, qirSignature);
-        Value inputQubit = adaptor.getInput();
+        Value inputQubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         LLVM::CallOp::create(
             rewriter,
             loc,
@@ -498,8 +543,17 @@ struct COpPattern : public ConvertOpToLLVMPattern<OpTy> {
         auto fnDecl = ensureFunctionDeclaration(rewriter, op, qirName, fnTy);
 
         // pull the two operands (control, target)
-        auto control = adaptor.getOperands()[0];
-        auto target = adaptor.getOperands()[1];
+        auto groups = qillr::getRegisterOperandGroups(op);
+        auto control = getIndexedHandle(
+            adaptor.getOperands()[0],
+            groups[0].legacyIndex.value_or(0),
+            rewriter,
+            loc);
+        auto target = getIndexedHandle(
+            adaptor.getOperands()[1],
+            groups[1].legacyIndex.value_or(0),
+            rewriter,
+            loc);
 
         // replace with a direct call
         rewriter.replaceOpWithNewOp<LLVM::CallOp>(
@@ -526,7 +580,11 @@ struct RotationOpLowering : public ConvertOpToLLVMPattern<OpType> {
         Location loc = op.getLoc();
         MLIRContext* ctx = op.getContext();
 
-        Value inputQubit = adaptor.getInput();
+        Value inputQubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         Value angleOperand = adaptor.getAngle();
 
         Type f64Type = rewriter.getF64Type();
@@ -592,7 +650,11 @@ struct U3OpLowering : public ConvertOpToLLVMPattern<U3Op> {
         Location loc = op.getLoc();
         MLIRContext* ctx = getContext();
 
-        Value qubit = adaptor.getInput();
+        Value qubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         Value theta = adaptor.getTheta();
         Value phi = adaptor.getPhi();
         Value lambda = adaptor.getLambda();
@@ -677,8 +739,16 @@ struct MeasureOpPattern : public ConvertOpToLLVMPattern<MeasureOp> {
             measureFnName,
             measureFnType);
 
-        Value qubit = adaptor.getInput();
-        Value resultPtr = adaptor.getResult();
+        Value qubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getInputIndex().value_or(0),
+            rewriter,
+            op.getLoc());
+        Value resultPtr = getIndexedHandle(
+            adaptor.getResult().front(),
+            op.getResultIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         rewriter.replaceOpWithNewOp<LLVM::CallOp>(
             op,
@@ -700,7 +770,11 @@ struct U1OpLowering : public ConvertOpToLLVMPattern<U1Op> {
     {
         Location loc = op.getLoc();
         auto lambda = adaptor.getLambda();
-        auto qubit = adaptor.getInput();
+        auto qubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         // __quantum__qis__u1__body(double, ptr) -> void
         StringRef fnName = "__quantum__qis__u1__body";
@@ -732,7 +806,11 @@ struct U2OpLowering : public ConvertOpToLLVMPattern<U2Op> {
         Location loc = op.getLoc();
         auto phi = adaptor.getPhi();
         auto lambda = adaptor.getLambda();
-        auto qubit = adaptor.getInput();
+        auto qubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         // __quantum__qis__u2__body(double, double, ptr) -> void
         StringRef fnName = "__quantum__qis__u2__body";
@@ -765,8 +843,16 @@ struct CRzOpLowering : public ConvertOpToLLVMPattern<CRzOp> {
     {
         Location loc = op.getLoc();
         auto angle = adaptor.getAngle();
-        auto ctrl = adaptor.getControl();
-        auto tgt = adaptor.getTarget();
+        auto ctrl = getIndexedHandle(
+            adaptor.getControl().front(),
+            op.getControlIndex().value_or(0),
+            rewriter,
+            op.getLoc());
+        auto tgt = getIndexedHandle(
+            adaptor.getTarget().front(),
+            op.getTargetIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         StringRef fnName = "__quantum__qis__crz__body";
         auto fnType = LLVM::LLVMFunctionType::get(
@@ -796,8 +882,16 @@ struct CRyOpLowering : public ConvertOpToLLVMPattern<CRyOp> {
     {
         Location loc = op.getLoc();
         auto angle = adaptor.getAngle();
-        auto ctrl = adaptor.getControl();
-        auto tgt = adaptor.getTarget();
+        auto ctrl = getIndexedHandle(
+            adaptor.getControl().front(),
+            op.getControlIndex().value_or(0),
+            rewriter,
+            op.getLoc());
+        auto tgt = getIndexedHandle(
+            adaptor.getTarget().front(),
+            op.getTargetIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         StringRef fnName = "__quantum__qis__cry__body";
         auto fnType = LLVM::LLVMFunctionType::get(
@@ -826,9 +920,21 @@ struct CCXOpLowering : public ConvertOpToLLVMPattern<CCXOp> {
         ConversionPatternRewriter &rewriter) const override
     {
         Location loc = op.getLoc();
-        auto c1 = adaptor.getControl1();
-        auto c2 = adaptor.getControl2();
-        auto tgt = adaptor.getTarget();
+        auto c1 = getIndexedHandle(
+            adaptor.getControl1().front(),
+            op.getControl1Index().value_or(0),
+            rewriter,
+            op.getLoc());
+        auto c2 = getIndexedHandle(
+            adaptor.getControl2().front(),
+            op.getControl2Index().value_or(0),
+            rewriter,
+            op.getLoc());
+        auto tgt = getIndexedHandle(
+            adaptor.getTarget().front(),
+            op.getTargetIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         StringRef fnName = "__quantum__qis__ccx__body";
         auto fnType = LLVM::LLVMFunctionType::get(
@@ -857,7 +963,11 @@ struct SOpPattern : public ConvertOpToLLVMPattern<SOp> {
         ConversionPatternRewriter &rewriter) const override
     {
         Location loc = op.getLoc();
-        auto in = adaptor.getInput();
+        auto in = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         StringRef fnName = "__quantum__qis__s__body";
         auto fnType = LLVM::LLVMFunctionType::get(
             LLVM::LLVMVoidType::get(getContext()),
@@ -882,7 +992,11 @@ struct SdgOpPattern : public ConvertOpToLLVMPattern<SdgOp> {
         ConversionPatternRewriter &rewriter) const override
     {
         Location loc = op.getLoc();
-        auto in = adaptor.getInput();
+        auto in = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         StringRef fnName = "__quantum__qis__sdg__body";
         auto fnType = LLVM::LLVMFunctionType::get(
             LLVM::LLVMVoidType::get(getContext()),
@@ -907,7 +1021,11 @@ struct TOpPattern : public ConvertOpToLLVMPattern<TOp> {
         ConversionPatternRewriter &rewriter) const override
     {
         Location loc = op.getLoc();
-        auto in = adaptor.getInput();
+        auto in = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         StringRef fnName = "__quantum__qis__t__body";
         auto fnType = LLVM::LLVMFunctionType::get(
             LLVM::LLVMVoidType::get(getContext()),
@@ -932,7 +1050,11 @@ struct TdgOpPattern : public ConvertOpToLLVMPattern<TdgOp> {
         ConversionPatternRewriter &rewriter) const override
     {
         Location loc = op.getLoc();
-        auto in = adaptor.getInput();
+        auto in = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
         StringRef fnName = "__quantum__qis__tdg__body";
         auto fnType = LLVM::LLVMFunctionType::get(
             LLVM::LLVMVoidType::get(getContext()),
@@ -985,7 +1107,11 @@ struct ResetOpPattern : public ConvertOpToLLVMPattern<ResetOp> {
             qirResetFnName,
             resetFnType);
 
-        Value qubit = adaptor.getInput();
+        Value qubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         rewriter.replaceOpWithNewOp<LLVM::CallOp>(
             op,
@@ -1020,7 +1146,11 @@ struct DeallocateOpPattern : public ConvertOpToLLVMPattern<DeallocateOp> {
             qirResetFnName,
             resetFnType);
 
-        Value qubit = adaptor.getInput();
+        Value qubit = getIndexedHandle(
+            adaptor.getInput().front(),
+            op.getIndex().value_or(0),
+            rewriter,
+            op.getLoc());
 
         rewriter.replaceOpWithNewOp<LLVM::CallOp>(
             op,
@@ -1036,12 +1166,14 @@ struct DeallocateOpPattern : public ConvertOpToLLVMPattern<DeallocateOp> {
 
 void ConvertQILLRToLLVMPass::runOnOperation()
 {
+    if (failed(qillr::expandRegisterAccesses(getOperation())))
+        return signalPassFailure();
     LLVMTypeConverter typeConverter(&getContext());
     typeConverter.addConversion([](Type ty) { return ty; });
-    typeConverter.addConversion([](qillr::QubitType type) -> Type {
+    typeConverter.addConversion([](qillr::QRegType type) -> Type {
         return LLVM::LLVMPointerType::get(type.getContext());
     });
-    typeConverter.addConversion([](qillr::ResultType type) -> Type {
+    typeConverter.addConversion([](qillr::RRegType type) -> Type {
         return LLVM::LLVMPointerType::get(type.getContext());
     });
 
@@ -1063,7 +1195,7 @@ void ConvertQILLRToLLVMPass::runOnOperation()
     target.addIllegalDialect<qillr::QILLRDialect>();
     target.addLegalDialect<LLVM::LLVMDialect, tensor::TensorDialect>();
     target.addDynamicallyLegalOp<qpu::ToBitsOp>([](qpu::ToBitsOp op) {
-        return !llvm::isa<qillr::ResultType>(op.getSrc().getType());
+        return !llvm::isa<qillr::RRegType>(op.getSrc().getType());
     });
 
     if (failed(applyPartialConversion(

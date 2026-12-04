@@ -26,3 +26,9 @@ target_link_libraries(${PROJECT_NAME}
         ${extension_libs}
         ${translation_libs}
 )
+
+# As in upstream mlir-opt, test passes are unavailable in production builds.
+if(BUILD_TESTING)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE QUANTUM_INCLUDE_TESTS)
+    target_link_libraries(${PROJECT_NAME} PRIVATE QuantumTestPasses)
+endif()
