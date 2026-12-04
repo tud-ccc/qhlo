@@ -34,8 +34,6 @@ public:
     std::any
     visitWhileStatement(qasm3Parser::WhileStatementContext* ctx) override;
 
-    std::any visitStatement(qasm3Parser::StatementContext* ctx) override;
-
     std::any
     visitIncludeStatement(qasm3Parser::IncludeStatementContext* ctx) override;
 
@@ -82,7 +80,7 @@ private:
 
     ast::ASTContext &context;
     ast::CompilationUnit &unit;
-    [[maybe_unused]] QASMIncludeResolver &includeResolver;
+    QASMIncludeResolver &includeResolver;
     bool hadError = false;
 };
 

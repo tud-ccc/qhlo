@@ -38,7 +38,10 @@ TEST_CASE("QASM frontends invoke AST visitors and propagate pending failures")
         REQUIRE(diagnostics.size() == 1);
         CHECK(
             diagnostics[0].message
-            == "AST construction for visitProgram is not implemented");
+            == (qasm2 ? "AST construction for "
+                        "visitOldStyleDeclarationStatement is not implemented"
+                      : "AST construction for visitStatement is not "
+                        "implemented"));
         source.clear();
         CHECK(
             context.sources.getMemoryBuffer(1)->getBufferIdentifier()
@@ -84,4 +87,58 @@ TEST_CASE("QASM lexer diagnostics retain UTF-8 byte locations")
     CHECK(
         diagnostics[0].location.getPointer() - buffer->getBufferStart()
         == static_cast<ptrdiff_t>(source.find('`')));
+}
+
+TEST_CASE("QASM3 accepts an empty program without a version")
+{
+    quantum::frontend::ast::ASTContext context;
+    auto* unit =
+        quantum::frontend::qasm3::parseQASM3("", "empty.qasm", context);
+    REQUIRE(unit != nullptr);
+    CHECK(unit->statements.empty());
+}
+
+TEST_CASE("QASM3 program traversal stops at the first pending statement")
+{
+    quantum::frontend::ast::ASTContext context;
+    std::vector<Diagnostic> diagnostics;
+    context.sources.setDiagHandler(collectDiagnostic, &diagnostics);
+    CHECK(
+        quantum::frontend::qasm3::parseQASM3(
+            "qubit q; reset q;",
+            "test.qasm",
+            context)
+        == nullptr);
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(
+        diagnostics[0].message
+        == "AST construction for visitStatement is not implemented");
+}
+
+TEST_CASE("QASM frontends retain the declared version in the compilation unit")
+{
+    for (const std::string version : {"2.0", "3", "3.0", "3.1"}) {
+        quantum::frontend::ast::ASTContext context;
+        std::vector<Diagnostic> diagnostics;
+        context.sources.setDiagHandler(collectDiagnostic, &diagnostics);
+        std::string source = "OPENQASM " + version + ";";
+        bool qasm2 = version == "2.0";
+        auto* unit = qasm2 ? quantum::frontend::qasm2::parseQASM2(
+                                 source,
+                                 "version.qasm",
+                                 context)
+                           : quantum::frontend::qasm3::parseQASM3(
+                                 source,
+                                 "version.qasm",
+                                 context);
+        REQUIRE(unit != nullptr);
+        source.clear();
+        CHECK(unit->version == version);
+        CHECK(
+            unit->language
+            == (qasm2 ? quantum::frontend::ast::Language::QASM2
+                      : quantum::frontend::ast::Language::QASM3));
+        CHECK(unit->statements.empty());
+        CHECK(diagnostics.empty());
+    }
 }

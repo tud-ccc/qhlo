@@ -308,9 +308,11 @@ public:
     CompilationUnit* addUnit(
         Language language,
         std::string version,
-        std::unique_ptr<llvm::MemoryBuffer> buffer)
+        std::unique_ptr<llvm::MemoryBuffer> buffer,
+        llvm::SMLoc includeLocation = {})
     {
-        unsigned source = sources.AddNewSourceBuffer(std::move(buffer), {});
+        unsigned source =
+            sources.AddNewSourceBuffer(std::move(buffer), includeLocation);
         units.push_back(
             std::make_unique<CompilationUnit>(
                 CompilationUnit{language, std::move(version), source, {}}));

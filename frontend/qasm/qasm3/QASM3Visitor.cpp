@@ -5,6 +5,9 @@
 
 #include "QASM3Visitor.h"
 
+#include "QASM3TranslationUnit.h"
+
+#include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/Twine.h>
 
 namespace quantum::frontend::qasm3 {
@@ -32,8 +35,20 @@ std::any QASM3Visitor::unimplemented(llvm::StringRef method)
     return {};
 }
 
-std::any QASM3Visitor::visitProgram(qasm3Parser::ProgramContext*)
-{ return unimplemented("visitProgram"); }
+std::any QASM3Visitor::visitProgram(qasm3Parser::ProgramContext* ctx)
+{
+    if (auto* version = ctx->version()) {
+        visit(version);
+        if (hadError) return {};
+    }
+
+    for (auto* statement : ctx->statementOrScope()) {
+        auto result = visit(statement);
+        if (hadError) return {};
+        unit.statements.push_back(std::any_cast<ast::Stmt*>(result));
+    }
+    return &unit;
+}
 
 std::any QASM3Visitor::visitScope(qasm3Parser::ScopeContext*)
 { return unimplemented("visitScope"); }
@@ -44,15 +59,70 @@ std::any QASM3Visitor::visitIfStatement(qasm3Parser::IfStatementContext*)
 std::any QASM3Visitor::visitWhileStatement(qasm3Parser::WhileStatementContext*)
 { return unimplemented("visitWhileStatement"); }
 
-std::any QASM3Visitor::visitStatement(qasm3Parser::StatementContext*)
-{ return unimplemented("visitStatement"); }
-
 std::any
-QASM3Visitor::visitIncludeStatement(qasm3Parser::IncludeStatementContext*)
-{ return unimplemented("visitIncludeStatement"); }
+QASM3Visitor::visitIncludeStatement(qasm3Parser::IncludeStatementContext* ctx)
+{
+    auto range = getSourceRange(context.sources, unit.sourceBuffer, ctx);
+    auto spelling = ctx->StringLiteral()->getText();
+    auto name = llvm::StringRef(spelling).drop_front().drop_back();
+    auto filename = context.sources.getMemoryBuffer(unit.sourceBuffer)
+                        ->getBufferIdentifier();
+    auto resolved = includeResolver.resolve(name, filename);
+    if (!resolved) {
+        context.sources.PrintMessage(
+            range.Start,
+            llvm::SourceMgr::DK_Error,
+            llvm::toString(resolved.takeError()));
+        hadError = true;
+        return {};
+    }
+    if (includeResolver.isSourceActive(resolved->filename)) {
+        context.sources.PrintMessage(
+            range.Start,
+            llvm::SourceMgr::DK_Error,
+            "recursive include '" + name + "'");
+        hadError = true;
+        return {};
+    }
 
-std::any QASM3Visitor::visitVersion(qasm3Parser::VersionContext*)
-{ return unimplemented("visitVersion"); }
+    auto* child = context.addUnit(
+        unit.language,
+        unit.version,
+        llvm::MemoryBuffer::getMemBufferCopy(
+            resolved->source,
+            resolved->filename),
+        range.Start);
+    ParsedQASM3Source parsed(context.sources, child->sourceBuffer);
+    if (parsed.failed()) {
+        hadError = true;
+        return {};
+    }
+    auto* tree = parsed.parseInclude();
+    if (!tree || parsed.failed()) {
+        hadError = true;
+        return {};
+    }
+
+    includeResolver.enterSource(resolved->filename);
+    llvm::scope_exit leaveSource([&] { includeResolver.leaveSource(); });
+    QASM3Visitor visitor(context, *child, includeResolver);
+    visitor.visit(tree);
+    if (visitor.failed()) {
+        hadError = true;
+        return {};
+    }
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Include{name.str(), child},
+            range
+    });
+}
+
+std::any QASM3Visitor::visitVersion(qasm3Parser::VersionContext* ctx)
+{
+    unit.version = ctx->VersionSpecifier()->getText();
+    return {};
+}
 
 std::any QASM3Visitor::visitQuantumDeclarationStatement(
     qasm3Parser::QuantumDeclarationStatementContext*)

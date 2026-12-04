@@ -30,6 +30,7 @@ ast::CompilationUnit* parseQASM2(
 
     QASMIncludeResolver includeResolver;
     includeResolver.addBuiltin("qelib1.inc", getQELib1Source(), "<qelib1.inc>");
+    includeResolver.enterSource(filename);
     QASM2Visitor visitor(context, *unit, includeResolver);
     visitor.visit(program);
     return visitor.failed() ? nullptr : unit;

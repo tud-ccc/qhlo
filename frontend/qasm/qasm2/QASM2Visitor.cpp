@@ -5,6 +5,9 @@
 
 #include "QASM2Visitor.h"
 
+#include "QASM2TranslationUnit.h"
+
+#include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/Twine.h>
 
 namespace quantum::frontend::qasm2 {
@@ -32,15 +35,86 @@ std::any QASM2Visitor::unimplemented(llvm::StringRef method)
     return {};
 }
 
-std::any QASM2Visitor::visitProgram(qasm2Parser::ProgramContext*)
-{ return unimplemented("visitProgram"); }
+std::any QASM2Visitor::visitProgram(qasm2Parser::ProgramContext* ctx)
+{
+    visit(ctx->version());
+    if (hadError) return {};
+
+    for (auto* statement : ctx->statement()) {
+        auto result = visit(statement);
+        if (hadError) return {};
+        unit.statements.push_back(std::any_cast<ast::Stmt*>(result));
+    }
+    return &unit;
+}
 
 std::any
-QASM2Visitor::visitIncludeStatement(qasm2Parser::IncludeStatementContext*)
-{ return unimplemented("visitIncludeStatement"); }
+QASM2Visitor::visitIncludeStatement(qasm2Parser::IncludeStatementContext* ctx)
+{
+    auto range = getSourceRange(context.sources, unit.sourceBuffer, ctx);
+    auto spelling = ctx->StringLiteral()->getText();
+    auto name = llvm::StringRef(spelling).drop_front().drop_back();
+    auto filename = context.sources.getMemoryBuffer(unit.sourceBuffer)
+                        ->getBufferIdentifier();
+    auto resolved = includeResolver.resolve(name, filename);
+    if (!resolved) {
+        context.sources.PrintMessage(
+            range.Start,
+            llvm::SourceMgr::DK_Error,
+            llvm::toString(resolved.takeError()));
+        hadError = true;
+        return {};
+    }
+    if (includeResolver.isSourceActive(resolved->filename)) {
+        context.sources.PrintMessage(
+            range.Start,
+            llvm::SourceMgr::DK_Error,
+            "recursive include '" + name + "'");
+        hadError = true;
+        return {};
+    }
 
-std::any QASM2Visitor::visitVersion(qasm2Parser::VersionContext*)
-{ return unimplemented("visitVersion"); }
+    auto* child = context.addUnit(
+        unit.language,
+        unit.version,
+        llvm::MemoryBuffer::getMemBufferCopy(
+            resolved->source,
+            resolved->filename),
+        range.Start);
+    ParsedQASM2Source parsed(context.sources, child->sourceBuffer);
+    if (parsed.failed()) {
+        hadError = true;
+        return {};
+    }
+    auto* tree = parsed.parseInclude();
+    if (!tree || parsed.failed()) {
+        hadError = true;
+        return {};
+    }
+
+    includeResolver.enterSource(resolved->filename);
+    llvm::scope_exit leaveSource([&] { includeResolver.leaveSource(); });
+    QASM2Visitor visitor(context, *child, includeResolver);
+    for (auto* statement : tree->statement()) {
+        auto result = visitor.visit(statement);
+        if (visitor.failed()) {
+            hadError = true;
+            return {};
+        }
+        child->statements.push_back(std::any_cast<ast::Stmt*>(result));
+    }
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Include{name.str(), child},
+            range
+    });
+}
+
+std::any QASM2Visitor::visitVersion(qasm2Parser::VersionContext* ctx)
+{
+    unit.version = ctx->VersionSpecifier()->getText();
+    return {};
+}
 
 std::any QASM2Visitor::visitOldStyleDeclarationStatement(
     qasm2Parser::OldStyleDeclarationStatementContext*)

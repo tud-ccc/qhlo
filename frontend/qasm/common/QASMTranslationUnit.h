@@ -13,6 +13,49 @@
 
 namespace quantum::frontend {
 
+inline llvm::SMLoc getSourceLocation(
+    llvm::SourceMgr &sources,
+    unsigned sourceBuffer,
+    size_t line,
+    size_t column)
+{
+    const auto* buffer = sources.getMemoryBuffer(sourceBuffer);
+    auto start = sources.FindLocForLineAndColumn(sourceBuffer, line, 1);
+    const char* position =
+        start.isValid() ? start.getPointer() : buffer->getBufferEnd();
+    // ANTLR columns count Unicode code points; SourceMgr uses byte offsets.
+    for (size_t i = 0; i < column && position < buffer->getBufferEnd()
+                       && *position != '\n' && *position != '\r';
+         ++i) {
+        ++position;
+        while (position < buffer->getBufferEnd()
+               && (static_cast<unsigned char>(*position) & 0xC0) == 0x80)
+            ++position;
+    }
+    return llvm::SMLoc::getFromPointer(position);
+}
+
+inline llvm::SMRange getSourceRange(
+    llvm::SourceMgr &sources,
+    unsigned sourceBuffer,
+    antlr4::ParserRuleContext* ctx)
+{
+    auto* start = ctx->getStart();
+    auto* stop = ctx->getStop();
+    auto end = getSourceLocation(
+        sources,
+        sourceBuffer,
+        stop->getLine(),
+        stop->getCharPositionInLine());
+    return {
+        getSourceLocation(
+            sources,
+            sourceBuffer,
+            start->getLine(),
+            start->getCharPositionInLine()),
+        llvm::SMLoc::getFromPointer(end.getPointer() + stop->getText().size())};
+}
+
 class QASMErrorListener final : public antlr4::BaseErrorListener {
 public:
     QASMErrorListener(llvm::SourceMgr &sources, unsigned sourceBuffer)
@@ -29,22 +72,8 @@ public:
         std::exception_ptr) override
     {
         hadError = true;
-        const auto* buffer = sources.getMemoryBuffer(sourceBuffer);
-        auto start = sources.FindLocForLineAndColumn(sourceBuffer, line, 1);
-        const char* position =
-            start.isValid() ? start.getPointer() : buffer->getBufferEnd();
-        // ANTLR columns count Unicode code points; SourceMgr uses byte offsets.
-        for (size_t column = 0;
-             column < charPositionInLine && position < buffer->getBufferEnd()
-             && *position != '\n' && *position != '\r';
-             ++column) {
-            ++position;
-            while (position < buffer->getBufferEnd()
-                   && (static_cast<unsigned char>(*position) & 0xC0) == 0x80)
-                ++position;
-        }
         sources.PrintMessage(
-            llvm::SMLoc::getFromPointer(position),
+            getSourceLocation(sources, sourceBuffer, line, charPositionInLine),
             llvm::SourceMgr::DK_Error,
             message);
     }

@@ -60,7 +60,7 @@ private:
 
     ast::ASTContext &context;
     ast::CompilationUnit &unit;
-    [[maybe_unused]] QASMIncludeResolver &includeResolver;
+    QASMIncludeResolver &includeResolver;
     bool hadError = false;
 };
 

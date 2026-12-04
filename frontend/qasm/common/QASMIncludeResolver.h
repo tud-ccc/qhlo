@@ -33,7 +33,14 @@ public:
     llvm::Expected<ResolvedInclude>
     resolve(llvm::StringRef includeName, llvm::StringRef includingFile) const;
 
+    // Only the active chain participates in cycle detection; repeated includes
+    // create separate compilation units.
+    bool isSourceActive(llvm::StringRef filename) const;
+    void enterSource(llvm::StringRef filename);
+    void leaveSource();
+
 private:
+    llvm::SmallVector<std::string> activeSources;
     llvm::StringMap<ResolvedInclude> builtins;
     llvm::SmallVector<std::string> searchPaths;
 };
