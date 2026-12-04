@@ -6,43 +6,22 @@
 #ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2VISITOR_H
 #define QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2VISITOR_H
 
-#include "GateLibrary.h"
-#include "QASM2TranslationUnit.h"
+#include "QASMAST.h"
 #include "QASMIncludeResolver.h"
-#include "QASMScope.h"
 #include "qasm2ParserBaseVisitor.h"
-#include "quantum-mlir/Dialect/QPU/IR/QPUOps.h"
 
 #include <any>
-#include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
-#include <llvm/Support/LogicalResult.h>
-#include <mlir/IR/Builders.h>
-#include <mlir/IR/BuiltinOps.h>
-#include <mlir/IR/Value.h>
-#include <optional>
-#include <string>
 
 namespace quantum::frontend::qasm2 {
 
-struct QuantumOperand {
-    QASMScope::QuantumRegister* reg;
-    std::optional<unsigned> index;
-    mlir::Value value;
-};
-
 class QASM2Visitor final : public qasm2ParserBaseVisitor {
 public:
+    /// The context owns the unit and all nodes produced during traversal.
     QASM2Visitor(
-        mlir::MLIRContext &context,
-        mlir::ModuleOp module,
-        mlir::qpu::QPUModuleOp qpuModule,
-        mlir::qpu::CircuitOp mainCircuit,
-        llvm::StringRef filename,
-        QASMScope &scope,
-        GateLibrary &gateLibrary,
-        QASMIncludeResolver &includeResolver,
-        qasm2::QASM2TranslationUnit &translationUnit);
+        ast::ASTContext &context,
+        ast::CompilationUnit &unit,
+        QASMIncludeResolver &includeResolver);
 
     bool failed() const { return hadError; }
 
@@ -77,42 +56,11 @@ public:
     std::any visitIfStatement(qasm2Parser::IfStatementContext* ctx) override;
 
 private:
-    mlir::LogicalResult
-    ensureGateDefinition(GateDefinition &gate, mlir::Location loc);
+    std::any unimplemented(llvm::StringRef method);
 
-    mlir::Value getOrInitializeClassicalRegister(
-        QASMScope::ClassicalRegister &reg,
-        mlir::Location loc);
-
-    mlir::FailureOr<llvm::SmallVector<QuantumOperand>>
-    prepareConditionalQubits(qasm2Parser::QuantumOperationContext* operation);
-
-    mlir::Location getLocation(antlr4::ParserRuleContext* ctx) const;
-
-    std::optional<unsigned> parseUnsigned(
-        antlr4::tree::TerminalNode* node,
-        antlr4::ParserRuleContext* ctx);
-
-    void error(antlr4::ParserRuleContext* ctx, const llvm::Twine &message);
-
-    std::optional<QuantumOperand>
-    resolveQuantumOperand(qasm2Parser::GateOperandContext* ctx);
-
-    mlir::Value resolveClassicExpression(qasm2Parser::ExpressionContext* ctx);
-
-    mlir::MLIRContext &context;
-    mlir::ModuleOp module;
-    mlir::qpu::QPUModuleOp qpuModule;
-    mlir::OpBuilder builder;
-    mlir::qpu::CircuitOp mainCircuit;
-
-    std::string filename;
-
-    QASMScope &scope;
-    GateLibrary &gateLibrary;
-    QASMIncludeResolver &includeResolver;
-    QASM2TranslationUnit &translationUnit;
-
+    ast::ASTContext &context;
+    ast::CompilationUnit &unit;
+    [[maybe_unused]] QASMIncludeResolver &includeResolver;
     bool hadError = false;
 };
 

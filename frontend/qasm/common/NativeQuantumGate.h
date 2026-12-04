@@ -6,11 +6,7 @@
 #ifndef QUANTUM_MLIR_FRONTEND_QASM_COMMON_NATIVEQUANTUMGATE_H
 #define QUANTUM_MLIR_FRONTEND_QASM_COMMON_NATIVEQUANTUMGATE_H
 
-#include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
-#include <mlir/IR/Builders.h>
-#include <mlir/IR/ValueRange.h>
-#include <mlir/Support/LogicalResult.h>
 #include <optional>
 
 namespace quantum::frontend {
@@ -50,13 +46,6 @@ struct NativeGateSpec {
 };
 
 std::optional<NativeGateSpec> lookupNativeQuantumGate(llvm::StringRef name);
-
-mlir::FailureOr<llvm::SmallVector<mlir::Value>> emitNativeGate(
-    const NativeGateSpec &spec,
-    mlir::Location loc,
-    mlir::OpBuilder &builder,
-    mlir::ValueRange qubits,
-    mlir::ValueRange parameters);
 
 } // namespace quantum::frontend
 

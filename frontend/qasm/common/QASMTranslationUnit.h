@@ -7,14 +7,11 @@
 #define QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMTRANSLATIONUNIT_H
 
 #include <antlr4-runtime.h>
-#include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
-#include <memory>
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/Location.h>
 #include <mlir/IR/MLIRContext.h>
 #include <string>
-#include <utility>
 
 namespace quantum::frontend {
 
@@ -100,26 +97,6 @@ private:
     LexerT lexer;
     antlr4::CommonTokenStream tokens;
     ParserT parser;
-};
-
-// Own sources until lowering finishes: gate bodies may retain parse-tree
-// pointers.
-template<typename ParsedSourceT>
-class QASMTranslationUnit {
-public:
-    template<typename... Args>
-    ParsedSourceT &addSource(Args &&... args)
-    {
-        auto source =
-            std::make_unique<ParsedSourceT>(std::forward<Args>(args)...);
-
-        auto &result = *source;
-        sources.push_back(std::move(source));
-        return result;
-    }
-
-private:
-    llvm::SmallVector<std::unique_ptr<ParsedSourceT>> sources;
 };
 
 } // namespace quantum::frontend

@@ -10,6 +10,8 @@
 #include "qasm3Lexer.h"
 #include "qasm3Parser.h"
 
+#include <llvm/ADT/SmallVector.h>
+
 namespace quantum::frontend::qasm3 {
 
 class ParsedQASM3Source final
@@ -24,8 +26,8 @@ public:
     { return getParser().program(); }
 };
 
-class QASM3TranslationUnit final
-        : public QASMTranslationUnit<ParsedQASM3Source> {
+// Active include tracking is independent of temporary parser ownership.
+class QASM3TranslationUnit final {
 public:
     // Track the active expansion chain rather than all previously read files.
     // Repeated non-recursive includes must still contribute declarations.

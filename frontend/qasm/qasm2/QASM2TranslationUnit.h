@@ -24,8 +24,6 @@ public:
     { return getParser().program(); }
 };
 
-using QASM2TranslationUnit = QASMTranslationUnit<ParsedQASM2Source>;
-
 } // namespace quantum::frontend::qasm2
 
 #endif // QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2TRANSLATIONUNIT_H
