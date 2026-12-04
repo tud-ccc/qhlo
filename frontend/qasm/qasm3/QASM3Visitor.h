@@ -76,9 +76,70 @@ public:
     std::any
     visitBarrierStatement(qasm3Parser::BarrierStatementContext* ctx) override;
 
+    std::any
+    visitUnaryExpression(qasm3Parser::UnaryExpressionContext* ctx) override;
+    std::any
+    visitPowerExpression(qasm3Parser::PowerExpressionContext* ctx) override;
+    std::any visitMultiplicativeExpression(
+        qasm3Parser::MultiplicativeExpressionContext* ctx) override;
+    std::any visitAdditiveExpression(
+        qasm3Parser::AdditiveExpressionContext* ctx) override;
+    std::any
+    visitCallExpression(qasm3Parser::CallExpressionContext* ctx) override;
+    std::any
+    visitExpressionList(qasm3Parser::ExpressionListContext* ctx) override;
+    std::any
+    visitIndexedIdentifier(qasm3Parser::IndexedIdentifierContext* ctx) override;
+    std::any visitGateOperand(qasm3Parser::GateOperandContext* ctx) override;
+    std::any visitBitshiftExpression(
+        qasm3Parser::BitshiftExpressionContext* ctx) override;
+    std::any visitComparisonExpression(
+        qasm3Parser::ComparisonExpressionContext* ctx) override;
+    std::any visitEqualityExpression(
+        qasm3Parser::EqualityExpressionContext* ctx) override;
+    std::any visitBitwiseAndExpression(
+        qasm3Parser::BitwiseAndExpressionContext* ctx) override;
+    std::any visitBitwiseOrExpression(
+        qasm3Parser::BitwiseOrExpressionContext* ctx) override;
+    std::any visitBitwiseXorExpression(
+        qasm3Parser::BitwiseXorExpressionContext* ctx) override;
+    std::any visitLogicalAndExpression(
+        qasm3Parser::LogicalAndExpressionContext* ctx) override;
+    std::any visitLogicalOrExpression(
+        qasm3Parser::LogicalOrExpressionContext* ctx) override;
+    std::any
+    visitIndexExpression(qasm3Parser::IndexExpressionContext* ctx) override;
+    std::any
+    visitCastExpression(qasm3Parser::CastExpressionContext* ctx) override;
+    std::any visitDurationofExpression(
+        qasm3Parser::DurationofExpressionContext* ctx) override;
+    std::any
+    visitAliasExpression(qasm3Parser::AliasExpressionContext* ctx) override;
+    std::any visitDeclarationExpression(
+        qasm3Parser::DeclarationExpressionContext* ctx) override;
+    std::any visitQuantumCallExpression(
+        qasm3Parser::QuantumCallExpressionContext* ctx) override;
+    std::any
+    visitRangeExpression(qasm3Parser::RangeExpressionContext* ctx) override;
+    std::any
+    visitSetExpression(qasm3Parser::SetExpressionContext* ctx) override;
+    std::any visitArrayLiteral(qasm3Parser::ArrayLiteralContext* ctx) override;
+
 private:
     std::any unimplemented(llvm::StringRef method);
-    ast::Expr* buildExpression(antlr4::ParserRuleContext* expression);
+    ast::Expr* visitExpression(antlr4::ParserRuleContext* expression);
+
+    ast::Expr* buildOperation(
+        antlr4::ParserRuleContext* source,
+        ast::Expr::Operator op,
+        const std::vector<qasm3Parser::ExpressionContext*> &operands);
+    std::vector<ast::Expr*>
+    buildArguments(qasm3Parser::ExpressionListContext* arguments);
+    ast::Expr*
+    buildIndex(ast::Expr* base, qasm3Parser::IndexOperatorContext* index);
+    std::optional<ast::TypeSyntax>
+    buildArrayType(qasm3Parser::ArrayTypeContext* array);
+
     std::optional<ast::TypeSyntax>
     buildScalarType(qasm3Parser::ScalarTypeContext* scalar);
 

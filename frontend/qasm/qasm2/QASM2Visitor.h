@@ -32,6 +32,9 @@ public:
 
     std::any visitVersion(qasm2Parser::VersionContext* ctx) override;
 
+    std::any
+    visitLiteralExpression(qasm2Parser::LiteralExpressionContext* ctx) override;
+
     std::any visitOldStyleDeclarationStatement(
         qasm2Parser::OldStyleDeclarationStatementContext* ctx) override;
 
@@ -55,8 +58,34 @@ public:
 
     std::any visitIfStatement(qasm2Parser::IfStatementContext* ctx) override;
 
+    std::any visitParenthesisExpression(
+        qasm2Parser::ParenthesisExpressionContext* ctx) override;
+    std::any
+    visitUnaryExpression(qasm2Parser::UnaryExpressionContext* ctx) override;
+    std::any
+    visitPowerExpression(qasm2Parser::PowerExpressionContext* ctx) override;
+    std::any visitMultiplicativeExpression(
+        qasm2Parser::MultiplicativeExpressionContext* ctx) override;
+    std::any visitAdditiveExpression(
+        qasm2Parser::AdditiveExpressionContext* ctx) override;
+    std::any
+    visitCallExpression(qasm2Parser::CallExpressionContext* ctx) override;
+    std::any
+    visitExpressionList(qasm2Parser::ExpressionListContext* ctx) override;
+    std::any
+    visitIndexedIdentifier(qasm2Parser::IndexedIdentifierContext* ctx) override;
+    std::any visitGateOperand(qasm2Parser::GateOperandContext* ctx) override;
+
 private:
     std::any unimplemented(llvm::StringRef method);
+    ast::Expr* visitExpression(antlr4::ParserRuleContext* expression);
+
+    ast::Expr* buildOperation(
+        antlr4::ParserRuleContext* source,
+        ast::Expr::Operator op,
+        const std::vector<qasm2Parser::ExpressionContext*> &operands);
+    std::vector<ast::Expr*>
+    buildArguments(qasm2Parser::ExpressionListContext* arguments);
 
     ast::ASTContext &context;
     ast::CompilationUnit &unit;

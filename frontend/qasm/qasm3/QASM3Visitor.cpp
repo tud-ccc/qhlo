@@ -7,10 +7,39 @@
 
 #include "QASM3TranslationUnit.h"
 
+#include <cassert>
 #include <llvm/ADT/ScopeExit.h>
+#include <llvm/ADT/StringSwitch.h>
 #include <llvm/ADT/Twine.h>
 
 namespace quantum::frontend::qasm3 {
+
+static ast::Expr::Operator getBinaryOperator(llvm::StringRef spelling)
+{
+    auto op = llvm::StringSwitch<std::optional<ast::Expr::Operator>>(spelling)
+                  .Case("**", ast::Expr::Operator::Power)
+                  .Case("*", ast::Expr::Operator::Multiply)
+                  .Case("/", ast::Expr::Operator::Divide)
+                  .Case("%", ast::Expr::Operator::Remainder)
+                  .Case("+", ast::Expr::Operator::Add)
+                  .Case("-", ast::Expr::Operator::Subtract)
+                  .Case("<<", ast::Expr::Operator::ShiftLeft)
+                  .Case(">>", ast::Expr::Operator::ShiftRight)
+                  .Case("<", ast::Expr::Operator::Less)
+                  .Case("<=", ast::Expr::Operator::LessEqual)
+                  .Case(">", ast::Expr::Operator::Greater)
+                  .Case(">=", ast::Expr::Operator::GreaterEqual)
+                  .Case("==", ast::Expr::Operator::Equal)
+                  .Case("!=", ast::Expr::Operator::NotEqual)
+                  .Case("&", ast::Expr::Operator::BitAnd)
+                  .Case("|", ast::Expr::Operator::BitOr)
+                  .Case("^", ast::Expr::Operator::BitXor)
+                  .Case("&&", ast::Expr::Operator::LogicalAnd)
+                  .Case("||", ast::Expr::Operator::LogicalOr)
+                  .Default(std::nullopt);
+    assert(op && "unknown binary operator");
+    return *op;
+}
 
 QASM3Visitor::QASM3Visitor(
     ast::ASTContext &context,
@@ -35,7 +64,7 @@ std::any QASM3Visitor::unimplemented(llvm::StringRef method)
     return {};
 }
 
-ast::Expr* QASM3Visitor::buildExpression(antlr4::ParserRuleContext* expression)
+ast::Expr* QASM3Visitor::visitExpression(antlr4::ParserRuleContext* expression)
 {
     auto result = visit(expression);
     if (hadError) return nullptr;
@@ -45,6 +74,36 @@ ast::Expr* QASM3Visitor::buildExpression(antlr4::ParserRuleContext* expression)
         return nullptr;
     }
     return *value;
+}
+
+ast::Expr* QASM3Visitor::buildOperation(
+    antlr4::ParserRuleContext* source,
+    ast::Expr::Operator op,
+    const std::vector<qasm3Parser::ExpressionContext*> &operands)
+{
+    ast::Expr::Operation operation{op, {}};
+    for (auto* operand : operands) {
+        auto* value = visitExpression(operand);
+        if (!value) return nullptr;
+        operation.operands.push_back(value);
+    }
+    return context.addExpr(
+        ast::Expr{
+            std::move(operation),
+            getSourceRange(context.sources, unit.sourceBuffer, source)});
+}
+
+std::vector<ast::Expr*>
+QASM3Visitor::buildArguments(qasm3Parser::ExpressionListContext* arguments)
+{
+    std::vector<ast::Expr*> values;
+    if (!arguments) return values;
+    for (auto* argument : arguments->expression()) {
+        auto* value = visitExpression(argument);
+        if (!value) return {};
+        values.push_back(value);
+    }
+    return values;
 }
 
 std::optional<ast::TypeSyntax>
@@ -75,7 +134,7 @@ QASM3Visitor::buildScalarType(qasm3Parser::ScalarTypeContext* scalar)
         return std::nullopt;
     }
     if (auto* designator = scalar->designator()) {
-        auto* size = buildExpression(designator->expression());
+        auto* size = visitExpression(designator->expression());
         if (!size) return std::nullopt;
         if (type.kind == ast::Type::Kind::Bit)
             type.dimensions.push_back(size);
@@ -83,6 +142,39 @@ QASM3Visitor::buildScalarType(qasm3Parser::ScalarTypeContext* scalar)
             type.width = size;
     }
     return type;
+}
+
+std::optional<ast::TypeSyntax>
+QASM3Visitor::buildArrayType(qasm3Parser::ArrayTypeContext* array)
+{
+    auto element = buildScalarType(array->scalarType());
+    if (!element) return std::nullopt;
+    ast::TypeSyntax type;
+    type.kind = ast::Type::Kind::Array;
+    type.element = context.addTypeSyntax(std::move(*element));
+    for (auto* dimension : array->expressionList()->expression()) {
+        auto* size = visitExpression(dimension);
+        if (!size) return std::nullopt;
+        type.dimensions.push_back(size);
+    }
+    return type;
+}
+
+ast::Expr* QASM3Visitor::buildIndex(
+    ast::Expr* base,
+    qasm3Parser::IndexOperatorContext* index)
+{
+    ast::Expr::Index access{base, {}};
+    for (auto* child : index->children) {
+        auto* rule = dynamic_cast<antlr4::ParserRuleContext*>(child);
+        if (!rule) continue;
+        auto* selector = visitExpression(rule);
+        if (!selector) return nullptr;
+        access.selectors.push_back(selector);
+    }
+    auto range = getSourceRange(context.sources, unit.sourceBuffer, index);
+    range.Start = base->source.Start;
+    return context.addExpr(ast::Expr{std::move(access), range});
 }
 
 std::any QASM3Visitor::visitProgram(qasm3Parser::ProgramContext* ctx)
@@ -180,7 +272,7 @@ std::any QASM3Visitor::visitQuantumDeclarationStatement(
     ast::TypeSyntax type;
     type.kind = ast::Type::Kind::Qubit;
     if (auto* designator = ctx->qubitType()->designator()) {
-        auto* size = buildExpression(designator->expression());
+        auto* size = visitExpression(designator->expression());
         if (!size) return {};
         type.dimensions.push_back(size);
     }
@@ -199,15 +291,9 @@ std::any QASM3Visitor::visitClassicalDeclarationStatement(
 {
     ast::TypeSyntax type;
     if (auto* array = ctx->arrayType()) {
-        auto element = buildScalarType(array->scalarType());
-        if (!element) return {};
-        type.kind = ast::Type::Kind::Array;
-        type.element = context.addTypeSyntax(std::move(*element));
-        for (auto* dimension : array->expressionList()->expression()) {
-            auto* size = buildExpression(dimension);
-            if (!size) return {};
-            type.dimensions.push_back(size);
-        }
+        auto arrayType = buildArrayType(array);
+        if (!arrayType) return {};
+        type = std::move(*arrayType);
     } else {
         auto scalar = buildScalarType(ctx->scalarType());
         if (!scalar) return {};
@@ -215,7 +301,7 @@ std::any QASM3Visitor::visitClassicalDeclarationStatement(
     }
     ast::Expr* initializer = nullptr;
     if (auto* expression = ctx->declarationExpression()) {
-        initializer = buildExpression(expression);
+        initializer = visitExpression(expression);
         if (!initializer) return {};
     }
     ast::Stmt::Declaration declaration{
@@ -229,17 +315,38 @@ std::any QASM3Visitor::visitClassicalDeclarationStatement(
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
-std::any QASM3Visitor::visitParenthesisExpression(
-    qasm3Parser::ParenthesisExpressionContext*)
-{ return unimplemented("visitParenthesisExpression"); }
-
 std::any
-QASM3Visitor::visitLiteralExpression(qasm3Parser::LiteralExpressionContext*)
-{ return unimplemented("visitLiteralExpression"); }
+QASM3Visitor::visitLiteralExpression(qasm3Parser::LiteralExpressionContext* ctx)
+{
+    auto range = getSourceRange(context.sources, unit.sourceBuffer, ctx);
+    auto spelling = ctx->getText();
+    if (ctx->TimingLiteral()) {
+        context.sources.PrintMessage(
+            range.Start,
+            llvm::SourceMgr::DK_Error,
+            "timing literals are not supported");
+        hadError = true;
+        return {};
+    }
+    if (ctx->Identifier() || ctx->HardwareQubit())
+        return context.addExpr(
+            ast::Expr{ast::Expr::Name{std::move(spelling)}, range});
 
-std::any
-QASM3Visitor::visitMeasureExpression(qasm3Parser::MeasureExpressionContext*)
-{ return unimplemented("visitMeasureExpression"); }
+    ast::Expr::LiteralKind kind = ast::Expr::LiteralKind::Integer;
+    if (ctx->FloatLiteral())
+        kind = ast::Expr::LiteralKind::Real;
+    else if (ctx->ImaginaryLiteral())
+        kind = ast::Expr::LiteralKind::Imaginary;
+    else if (ctx->BooleanLiteral())
+        kind = ast::Expr::LiteralKind::Boolean;
+    else if (ctx->BitstringLiteral())
+        kind = ast::Expr::LiteralKind::BitString;
+    return context.addExpr(
+        ast::Expr{
+            ast::Expr::Literal{kind, std::move(spelling)},
+            range
+    });
+}
 
 std::any QASM3Visitor::visitMeasureArrowAssignmentStatement(
     qasm3Parser::MeasureArrowAssignmentStatementContext*)
@@ -266,5 +373,348 @@ QASM3Visitor::visitGateCallStatement(qasm3Parser::GateCallStatementContext*)
 std::any
 QASM3Visitor::visitBarrierStatement(qasm3Parser::BarrierStatementContext*)
 { return unimplemented("visitBarrierStatement"); }
+
+std::any QASM3Visitor::visitParenthesisExpression(
+    qasm3Parser::ParenthesisExpressionContext* ctx)
+{ return visit(ctx->expression()); }
+
+std::any
+QASM3Visitor::visitExpressionList(qasm3Parser::ExpressionListContext* ctx)
+{
+    auto values = buildArguments(ctx);
+    if (hadError) return {};
+    return values;
+}
+
+std::any
+QASM3Visitor::visitPowerExpression(qasm3Parser::PowerExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitMultiplicativeExpression(
+    qasm3Parser::MultiplicativeExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitAdditiveExpression(
+    qasm3Parser::AdditiveExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitBitshiftExpression(
+    qasm3Parser::BitshiftExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitComparisonExpression(
+    qasm3Parser::ComparisonExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitEqualityExpression(
+    qasm3Parser::EqualityExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitBitwiseAndExpression(
+    qasm3Parser::BitwiseAndExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitBitwiseOrExpression(
+    qasm3Parser::BitwiseOrExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitBitwiseXorExpression(
+    qasm3Parser::BitwiseXorExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitLogicalAndExpression(
+    qasm3Parser::LogicalAndExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any QASM3Visitor::visitLogicalOrExpression(
+    qasm3Parser::LogicalOrExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        getBinaryOperator(ctx->op->getText()),
+        ctx->expression());
+    if (!value) return {};
+    return value;
+}
+
+std::any
+QASM3Visitor::visitUnaryExpression(qasm3Parser::UnaryExpressionContext* ctx)
+{
+    auto* value = buildOperation(
+        ctx,
+        ctx->TILDE()               ? ast::Expr::Operator::BitNot
+        : ctx->EXCLAMATION_POINT() ? ast::Expr::Operator::LogicalNot
+                                   : ast::Expr::Operator::Minus,
+        {ctx->expression()});
+    if (!value) return {};
+    return value;
+}
+
+std::any
+QASM3Visitor::visitCallExpression(qasm3Parser::CallExpressionContext* ctx)
+{
+    auto arguments = buildArguments(ctx->expressionList());
+    if (hadError) return {};
+    auto* identifier = ctx->Identifier()->getSymbol();
+    auto* callee = context.addExpr(
+        ast::Expr{
+            ast::Expr::Name{identifier->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, identifier)});
+    ast::Expr::Call call{.callee = callee, .arguments = std::move(arguments)};
+    return context.addExpr(
+        ast::Expr{
+            std::move(call),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any
+QASM3Visitor::visitCastExpression(qasm3Parser::CastExpressionContext* ctx)
+{
+    auto type = ctx->scalarType() ? buildScalarType(ctx->scalarType())
+                                  : buildArrayType(ctx->arrayType());
+    if (!type) return {};
+    auto* operand = visitExpression(ctx->expression());
+    if (!operand) return {};
+    return context.addExpr(
+        ast::Expr{
+            ast::Expr::Cast{std::move(*type), operand},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
+}
+
+std::any QASM3Visitor::visitDurationofExpression(
+    qasm3Parser::DurationofExpressionContext* ctx)
+{
+    context.sources.PrintMessage(
+        getSourceRange(context.sources, unit.sourceBuffer, ctx).Start,
+        llvm::SourceMgr::DK_Error,
+        "timing expressions are not supported");
+    hadError = true;
+    return {};
+}
+
+std::any
+QASM3Visitor::visitIndexExpression(qasm3Parser::IndexExpressionContext* ctx)
+{
+    auto* base = visitExpression(ctx->expression());
+    if (!base) return {};
+    auto* value = buildIndex(base, ctx->indexOperator());
+    if (!value) return {};
+    value->source = getSourceRange(context.sources, unit.sourceBuffer, ctx);
+    return value;
+}
+
+std::any
+QASM3Visitor::visitIndexedIdentifier(qasm3Parser::IndexedIdentifierContext* ctx)
+{
+    auto* identifier = ctx->Identifier()->getSymbol();
+    auto* base = context.addExpr(
+        ast::Expr{
+            ast::Expr::Name{identifier->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, identifier)});
+    for (auto* index : ctx->indexOperator()) {
+        base = buildIndex(base, index);
+        if (!base) return {};
+    }
+    return base;
+}
+
+std::any QASM3Visitor::visitGateOperand(qasm3Parser::GateOperandContext* ctx)
+{
+    if (auto* identifier = ctx->indexedIdentifier()) return visit(identifier);
+    return context.addExpr(
+        ast::Expr{
+            ast::Expr::Name{ctx->HardwareQubit()->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any
+QASM3Visitor::visitMeasureExpression(qasm3Parser::MeasureExpressionContext* ctx)
+{
+    auto* operand = visitExpression(ctx->gateOperand());
+    if (!operand) return {};
+    return context.addExpr(
+        ast::Expr{
+            ast::Expr::Measure{operand},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any QASM3Visitor::visitQuantumCallExpression(
+    qasm3Parser::QuantumCallExpressionContext* ctx)
+{
+    auto arguments = buildArguments(ctx->expressionList());
+    if (hadError) return {};
+    auto* identifier = ctx->Identifier()->getSymbol();
+    auto* callee = context.addExpr(
+        ast::Expr{
+            ast::Expr::Name{identifier->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, identifier)});
+    ast::Expr::Call call{.callee = callee, .arguments = std::move(arguments)};
+    for (auto* operand : ctx->gateOperandList()->gateOperand()) {
+        auto* value = visitExpression(operand);
+        if (!value) return {};
+        call.operands.push_back(value);
+    }
+    return context.addExpr(
+        ast::Expr{
+            std::move(call),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any QASM3Visitor::visitDeclarationExpression(
+    qasm3Parser::DeclarationExpressionContext* ctx)
+{
+    if (auto* array = ctx->arrayLiteral()) return visit(array);
+    if (auto* expression = ctx->expression()) return visit(expression);
+    if (auto* measure = ctx->measureExpression()) return visit(measure);
+    return visit(ctx->quantumCallExpression());
+}
+
+std::any
+QASM3Visitor::visitRangeExpression(qasm3Parser::RangeExpressionContext* ctx)
+{
+    ast::Expr::Range range;
+    if (ctx->start) {
+        range.start = visitExpression(ctx->start);
+        if (!range.start) return {};
+    }
+    if (ctx->COLON().size() == 1) {
+        if (ctx->stepOrStop) {
+            range.stop = visitExpression(ctx->stepOrStop);
+            if (!range.stop) return {};
+        }
+    } else {
+        if (ctx->stepOrStop) {
+            range.step = visitExpression(ctx->stepOrStop);
+            if (!range.step) return {};
+        }
+        if (ctx->stop) {
+            range.stop = visitExpression(ctx->stop);
+            if (!range.stop) return {};
+        }
+    }
+    return context.addExpr(
+        ast::Expr{
+            range,
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any
+QASM3Visitor::visitAliasExpression(qasm3Parser::AliasExpressionContext* ctx)
+{
+    if (ctx->expression().size() == 1) return visit(ctx->expression(0));
+    ast::Expr::Aggregate concat{ast::Expr::Aggregate::Kind::Concat, {}};
+    for (auto* expression : ctx->expression()) {
+        auto* value = visitExpression(expression);
+        if (!value) return {};
+        concat.elements.push_back(value);
+    }
+    return context.addExpr(
+        ast::Expr{
+            std::move(concat),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any
+QASM3Visitor::visitSetExpression(qasm3Parser::SetExpressionContext* ctx)
+{
+    ast::Expr::Aggregate set{ast::Expr::Aggregate::Kind::Set, {}};
+    for (auto* expression : ctx->expression()) {
+        auto* value = visitExpression(expression);
+        if (!value) return {};
+        set.elements.push_back(value);
+    }
+    return context.addExpr(
+        ast::Expr{
+            std::move(set),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any QASM3Visitor::visitArrayLiteral(qasm3Parser::ArrayLiteralContext* ctx)
+{
+    ast::Expr::Aggregate array{ast::Expr::Aggregate::Kind::Array, {}};
+    // Mixed nested arrays and scalar expressions must retain source order.
+    for (auto* child : ctx->children) {
+        auto* rule = dynamic_cast<antlr4::ParserRuleContext*>(child);
+        if (!rule) continue;
+        auto* value = visitExpression(rule);
+        if (!value) return {};
+        array.elements.push_back(value);
+    }
+    return context.addExpr(
+        ast::Expr{
+            std::move(array),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 } // namespace quantum::frontend::qasm3

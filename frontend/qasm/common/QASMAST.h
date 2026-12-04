@@ -111,6 +111,8 @@ struct Expr {
     struct Call {
         Expr* callee = nullptr;
         std::vector<Expr*> arguments;
+        // Quantum-call syntax separates operands from parenthesized arguments.
+        std::vector<Expr*> operands;
     };
     struct Cast {
         TypeSyntax type;

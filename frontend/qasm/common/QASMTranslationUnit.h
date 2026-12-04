@@ -38,6 +38,22 @@ inline llvm::SMLoc getSourceLocation(
 inline llvm::SMRange getSourceRange(
     llvm::SourceMgr &sources,
     unsigned sourceBuffer,
+    antlr4::Token* token)
+{
+    auto start = getSourceLocation(
+        sources,
+        sourceBuffer,
+        token->getLine(),
+        token->getCharPositionInLine());
+    return {
+        start,
+        llvm::SMLoc::getFromPointer(
+            start.getPointer() + token->getText().size())};
+}
+
+inline llvm::SMRange getSourceRange(
+    llvm::SourceMgr &sources,
+    unsigned sourceBuffer,
     antlr4::ParserRuleContext* ctx)
 {
     auto* start = ctx->getStart();
