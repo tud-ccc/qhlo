@@ -16,10 +16,13 @@
 #include <mlir/Analysis/DataFlow/DeadCodeAnalysis.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/Dialect/Func/Transforms/FuncConversions.h>
+#include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/Dialect/SCF/Transforms/Patterns.h>
 #include <mlir/Dialect/Tensor/IR/Tensor.h>
 #include <mlir/IR/IRMapping.h>
+#include <mlir/Interfaces/ControlFlowInterfaces.h>
 #include <mlir/Transforms/DialectConversion.h>
+#include <mlir/Transforms/WalkPatternRewriteDriver.h>
 #include <optional>
 #include <utility>
 
@@ -1077,6 +1080,14 @@ struct ConvertQuantumToQILLRPass
 
     void runOnOperation() override
     {
+        // Inline zero-iteration loops before requiring mappings for every
+        // quantum value. Dead body arguments have no executable predecessors.
+        RewritePatternSet loopPatterns(&getContext());
+        populateRegionBranchOpInterfaceInliningPattern(
+            loopPatterns,
+            scf::WhileOp::getOperationName());
+        walkAndApplyPatterns(getOperation(), std::move(loopPatterns));
+
         DataFlowSolver solver;
         solver.load<mlir::dataflow::DeadCodeAnalysis>();
         solver.load<mlir::dataflow::SparseConstantPropagation>();
