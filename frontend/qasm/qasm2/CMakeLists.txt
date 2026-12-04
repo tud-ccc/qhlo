@@ -117,7 +117,7 @@ add_mlir_library(QuantumQASM2Frontend
 
 target_include_directories(QuantumQASM2Frontend
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     PRIVATE
         "${QASM2_GENERATED_RESOURCE_DIR}"
 )

@@ -5,6 +5,7 @@
 
 #include "frontend/qasm/QASMFrontend.h"
 
+#include "QASMAST.h"
 #include "qasm2/QASM2Frontend.h"
 #include "qasm3/QASM3Frontend.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
@@ -14,7 +15,9 @@
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/Dialect/SCF/IR/SCF.h>
 #include <mlir/Dialect/Tensor/IR/Tensor.h>
+#include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/Diagnostics.h>
+#include <mlir/IR/MLIRContext.h>
 
 namespace quantum::frontend {
 namespace {
@@ -61,6 +64,12 @@ QASMVersion detectQASMVersion(llvm::StringRef source)
     return QASMVersion::Unknown;
 }
 
+mlir::ModuleOp emitMLIRCode(
+    ast::CompilationUnit* root,
+    mlir::MLIRContext &context,
+    QASMVersion version)
+{ return nullptr; }
+
 } // namespace
 
 mlir::OwningOpRef<mlir::ModuleOp> parseQASM(
@@ -77,18 +86,33 @@ mlir::OwningOpRef<mlir::ModuleOp> parseQASM(
         mlir::scf::SCFDialect,
         mlir::func::FuncDialect>();
 
+    mlir::ModuleOp module;
+    ast::ASTContext astContext;
+
     switch (detectQASMVersion(source)) {
     case QASMVersion::QASM2:
-        return qasm2::parseQASM2(source, filename, context);
+    {
+        ast::CompilationUnit* qasm2Root =
+            qasm2::parseQASM2(source, filename, astContext);
+        module = emitMLIRCode(qasm2Root, context, QASMVersion::QASM2);
+        break;
+    }
 
     case QASMVersion::QASM3:
-        return qasm3::parseQASM3(source, filename, context);
+    {
+        ast::CompilationUnit* qasm3Root =
+            qasm3::parseQASM3(source, filename, astContext);
+        module = emitMLIRCode(qasm3Root, context, QASMVersion::QASM3);
+        break;
+    }
 
     case QASMVersion::Unknown:
         mlir::emitError(mlir::FileLineColLoc::get(&context, filename, 1, 1))
             << "expected 'OPENQASM 2.0;', 'OPENQASM 3;' or 'OPENQASM 3.x;'";
         return {};
     }
+
+    return module;
 
     llvm_unreachable("invalid QASM version");
 }

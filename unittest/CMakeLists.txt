@@ -39,6 +39,6 @@ target_link_libraries(quantum-mlir-tests
 doctest_discover_tests(quantum-mlir-tests)
 
 if(FRONTEND_QASM)
-  target_sources(quantum-mlir-tests PRIVATE QASMASTTest.cpp)
-  target_link_libraries(quantum-mlir-tests PRIVATE QuantumQASMCommon)
+  target_sources(quantum-mlir-tests PRIVATE QASMASTTest.cpp QASMFrontendTest.cpp)
+  target_link_libraries(quantum-mlir-tests PRIVATE QuantumQASMCommon QuantumQASM2Frontend QuantumQASM3Frontend)
 endif()

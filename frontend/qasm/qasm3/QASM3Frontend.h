@@ -12,9 +12,8 @@
 
 namespace quantum::frontend::qasm3 {
 
-/// Create a context-owned root unit and copy its source buffer.
-/// Scaffolding only: syntax validation, version and statements await visitor
-/// migration.
+/// Parse and visit a context-owned source unit; return null on failure.
+/// Statement construction awaits the AST visitor implementations.
 ast::CompilationUnit* parseQASM3(
     llvm::StringRef source,
     llvm::StringRef filename,

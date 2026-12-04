@@ -5,6 +5,10 @@
 
 #include "QASM2Frontend.h"
 
+#include "QASM2TranslationUnit.h"
+#include "QASM2Visitor.h"
+#include "QELib1.h"
+
 #include <llvm/Support/MemoryBuffer.h>
 
 namespace quantum::frontend::qasm2 {
@@ -14,11 +18,21 @@ ast::CompilationUnit* parseQASM2(
     llvm::StringRef filename,
     ast::ASTContext &context)
 {
-    // The parser visitor will fill the declared version and statements.
-    return context.addUnit(
+    auto* unit = context.addUnit(
         ast::Language::QASM2,
         {},
         llvm::MemoryBuffer::getMemBufferCopy(source, filename));
+
+    ParsedQASM2Source parsed(context.sources, unit->sourceBuffer);
+    if (parsed.failed()) return nullptr;
+    auto* program = parsed.parseProgram();
+    if (!program || parsed.failed()) return nullptr;
+
+    QASMIncludeResolver includeResolver;
+    includeResolver.addBuiltin("qelib1.inc", getQELib1Source(), "<qelib1.inc>");
+    QASM2Visitor visitor(context, *unit, includeResolver);
+    visitor.visit(program);
+    return visitor.failed() ? nullptr : unit;
 }
 
 } // namespace quantum::frontend::qasm2

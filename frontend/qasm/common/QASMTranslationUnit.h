@@ -8,18 +8,16 @@
 
 #include <antlr4-runtime.h>
 #include <llvm/ADT/StringRef.h>
-#include <mlir/IR/Diagnostics.h>
-#include <mlir/IR/Location.h>
-#include <mlir/IR/MLIRContext.h>
+#include <llvm/Support/SourceMgr.h>
 #include <string>
 
 namespace quantum::frontend {
 
 class QASMErrorListener final : public antlr4::BaseErrorListener {
 public:
-    QASMErrorListener(mlir::MLIRContext &context, llvm::StringRef filename)
-            : context(context),
-              filename(filename.str())
+    QASMErrorListener(llvm::SourceMgr &sources, unsigned sourceBuffer)
+            : sources(sources),
+              sourceBuffer(sourceBuffer)
     {}
 
     void syntaxError(
@@ -31,34 +29,43 @@ public:
         std::exception_ptr) override
     {
         hadError = true;
-
-        auto loc = mlir::FileLineColLoc::get(
-            &context,
-            filename,
-            line,
-            charPositionInLine + 1);
-
-        mlir::emitError(loc) << message;
+        const auto* buffer = sources.getMemoryBuffer(sourceBuffer);
+        auto start = sources.FindLocForLineAndColumn(sourceBuffer, line, 1);
+        const char* position =
+            start.isValid() ? start.getPointer() : buffer->getBufferEnd();
+        // ANTLR columns count Unicode code points; SourceMgr uses byte offsets.
+        for (size_t column = 0;
+             column < charPositionInLine && position < buffer->getBufferEnd()
+             && *position != '\n' && *position != '\r';
+             ++column) {
+            ++position;
+            while (position < buffer->getBufferEnd()
+                   && (static_cast<unsigned char>(*position) & 0xC0) == 0x80)
+                ++position;
+        }
+        sources.PrintMessage(
+            llvm::SMLoc::getFromPointer(position),
+            llvm::SourceMgr::DK_Error,
+            message);
     }
 
     bool failed() const { return hadError; }
 
 private:
-    mlir::MLIRContext &context;
-    std::string filename;
+    llvm::SourceMgr &sources;
+    unsigned sourceBuffer;
     bool hadError = false;
 };
 
 template<typename LexerT, typename ParserT>
 class ParsedQASMSource {
 public:
-    ParsedQASMSource(
-        mlir::MLIRContext &context,
-        llvm::StringRef source,
-        llvm::StringRef filename)
-            : errorListener(context, filename),
-              source(source.str()),
-              filename(filename.str()),
+    ParsedQASMSource(llvm::SourceMgr &sources, unsigned sourceBuffer)
+            : errorListener(sources, sourceBuffer),
+              source(sources.getMemoryBuffer(sourceBuffer)->getBuffer().str()),
+              filename(sources.getMemoryBuffer(sourceBuffer)
+                           ->getBufferIdentifier()
+                           .str()),
               input(this->source),
               lexer(&input),
               tokens(&lexer),

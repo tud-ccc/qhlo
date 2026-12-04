@@ -87,5 +87,5 @@ add_mlir_library(QuantumQASM3Frontend
 
 target_include_directories(QuantumQASM3Frontend
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
 )
