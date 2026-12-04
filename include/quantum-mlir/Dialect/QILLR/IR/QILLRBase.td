@@ -17,9 +17,19 @@ def QILLR_Dialect : Dialect {
     let name = "qillr";
     let cppNamespace = "::mlir::qillr";
 
-    let summary = "TODO";
+    let summary = "In-place quantum operations on register references";
     let description = [{
-        TODO
+        Register references denote ordered storage locations. Allocations own
+        storage; selections and concatenations alias it without copying or
+        transferring ownership. Aliased accesses observe the same contents.
+
+        Register extents are fixed and positive. Indices must be in bounds;
+        ranges use inclusive bounds and a nonzero stride. Operand groups
+        concatenate selections in order. Current accesses use constant indices.
+
+        Deallocation releases selected qubit locations. Accessing or releasing
+        a freed location through any alias is invalid; other locations remain
+        live. Dropping a reference does not release storage.
     }];
 
     let useDefaultTypePrinterParser = 1;

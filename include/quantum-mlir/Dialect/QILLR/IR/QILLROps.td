@@ -25,8 +25,8 @@ include "mlir/IR/BuiltinTypes.td"
 //===----------------------------------------------------------------------===//
 def QILLR_InitOp : QILLR_Op<"init">{
   let assemblyFormat = "attr-dict";
-  let summary = "Allocates a qubit.";
-  let description = [{  }];
+  let summary = "Initializes the quantum runtime.";
+  let description = [{ Lowers to `__quantum__rt__initialize` with a null argument. }];
 }
 
 def QILLR_SeedOp : QILLR_Op<"seed">{
@@ -42,15 +42,15 @@ def QILLR_SeedOp : QILLR_Op<"seed">{
 def QILLR_AllocOp : Memory_Op<"alloc", [MemoryEffects<[MemAlloc<DefaultResource>]>]> {
   let assemblyFormat = "attr-dict `:` qualified(type($result))";
   let summary = "Allocates a qubit register.";
-  let description = [{ Owns storage for the extent specified by the result type. }];
+  let description = [{ Allocates and owns the qubit locations referenced by the result. }];
 
   let results = (outs QILLR_QRegType:$result);
 }
 
 def QILLR_AllocResultOp : Memory_Op<"ralloc", [MemoryEffects<[MemAlloc<DefaultResource>]>]> {
   let assemblyFormat = "attr-dict `:` qualified(type($result))";
-  let summary = "Allocate n results into a result register.";
-  let description = [{ Owns result storage for the extent specified by the result type. }];
+  let summary = "Allocates a measurement result register.";
+  let description = [{ Allocates and owns the mutable result locations referenced by the result. }];
 
   let results = (outs QILLR_RRegType:$result);
 }
@@ -727,8 +727,13 @@ def QILLR_DeallocateOp : QILLR_Op<"deallocate", [MemoryEffects<[MemFree]>]> {
     type($input)
   }];
   let hasVerifier = 1;
-  let summary = "Deallocates the qubit.";
-  let description = [{ }];
+  let summary = "Releases selected qubit storage.";
+  let description = [{
+    Releases each selected qubit location once. Whole-register, scalar, ranged
+    and concatenated selections are supported. Released locations become invalid
+    through every alias; unselected locations remain live. This does not reset
+    qubits or release measurement result storage.
+  }];
 
   let arguments = (ins
     Arg<Variadic<QILLR_QRegType>, "", [MemFree]>:$input,
