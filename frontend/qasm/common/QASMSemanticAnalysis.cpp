@@ -6,19 +6,16 @@
 #include "QASMSemanticAnalysis.h"
 
 #include "QASMAST.h"
+#include "QASMASTWalk.h"
+#include "QASMConstantEvaluator.h"
 
 #include <algorithm>
-#include <limits>
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/APInt.h>
 #include <llvm/ADT/APSInt.h>
-#include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/STLExtras.h>
-#include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/Twine.h>
-#include <llvm/Support/Error.h>
 #include <llvm/Support/SaveAndRestore.h>
-#include <type_traits>
 
 namespace quantum::frontend {
 namespace {
@@ -123,50 +120,35 @@ class SymbolTableBuilder {
 
     void visitType(ast::TypeSyntax &type)
     {
-        if (type.element) visitType(*type.element);
-        visitExpression(type.width);
-        for (auto* dimension : type.dimensions) visitExpression(dimension);
+        ast::walkChildren(type, [&](ast::Expr*&child) {
+            visitExpression(child);
+        });
+    }
+
+    void visit(ast::Expr &expression, ast::Expr::Name &node)
+    { bindName(expression, node); }
+
+    template<typename Node>
+    void visit(ast::Expr &, Node &node)
+    {
+        ast::walkChildren(node, [&](ast::Expr*&child) {
+            visitExpression(child);
+        });
+    }
+
+    void visitExpression(ast::Expr &expression)
+    {
+        expression.type = nullptr;
+        expression.category = ast::Expr::ValueCategory::Unresolved;
+        expression.isConstant = false;
+        std::visit(
+            [&](auto &node) { visit(expression, node); },
+            expression.payload);
     }
 
     void visitExpression(ast::Expr* expression)
     {
-        if (!expression) return;
-        expression->type = nullptr;
-        expression->category = ast::Expr::ValueCategory::Unresolved;
-        expression->isConstant = false;
-        std::visit(
-            [&](auto &node) {
-                using T = std::decay_t<decltype(node)>;
-                if constexpr (std::is_same_v<T, ast::Expr::Name>) {
-                    bindName(*expression, node);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Operation>) {
-                    for (auto* operand : node.operands)
-                        visitExpression(operand);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Call>) {
-                    visitExpression(node.callee);
-                    for (auto* argument : node.arguments)
-                        visitExpression(argument);
-                    for (auto* operand : node.operands)
-                        visitExpression(operand);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Cast>) {
-                    visitType(node.type);
-                    visitExpression(node.operand);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Measure>) {
-                    visitExpression(node.operand);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Index>) {
-                    visitExpression(node.base);
-                    for (auto* selector : node.selectors)
-                        visitExpression(selector);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Range>) {
-                    visitExpression(node.start);
-                    visitExpression(node.step);
-                    visitExpression(node.stop);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Aggregate>) {
-                    for (auto* element : node.elements)
-                        visitExpression(element);
-                }
-            },
-            expression->payload);
+        if (expression) visitExpression(*expression);
     }
 
     ast::Symbol*
@@ -276,46 +258,46 @@ class SymbolTableBuilder {
         for (auto* statement : included.statements) visitStatement(statement);
     }
 
+    void visit(ast::Stmt &statement, ast::Stmt::Declaration &node)
+    { visitDeclaration(statement, node); }
+
+    void visit(ast::Stmt &, ast::Stmt::Block &node)
+    {
+        node.scope = makeScope(ast::Scope::Kind::Block);
+        llvm::SaveAndRestore guard(scope, node.scope);
+        ast::walkChildren(
+            node,
+            [&](ast::Expr*&child) { visitExpression(child); },
+            [&](ast::Stmt*&child) { visitStatement(child); });
+    }
+
+    void visit(ast::Stmt &, ast::Stmt::Control &node) { visitControl(node); }
+
+    void visit(ast::Stmt &statement, ast::Stmt::Include &node)
+    {
+        if (node.unit)
+            visitUnit(*node.unit);
+        else
+            diagnose(
+                statement.source.Start,
+                "include has no resolved compilation unit");
+    }
+
+    template<typename Node>
+    void visit(ast::Stmt &, Node &node)
+    {
+        ast::walkChildren(
+            node,
+            [&](ast::Expr*&child) { visitExpression(child); },
+            [&](ast::Stmt*&child) { visitStatement(child); });
+    }
+
     void visitStatement(ast::Stmt* statement)
     {
-        if (!statement) return;
-        std::visit(
-            [&](auto &node) {
-                using T = std::decay_t<decltype(node)>;
-                if constexpr (std::is_same_v<T, ast::Stmt::Declaration>) {
-                    visitDeclaration(*statement, node);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Block>) {
-                    node.scope = makeScope(ast::Scope::Kind::Block);
-                    llvm::SaveAndRestore guard(scope, node.scope);
-                    for (auto* child : node.statements) visitStatement(child);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Assignment>) {
-                    visitExpression(node.target);
-                    visitExpression(node.value);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Gate>) {
-                    visitExpression(node.callee);
-                    for (auto* parameter : node.parameters)
-                        visitExpression(parameter);
-                    for (auto* operand : node.operands)
-                        visitExpression(operand);
-                    for (auto &modifier : node.modifiers)
-                        visitExpression(modifier.argument);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Action>) {
-                    for (auto* operand : node.operands)
-                        visitExpression(operand);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Control>) {
-                    visitControl(node);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Exit>) {
-                    visitExpression(node.value);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Include>) {
-                    if (node.unit)
-                        visitUnit(*node.unit);
-                    else
-                        diagnose(
-                            statement->source.Start,
-                            "include has no resolved compilation unit");
-                }
-            },
-            statement->payload);
+        if (statement)
+            std::visit(
+                [&](auto &node) { visit(*statement, node); },
+                statement->payload);
     }
 
 public:
@@ -333,11 +315,10 @@ public:
 class SemanticTypeChecker {
     ast::ASTContext &context;
     ast::CompilationUnit* unit = nullptr;
-    llvm::DenseMap<ast::Symbol*, llvm::APInt> constants;
-    llvm::SmallPtrSet<ast::Symbol*, 8> evaluating;
     bool hadError = false;
     bool sizeExpression = false;
     unsigned errorCount = 0;
+    QASMConstantEvaluator constantEvaluator;
 
     void diagnose(llvm::SMLoc location, const llvm::Twine &message)
     {
@@ -351,300 +332,6 @@ class SemanticTypeChecker {
             message);
         hadError = true;
         ++errorCount;
-    }
-
-    static llvm::APInt normalize(llvm::APInt value)
-    { return value.sextOrTrunc(std::max(2u, value.getSignificantBits())); }
-
-    std::optional<unsigned> bitWidth(uint64_t width, llvm::SMLoc location)
-    {
-        if (width > std::numeric_limits<unsigned>::max()) {
-            diagnose(location, "integer constant is too large to evaluate");
-            return std::nullopt;
-        }
-        return static_cast<unsigned>(width);
-    }
-
-    std::optional<llvm::APInt> multiply(
-        const llvm::APInt &lhs,
-        const llvm::APInt &rhs,
-        llvm::SMLoc location)
-    {
-        auto width =
-            bitWidth(uint64_t(lhs.getBitWidth()) + rhs.getBitWidth(), location);
-        if (!width) return std::nullopt;
-        return normalize(lhs.sext(*width) * rhs.sext(*width));
-    }
-
-    std::optional<llvm::APInt> evaluateOperation(
-        ast::Expr::Operator op,
-        const std::vector<ast::Expr*> &operands,
-        llvm::SMLoc location)
-    {
-        using Op = ast::Expr::Operator;
-        if (operands.empty() || operands.size() > 2) {
-            diagnose(location, "invalid integer constant operation");
-            return std::nullopt;
-        }
-        auto lhs = evaluateInteger(*operands[0]);
-        if (!lhs) return std::nullopt;
-        if (operands.size() == 1) {
-            if (op == Op::Plus) return lhs;
-            if (op == Op::Minus) {
-                auto width =
-                    bitWidth(uint64_t(lhs->getBitWidth()) + 1, location);
-                if (!width) return std::nullopt;
-                return normalize(-lhs->sext(*width));
-            }
-            diagnose(
-                location,
-                "unsupported unary operator in integer size expression");
-            return std::nullopt;
-        }
-        auto rhs = evaluateInteger(*operands[1]);
-        if (!rhs) return std::nullopt;
-        auto width = bitWidth(
-            uint64_t(std::max(lhs->getBitWidth(), rhs->getBitWidth())) + 1,
-            location);
-        if (!width) return std::nullopt;
-        auto left = lhs->sext(*width);
-        auto right = rhs->sext(*width);
-        switch (op) {
-        case Op::Add: return normalize(left + right);
-        case Op::Subtract: return normalize(left - right);
-        case Op::Multiply: return multiply(*lhs, *rhs, location);
-        case Op::Divide:
-        case Op::Remainder:
-            if (right.isZero()) {
-                diagnose(
-                    location,
-                    "division by zero in integer size expression");
-                return std::nullopt;
-            }
-            return normalize(
-                op == Op::Divide ? left.sdiv(right) : left.srem(right));
-        case Op::BitAnd: return normalize(left & right);
-        case Op::BitOr: return normalize(left | right);
-        case Op::BitXor: return normalize(left ^ right);
-        case Op::ShiftLeft:
-        case Op::ShiftRight:
-        {
-            if (right.isNegative() || right.getActiveBits() > 32) {
-                diagnose(
-                    location,
-                    "invalid shift count in integer size expression");
-                return std::nullopt;
-            }
-            auto count = static_cast<unsigned>(right.getZExtValue());
-            if (op == Op::ShiftRight)
-                return normalize(
-                    lhs->ashr(std::min(count, lhs->getBitWidth() - 1)));
-            auto shiftedWidth =
-                bitWidth(uint64_t(lhs->getBitWidth()) + count, location);
-            if (!shiftedWidth) return std::nullopt;
-            return normalize(lhs->sext(*shiftedWidth).shl(count));
-        }
-        case Op::Power:
-        {
-            if (right.isNegative() || right.getActiveBits() > 64) {
-                diagnose(
-                    location,
-                    "invalid exponent in integer size expression");
-                return std::nullopt;
-            }
-            uint64_t exponent = right.getZExtValue();
-            llvm::APInt result(2, 1);
-            auto base = *lhs;
-            while (exponent) {
-                if (exponent & 1) {
-                    auto product = multiply(result, base, location);
-                    if (!product) return std::nullopt;
-                    result = std::move(*product);
-                }
-                exponent >>= 1;
-                if (exponent) {
-                    auto square = multiply(base, base, location);
-                    if (!square) return std::nullopt;
-                    base = std::move(*square);
-                }
-            }
-            return result;
-        }
-        default:
-            diagnose(location, "size expression must have an integer value");
-            return std::nullopt;
-        }
-    }
-
-    std::optional<llvm::APInt> evaluateInteger(ast::Expr &expression)
-    {
-        auto location = expression.source.Start;
-        if (auto* literal =
-                std::get_if<ast::Expr::Literal>(&expression.payload)) {
-            if (literal->kind != ast::Expr::LiteralKind::Integer) {
-                diagnose(
-                    location,
-                    "size expression must have an integer value");
-                return std::nullopt;
-            }
-            std::string spelling;
-            for (char c : literal->spelling)
-                if (c != '_') spelling += c;
-            llvm::StringRef digits(spelling);
-            unsigned radix = 10;
-            if (digits.consume_front("0x") || digits.consume_front("0X"))
-                radix = 16;
-            else if (digits.consume_front("0o"))
-                radix = 8;
-            else if (digits.consume_front("0b") || digits.consume_front("0B"))
-                radix = 2;
-            llvm::APInt value;
-            if (digits.getAsInteger(radix, value)) {
-                diagnose(location, "invalid integer literal");
-                return std::nullopt;
-            }
-            auto width =
-                bitWidth(uint64_t(value.getActiveBits()) + 1, location);
-            if (!width) return std::nullopt;
-            return normalize(value.zextOrTrunc(std::max(2u, *width)));
-        }
-        if (auto* operation =
-                std::get_if<ast::Expr::Operation>(&expression.payload)) {
-            auto value =
-                evaluateOperation(operation->op, operation->operands, location);
-            if (value && expression.type
-                && expression.type->kind == ast::Type::Kind::UInt) {
-                auto bits = value->sextOrTrunc(
-                    static_cast<unsigned>(expression.type->getScalarWidth()));
-                return normalize(bits.zext(bits.getBitWidth() + 1));
-            }
-            return value;
-        }
-        if (auto* cast = std::get_if<ast::Expr::Cast>(&expression.payload)) {
-            auto* type = resolveType(cast->type, location);
-            if (!type) return std::nullopt;
-            if (type->kind != ast::Type::Kind::Int
-                && type->kind != ast::Type::Kind::UInt) {
-                diagnose(
-                    location,
-                    "size expression must have an integer value");
-                return std::nullopt;
-            }
-            auto value = evaluateInteger(*cast->operand);
-            if (!value) return std::nullopt;
-            auto bits = value->sextOrTrunc(
-                static_cast<unsigned>(type->getScalarWidth()));
-            if (type->kind == ast::Type::Kind::UInt)
-                bits = bits.zext(bits.getBitWidth() + 1);
-            return normalize(std::move(bits));
-        }
-        if (std::holds_alternative<ast::Expr::Name>(expression.payload)) {
-            auto* symbol = expression.symbol;
-            if (!symbol) return std::nullopt;
-            if (auto entry = constants.find(symbol); entry != constants.end())
-                return entry->second;
-            auto* declaration = symbol->declaration
-                                    ? std::get_if<ast::Stmt::Declaration>(
-                                          &symbol->declaration->payload)
-                                    : nullptr;
-            if (!declaration || !declaration->initializer
-                || (symbol->kind != ast::SymbolKind::Constant
-                    && !declaration->type.isConst)) {
-                diagnose(
-                    location,
-                    "size expression requires a compile-time integer constant");
-                return std::nullopt;
-            }
-            auto* type = symbol->type;
-            if (!type) return std::nullopt;
-            if (!type->shape.empty()
-                || (type->kind != ast::Type::Kind::Int
-                    && type->kind != ast::Type::Kind::UInt)) {
-                diagnose(
-                    location,
-                    "size expression requires a scalar integer constant");
-                return std::nullopt;
-            }
-            if (!evaluating.insert(symbol).second) {
-                diagnose(location, "cyclic integer constant definition");
-                return std::nullopt;
-            }
-            auto value = evaluateInteger(*declaration->initializer);
-            evaluating.erase(symbol);
-            if (!value) return std::nullopt;
-            bool unsignedType = type->kind == ast::Type::Kind::UInt;
-            if ((unsignedType && value->isNegative())
-                || (type->width
-                    && (unsignedType
-                            ? value->getActiveBits() > *type->width
-                            : !value->isSignedIntN(
-                                  static_cast<unsigned>(*type->width))))) {
-                diagnose(
-                    location,
-                    "integer constant does not fit its declared type");
-                return std::nullopt;
-            }
-            constants.try_emplace(symbol, *value);
-            return value;
-        }
-        if (auto* call = std::get_if<ast::Expr::Call>(&expression.payload)) {
-            auto* callee = call->callee ? call->callee->symbol : nullptr;
-            if (callee && !callee->declaration && call->operands.empty()) {
-                if ((callee->name == "pow" || callee->name == "mod")
-                    && call->arguments.size() == 2)
-                    return evaluateOperation(
-                        callee->name == "pow" ? ast::Expr::Operator::Power
-                                              : ast::Expr::Operator::Remainder,
-                        call->arguments,
-                        location);
-                if (callee->name == "sizeof" && !call->arguments.empty()
-                    && call->arguments.size() <= 2) {
-                    auto* source = call->arguments[0]->symbol;
-                    auto* type = source ? source->type : nullptr;
-                    llvm::APInt dimension(2, 0);
-                    if (call->arguments.size() == 2) {
-                        auto value = evaluateInteger(*call->arguments[1]);
-                        if (!value) return std::nullopt;
-                        dimension = std::move(*value);
-                    }
-                    if (!type || dimension.isNegative()
-                        || dimension.getActiveBits() > 64
-                        || dimension.getZExtValue() >= type->shape.size()) {
-                        diagnose(location, "invalid array dimension in sizeof");
-                        return std::nullopt;
-                    }
-                    auto extent = type->shape[dimension.getZExtValue()];
-                    if (!extent) {
-                        diagnose(
-                            location,
-                            "sizeof requires a statically known extent");
-                        return std::nullopt;
-                    }
-                    return llvm::APInt(65, *extent);
-                }
-            }
-        }
-        diagnose(location, "unsupported compile-time integer size expression");
-        return std::nullopt;
-    }
-
-    std::optional<uint64_t> evaluateSize(ast::Expr &expression)
-    {
-        auto value = evaluateInteger(expression);
-        if (!value) return std::nullopt;
-        if (value->isNegative() || value->isZero()) {
-            diagnose(
-                expression.source.Start,
-                "widths and dimensions must be positive integers");
-            return std::nullopt;
-        }
-        if (value->getActiveBits() > 63) {
-            diagnose(
-                expression.source.Start,
-                "width or dimension exceeds the supported 64-bit size range");
-            return std::nullopt;
-        }
-        return value->getZExtValue();
     }
 
     ast::Type* resolveType(
@@ -671,7 +358,7 @@ class SemanticTypeChecker {
                 diagnose(location, "this type does not accept a scalar width");
                 return nullptr;
             }
-            auto width = evaluateSize(*syntax.width);
+            auto width = constantEvaluator.evaluateSize(*syntax.width);
             if (!width) return nullptr;
             // MLIR's builtin integer type has a 24-bit width field.
             if (type.kind != Kind::Float && *width > (1u << 24) - 1) {
@@ -698,7 +385,7 @@ class SemanticTypeChecker {
             return nullptr;
         }
         for (auto* dimension : syntax.dimensions) {
-            auto size = evaluateSize(*dimension);
+            auto size = constantEvaluator.evaluateSize(*dimension);
             if (!size) return nullptr;
             type.shape.push_back(*size);
         }
@@ -870,58 +557,6 @@ class SemanticTypeChecker {
         return syntax;
     }
 
-    static bool integerEvaluable(const ast::Expr &expression)
-    {
-        if (auto* literal =
-                std::get_if<ast::Expr::Literal>(&expression.payload))
-            return literal->kind == ast::Expr::LiteralKind::Integer;
-        if (auto* operation =
-                std::get_if<ast::Expr::Operation>(&expression.payload)) {
-            using Op = ast::Expr::Operator;
-            switch (operation->op) {
-            case Op::Plus:
-            case Op::Minus:
-            case Op::Add:
-            case Op::Subtract:
-            case Op::Multiply:
-            case Op::Divide:
-            case Op::Remainder:
-            case Op::Power:
-            case Op::ShiftLeft:
-            case Op::ShiftRight:
-            case Op::BitAnd:
-            case Op::BitOr:
-            case Op::BitXor: break;
-            default: return false;
-            }
-            return llvm::all_of(operation->operands, [](auto* child) {
-                return integerEvaluable(*child);
-            });
-        }
-        if (auto* cast = std::get_if<ast::Expr::Cast>(&expression.payload))
-            return (cast->type.kind == Kind::Int
-                    || cast->type.kind == Kind::UInt)
-                   && integerEvaluable(*cast->operand);
-        if (auto* call = std::get_if<ast::Expr::Call>(&expression.payload)) {
-            auto* callee = call->callee ? call->callee->symbol : nullptr;
-            if (!callee || callee->declaration || !expression.isConstant)
-                return false;
-            if (callee->name == "sizeof") return true;
-            return (callee->name == "mod" || callee->name == "pow")
-                   && llvm::all_of(call->arguments, [](auto* arg) {
-                          return integerEvaluable(*arg);
-                      });
-        }
-        if (expression.symbol && expression.symbol->declaration) {
-            auto* declaration = std::get_if<ast::Stmt::Declaration>(
-                &expression.symbol->declaration->payload);
-            return declaration && declaration->initializer
-                   && expression.isConstant
-                   && integerEvaluable(*declaration->initializer);
-        }
-        return false;
-    }
-
     bool canConvert(
         const ast::Type &source,
         const ast::Type &target,
@@ -971,56 +606,28 @@ class SemanticTypeChecker {
         return false;
     }
 
-    std::optional<llvm::APFloat> floatingLiteral(ast::Expr &expression)
-    {
-        if (auto* operation =
-                std::get_if<ast::Expr::Operation>(&expression.payload)) {
-            if (operation->operands.size() != 1
-                || operation->op != ast::Expr::Operator::Minus)
-                return std::nullopt;
-            auto value = floatingLiteral(*operation->operands[0]);
-            if (value) value->changeSign();
-            return value;
-        }
-        auto* literal = std::get_if<ast::Expr::Literal>(&expression.payload);
-        if (!literal || literal->kind != ast::Expr::LiteralKind::Real)
-            return std::nullopt;
-        std::string spelling;
-        for (char c : literal->spelling)
-            if (c != '_') spelling += c;
-        llvm::APFloat value(llvm::APFloat::IEEEdouble());
-        auto parsed = value.convertFromString(
-            spelling,
-            llvm::APFloat::rmNearestTiesToEven);
-        if (!parsed) {
-            llvm::consumeError(parsed.takeError());
-            diagnose(expression.source.Start, "invalid floating-point literal");
-            return std::nullopt;
-        }
-        return value;
-    }
-
     bool
     checkConversion(ast::Expr* expression, ast::Type &target, Conversion mode)
     {
         auto* source = expression->type;
         if (!source) return false;
-        bool literalBit = target.kind == Kind::Bit && target.shape.empty()
-                          && integer(*source) && expression->isConstant
-                          && integerEvaluable(*expression);
+        bool literalBit =
+            target.kind == Kind::Bit && target.shape.empty() && integer(*source)
+            && expression->isConstant
+            && QASMConstantEvaluator::canEvaluateInteger(*expression);
         if (literalBit) {
-            auto value = evaluateInteger(*expression);
+            auto value = constantEvaluator.evaluateInteger(*expression);
             if (!value) return false;
             literalBit = !value->isNegative() && value->getActiveBits() <= 1;
         }
         bool constantIntegerInitializer =
             mode == Conversion::ConstantInitializer && integer(target)
             && integer(*source) && expression->isConstant
-            && integerEvaluable(*expression);
-        bool constantFloatLiteral = mode == Conversion::ConstantInitializer
-                                    && target.kind == Kind::Float
-                                    && source->kind == Kind::Float
-                                    && floatingLiteral(*expression).has_value();
+            && QASMConstantEvaluator::canEvaluateInteger(*expression);
+        bool constantFloatLiteral =
+            mode == Conversion::ConstantInitializer
+            && target.kind == Kind::Float && source->kind == Kind::Float
+            && constantEvaluator.floatingLiteral(*expression).has_value();
         if (!literalBit && !constantIntegerInitializer && !constantFloatLiteral
             && !canConvert(*source, target, mode)) {
             diagnose(
@@ -1033,8 +640,8 @@ class SemanticTypeChecker {
         if ((mode == Conversion::Assignment
              || mode == Conversion::ConstantInitializer)
             && integer(target) && expression->isConstant && integer(*source)
-            && integerEvaluable(*expression)) {
-            auto value = evaluateInteger(*expression);
+            && QASMConstantEvaluator::canEvaluateInteger(*expression)) {
+            auto value = constantEvaluator.evaluateInteger(*expression);
             if (!value) return false;
             bool fits =
                 target.kind == Kind::UInt
@@ -1053,7 +660,7 @@ class SemanticTypeChecker {
              || mode == Conversion::ConstantInitializer)
             && expression->isConstant && source->kind == Kind::Float) {
             auto before = errorCount;
-            auto value = floatingLiteral(*expression);
+            auto value = constantEvaluator.floatingLiteral(*expression);
             if (errorCount != before) return false;
             if (value && integer(target)) {
                 llvm::APSInt converted(
@@ -1117,10 +724,10 @@ class SemanticTypeChecker {
     bool checkConstantOperation(ast::Expr &expression, ast::Type &type)
     {
         if (!integer(type) || !expression.isConstant
-            || !integerEvaluable(expression))
+            || !QASMConstantEvaluator::canEvaluateInteger(expression))
             return true;
         llvm::SaveAndRestore guard(expression.type, &type);
-        auto value = evaluateInteger(expression);
+        auto value = constantEvaluator.evaluateInteger(expression);
         if (!value) return false;
         if (type.kind == Kind::Int
             && !value->isSignedIntN(
@@ -1133,61 +740,86 @@ class SemanticTypeChecker {
         return true;
     }
 
-    ast::Type*
-    typeOperation(ast::Expr &expression, ast::Expr::Operation &operation)
+    ast::Type* typeUnary(ast::Expr &expression, ast::Expr::Unary &node)
     {
         using Op = ast::Expr::Operator;
-        if (operation.operands.empty() || operation.operands.size() > 2) {
-            diagnose(expression.source.Start, "invalid expression arity");
+        if (!node.operand) {
+            diagnose(expression.source.Start, "null unary operand");
             return nullptr;
         }
-        for (auto*&operand : operation.operands)
-            if (!typeExpression(operand)) return nullptr;
-        expression.isConstant = llvm::all_of(
-            operation.operands,
-            [](auto* operand) { return operand->isConstant; });
-        auto* lhs = operation.operands[0]->type;
-        if (operation.operands.size() == 1) {
-            if (operation.op == Op::LogicalNot && boolean(*lhs)) {
-                auto* result = scalar(Kind::Bool);
-                if (!convert(
-                        operation.operands[0],
-                        *result,
-                        Conversion::Promotion))
-                    return nullptr;
-                return result;
+        if (!typeExpression(node.operand)) return nullptr;
+        expression.isConstant = node.operand->isConstant;
+        auto* lhs = node.operand->type;
+        if (node.op == Op::LogicalNot && boolean(*lhs)) {
+            auto* result = scalar(Kind::Bool);
+            if (!convert(node.operand, *result, Conversion::Promotion))
+                return nullptr;
+            return result;
+        }
+        if ((node.op == Op::Plus || node.op == Op::Minus) && numeric(*lhs)
+            && lhs->kind != Kind::Bool) {
+            if (!checkConstantOperation(expression, *lhs)) return nullptr;
+            return lhs;
+        }
+        if (node.op == Op::BitNot
+            && (integer(*lhs) || lhs->kind == Kind::Bit)) {
+            if (integer(*lhs) && !lhs->width) {
+                diagnose(
+                    expression.source.Start,
+                    "bitwise operations require an explicit integer width");
+                return nullptr;
             }
-            if ((operation.op == Op::Plus || operation.op == Op::Minus)
-                && numeric(*lhs) && lhs->kind != Kind::Bool) {
-                if (!checkConstantOperation(expression, *lhs)) return nullptr;
-                return lhs;
-            }
-            if (operation.op == Op::BitNot
-                && (integer(*lhs) || lhs->kind == Kind::Bit)) {
-                if (integer(*lhs) && !lhs->width) {
-                    diagnose(
-                        expression.source.Start,
-                        "bitwise operations require an explicit integer width");
-                    return nullptr;
-                }
-                return lhs;
-            }
-            diagnose(
-                expression.source.Start,
-                "invalid operand type for unary operator");
+            return lhs;
+        }
+        diagnose(
+            expression.source.Start,
+            "invalid operand type for unary operator");
+        return nullptr;
+    }
+
+    ast::Type* typeBinary(ast::Expr &expression, ast::Expr::Binary &node)
+    {
+        using Op = ast::Expr::Operator;
+        if (!node.lhs || !node.rhs) {
+            diagnose(expression.source.Start, "null binary operand");
             return nullptr;
         }
-        auto* rhs = operation.operands[1]->type;
-        bool logical =
-            operation.op == Op::LogicalAnd || operation.op == Op::LogicalOr;
-        bool equality =
-            operation.op == Op::Equal || operation.op == Op::NotEqual;
-        bool comparison = equality || operation.op == Op::Less
-                          || operation.op == Op::LessEqual
-                          || operation.op == Op::Greater
-                          || operation.op == Op::GreaterEqual;
-        bool bitwise = operation.op == Op::BitAnd || operation.op == Op::BitOr
-                       || operation.op == Op::BitXor;
+        switch (node.op) {
+        case Op::Add:
+        case Op::Subtract:
+        case Op::Multiply:
+        case Op::Divide:
+        case Op::Remainder:
+        case Op::Power:
+        case Op::ShiftLeft:
+        case Op::ShiftRight:
+        case Op::BitAnd:
+        case Op::BitOr:
+        case Op::BitXor:
+        case Op::LogicalAnd:
+        case Op::LogicalOr:
+        case Op::Equal:
+        case Op::NotEqual:
+        case Op::Less:
+        case Op::LessEqual:
+        case Op::Greater:
+        case Op::GreaterEqual: break;
+        default:
+            diagnose(expression.source.Start, "invalid binary operator");
+            return nullptr;
+        }
+        if (!typeExpression(node.lhs) || !typeExpression(node.rhs))
+            return nullptr;
+        expression.isConstant = node.lhs->isConstant && node.rhs->isConstant;
+        auto* lhs = node.lhs->type;
+        auto* rhs = node.rhs->type;
+        bool logical = node.op == Op::LogicalAnd || node.op == Op::LogicalOr;
+        bool equality = node.op == Op::Equal || node.op == Op::NotEqual;
+        bool comparison = equality || node.op == Op::Less
+                          || node.op == Op::LessEqual || node.op == Op::Greater
+                          || node.op == Op::GreaterEqual;
+        bool bitwise = node.op == Op::BitAnd || node.op == Op::BitOr
+                       || node.op == Op::BitXor;
         if (logical) {
             if (!boolean(*lhs) || !boolean(*rhs)) {
                 diagnose(
@@ -1196,31 +828,27 @@ class SemanticTypeChecker {
                 return nullptr;
             }
             auto* result = scalar(Kind::Bool);
-            if (!convert(operation.operands[0], *result, Conversion::Promotion)
-                || !convert(
-                    operation.operands[1],
-                    *result,
-                    Conversion::Promotion))
+            if (!convert(node.lhs, *result, Conversion::Promotion)
+                || !convert(node.rhs, *result, Conversion::Promotion))
                 return nullptr;
             return result;
         }
-        if (operation.op == Op::ShiftLeft || operation.op == Op::ShiftRight) {
+        if (node.op == Op::ShiftLeft || node.op == Op::ShiftRight) {
             if ((!integer(*lhs) && lhs->kind != Kind::Bit) || !integer(*rhs)) {
                 diagnose(
                     expression.source.Start,
                     "invalid shift operand types");
                 return nullptr;
             }
-            if (integer(*lhs) && !lhs->width
-                && !operation.operands[0]->isConstant) {
+            if (integer(*lhs) && !lhs->width && !node.lhs->isConstant) {
                 diagnose(
                     expression.source.Start,
                     "bit shifts require an explicit integer width");
                 return nullptr;
             }
-            if (operation.operands[1]->isConstant
-                && integerEvaluable(*operation.operands[1])) {
-                auto amount = evaluateInteger(*operation.operands[1]);
+            if (node.rhs->isConstant
+                && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
+                auto amount = constantEvaluator.evaluateInteger(*node.rhs);
                 if (!amount) return nullptr;
                 if (amount->isNegative()) {
                     diagnose(expression.source.Start, "negative shift count");
@@ -1232,11 +860,8 @@ class SemanticTypeChecker {
         }
         if (equality && boolean(*lhs) && boolean(*rhs)) {
             auto* result = scalar(Kind::Bool);
-            if (!convert(operation.operands[0], *result, Conversion::Promotion)
-                || !convert(
-                    operation.operands[1],
-                    *result,
-                    Conversion::Promotion))
+            if (!convert(node.lhs, *result, Conversion::Promotion)
+                || !convert(node.rhs, *result, Conversion::Promotion))
                 return nullptr;
             return result;
         }
@@ -1252,8 +877,7 @@ class SemanticTypeChecker {
         auto* common = commonNumeric(*lhs, *rhs);
         if (!common
             || (!equality && comparison && common->kind == Kind::Complex)
-            || ((bitwise || operation.op == Op::Remainder)
-                && !integer(*common))) {
+            || ((bitwise || node.op == Op::Remainder) && !integer(*common))) {
             diagnose(
                 expression.source.Start,
                 "invalid operand types for binary operator");
@@ -1265,13 +889,13 @@ class SemanticTypeChecker {
                 "bitwise operations require an explicit integer width");
             return nullptr;
         }
-        if (!convert(operation.operands[0], *common, Conversion::Promotion)
-            || !convert(operation.operands[1], *common, Conversion::Promotion))
+        if (!convert(node.lhs, *common, Conversion::Promotion)
+            || !convert(node.rhs, *common, Conversion::Promotion))
             return nullptr;
-        if ((operation.op == Op::Divide || operation.op == Op::Remainder)
-            && integer(*rhs) && operation.operands[1]->isConstant
-            && integerEvaluable(*operation.operands[1])) {
-            auto divisor = evaluateInteger(*operation.operands[1]);
+        if ((node.op == Op::Divide || node.op == Op::Remainder) && integer(*rhs)
+            && node.rhs->isConstant
+            && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
+            auto divisor = constantEvaluator.evaluateInteger(*node.rhs);
             if (!divisor) return nullptr;
             if (divisor->isZero()) {
                 diagnose(expression.source.Start, "division by zero");
@@ -1321,7 +945,8 @@ class SemanticTypeChecker {
             }
             expression.isConstant =
                 call.arguments.size() == 1 || call.arguments[1]->isConstant;
-            if (expression.isConstant && !evaluateInteger(expression))
+            if (expression.isConstant
+                && !constantEvaluator.evaluateInteger(expression))
                 return nullptr;
             return scalar(Kind::UInt);
         }
@@ -1471,13 +1096,13 @@ class SemanticTypeChecker {
     std::optional<int64_t> constantIndex(ast::Expr &expression)
     {
         if (!expression.isConstant) return std::nullopt;
-        if (!integerEvaluable(expression)) {
+        if (!QASMConstantEvaluator::canEvaluateInteger(expression)) {
             diagnose(
                 expression.source.Start,
                 "constant index expression is not supported yet");
             return std::nullopt;
         }
-        auto value = evaluateInteger(expression);
+        auto value = constantEvaluator.evaluateInteger(expression);
         if (!value) return std::nullopt;
         if (!value->isSignedIntN(64)) {
             diagnose(
@@ -1761,6 +1386,159 @@ class SemanticTypeChecker {
     }
 
     ast::Type*
+    visit(ast::Expr &expression, ast::Expr::Literal &node, ast::Type*)
+    {
+        expression.isConstant = true;
+        switch (node.kind) {
+        case ast::Expr::LiteralKind::Integer:
+        {
+            // QASM2 parameter arithmetic is real-valued;
+            // designators remain integers.
+            if (unit->language == ast::Language::QASM2 && !sizeExpression)
+                return scalar(Kind::Float, ast::Type::defaultFloatWidth);
+            auto value = constantEvaluator.evaluateInteger(expression);
+            if (!value) return nullptr;
+            auto bits = std::max<uint64_t>(
+                ast::Type::defaultIntegerWidth,
+                value->getSignificantBits());
+            if (bits > (1u << 24) - 1) {
+                diagnose(
+                    expression.source.Start,
+                    "integer literal width is not supported by "
+                    "MLIR");
+                return nullptr;
+            }
+            return scalar(Kind::Int, bits);
+        }
+        case ast::Expr::LiteralKind::Real: return scalar(Kind::Float, 64);
+        case ast::Expr::LiteralKind::Boolean: return scalar(Kind::Bool);
+        case ast::Expr::LiteralKind::Imaginary:
+        {
+            auto number = llvm::StringRef(node.spelling).drop_back(2).trim();
+            auto width = number.find_first_of(".eE") != llvm::StringRef::npos
+                             ? std::optional<uint64_t>(64)
+                             : std::nullopt;
+            return context.addType(
+                ast::Type{
+                    .kind = Kind::Complex,
+                    .element = scalar(Kind::Float, width)});
+        }
+        case ast::Expr::LiteralKind::BitString:
+        {
+            uint64_t count = llvm::count_if(node.spelling, [](char c) {
+                return c == '0' || c == '1';
+            });
+            return context.addType(
+                ast::Type{.kind = Kind::Bit, .shape = {count}});
+        }
+        }
+        return nullptr;
+    }
+
+    ast::Type* visit(ast::Expr &expression, ast::Expr::Name &node, ast::Type*)
+    {
+        auto* symbol = expression.symbol;
+        if (!symbol) return nullptr;
+        if (!symbol->type && !symbol->declaration) {
+            symbol->type = symbol->kind == ast::SymbolKind::Constant
+                               ? scalar(Kind::Float, 64)
+                           : symbol->kind == ast::SymbolKind::Variable
+                               ? scalar(Kind::Qubit)
+                               : scalar(Kind::Callable);
+        }
+        if (!symbol->type) {
+            diagnose(
+                expression.source.Start,
+                "identifier has no resolved type");
+            return nullptr;
+        }
+        expression.isConstant = symbol->kind == ast::SymbolKind::Constant;
+        if (auto* declaration = symbol->declaration
+                                    ? std::get_if<ast::Stmt::Declaration>(
+                                          &symbol->declaration->payload)
+                                    : nullptr)
+            expression.isConstant |= declaration->type.isConst;
+        expression.category =
+            symbol->type->kind == Kind::Qubit
+                ? ast::Expr::ValueCategory::Reference
+            : symbol->isMutable ? ast::Expr::ValueCategory::MutableStorage
+            : expression.isConstant || symbol->type->kind == Kind::Callable
+                ? ast::Expr::ValueCategory::Value
+                : ast::Expr::ValueCategory::Reference;
+        return symbol->type;
+    }
+
+    ast::Type* visit(ast::Expr &expression, ast::Expr::Unary &node, ast::Type*)
+    { return typeUnary(expression, node); }
+
+    ast::Type* visit(ast::Expr &expression, ast::Expr::Binary &node, ast::Type*)
+    { return typeBinary(expression, node); }
+
+    ast::Type* visit(ast::Expr &expression, ast::Expr::Call &node, ast::Type*)
+    { return typeCall(expression, node); }
+
+    ast::Type* visit(ast::Expr &expression, ast::Expr::Cast &node, ast::Type*)
+    {
+        auto* target = resolveType(node.type, expression.source.Start);
+        auto* source = typeExpression(node.operand);
+        if (!target || !source) return nullptr;
+        typeSyntaxExpressions(node.type);
+        if (!checkConversion(
+                node.operand,
+                *target,
+                node.isImplicit ? Conversion::Implicit : Conversion::Explicit))
+            return nullptr;
+        expression.isConstant = node.operand->isConstant;
+        return target;
+    }
+
+    ast::Type*
+    visit(ast::Expr &expression, ast::Expr::Measure &node, ast::Type*)
+    {
+        auto* operand = typeExpression(node.operand);
+        if (!operand) return nullptr;
+        if (operand->kind != Kind::Qubit) {
+            diagnose(
+                expression.source.Start,
+                "measurement requires quantum operands");
+            return nullptr;
+        }
+        return context.addType(
+            ast::Type{.kind = Kind::Bit, .shape = operand->shape});
+    }
+
+    ast::Type* visit(ast::Expr &expression, ast::Expr::Index &node, ast::Type*)
+    { return typeIndex(expression, node); }
+
+    ast::Type* visit(ast::Expr &expression, ast::Expr::Range &node, ast::Type*)
+    {
+        expression.isConstant = true;
+        for (auto** bound : {&node.start, &node.step, &node.stop}) {
+            if (!*bound) continue;
+            auto* type = typeExpression(*bound);
+            if (!type) return nullptr;
+            if (!integer(*type)) {
+                diagnose(
+                    (*bound)->source.Start,
+                    "range bounds must be integers");
+                return nullptr;
+            }
+            expression.isConstant &= (*bound)->isConstant;
+        }
+        return context.addType(
+            ast::Type{
+                .kind = Kind::Array,
+                .element = scalar(Kind::Int),
+                .shape = {std::nullopt}});
+    }
+
+    ast::Type* visit(
+        ast::Expr &expression,
+        ast::Expr::Aggregate &node,
+        ast::Type* expected)
+    { return typeAggregate(expression, node, expected); }
+
+    ast::Type*
     typeExpression(ast::Expr*&expression, ast::Type* expected = nullptr)
     {
         if (!expression) return nullptr;
@@ -1769,162 +1547,18 @@ class SemanticTypeChecker {
             return expression->type;
         expression->category = ast::Expr::ValueCategory::Value;
         expression->isConstant = false;
-        auto* result = std::visit(
-            [&](auto &node) -> ast::Type* {
-                using T = std::decay_t<decltype(node)>;
-                if constexpr (std::is_same_v<T, ast::Expr::Literal>) {
-                    expression->isConstant = true;
-                    switch (node.kind) {
-                    case ast::Expr::LiteralKind::Integer:
-                    {
-                        // QASM2 parameter arithmetic is real-valued;
-                        // designators remain integers.
-                        if (unit->language == ast::Language::QASM2
-                            && !sizeExpression)
-                            return scalar(
-                                Kind::Float,
-                                ast::Type::defaultFloatWidth);
-                        auto value = evaluateInteger(*expression);
-                        if (!value) return nullptr;
-                        auto bits = std::max<uint64_t>(
-                            ast::Type::defaultIntegerWidth,
-                            value->getSignificantBits());
-                        if (bits > (1u << 24) - 1) {
-                            diagnose(
-                                expression->source.Start,
-                                "integer literal width is not supported by "
-                                "MLIR");
-                            return nullptr;
-                        }
-                        return scalar(Kind::Int, bits);
-                    }
-                    case ast::Expr::LiteralKind::Real:
-                        return scalar(Kind::Float, 64);
-                    case ast::Expr::LiteralKind::Boolean:
-                        return scalar(Kind::Bool);
-                    case ast::Expr::LiteralKind::Imaginary:
-                    {
-                        auto number =
-                            llvm::StringRef(node.spelling).drop_back(2).trim();
-                        auto width =
-                            number.find_first_of(".eE") != llvm::StringRef::npos
-                                ? std::optional<uint64_t>(64)
-                                : std::nullopt;
-                        return context.addType(
-                            ast::Type{
-                                .kind = Kind::Complex,
-                                .element = scalar(Kind::Float, width)});
-                    }
-                    case ast::Expr::LiteralKind::BitString:
-                    {
-                        uint64_t count = llvm::count_if(
-                            node.spelling,
-                            [](char c) { return c == '0' || c == '1'; });
-                        return context.addType(
-                            ast::Type{.kind = Kind::Bit, .shape = {count}});
-                    }
-                    }
-                } else if constexpr (std::is_same_v<T, ast::Expr::Name>) {
-                    auto* symbol = expression->symbol;
-                    if (!symbol) return nullptr;
-                    if (!symbol->type && !symbol->declaration) {
-                        symbol->type =
-                            symbol->kind == ast::SymbolKind::Constant
-                                ? scalar(Kind::Float, 64)
-                            : symbol->kind == ast::SymbolKind::Variable
-                                ? scalar(Kind::Qubit)
-                                : scalar(Kind::Callable);
-                    }
-                    if (!symbol->type) {
-                        diagnose(
-                            expression->source.Start,
-                            "identifier has no resolved type");
-                        return nullptr;
-                    }
-                    expression->isConstant =
-                        symbol->kind == ast::SymbolKind::Constant;
-                    if (auto* declaration =
-                            symbol->declaration
-                                ? std::get_if<ast::Stmt::Declaration>(
-                                      &symbol->declaration->payload)
-                                : nullptr)
-                        expression->isConstant |= declaration->type.isConst;
-                    expression->category =
-                        symbol->type->kind == Kind::Qubit
-                            ? ast::Expr::ValueCategory::Reference
-                        : symbol->isMutable
-                            ? ast::Expr::ValueCategory::MutableStorage
-                        : expression->isConstant
-                                || symbol->type->kind == Kind::Callable
-                            ? ast::Expr::ValueCategory::Value
-                            : ast::Expr::ValueCategory::Reference;
-                    return symbol->type;
-                } else if constexpr (std::is_same_v<T, ast::Expr::Operation>) {
-                    return typeOperation(*expression, node);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Call>) {
-                    return typeCall(*expression, node);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Cast>) {
-                    auto* target =
-                        resolveType(node.type, expression->source.Start);
-                    auto* source = typeExpression(node.operand);
-                    if (!target || !source) return nullptr;
-                    typeSyntaxExpressions(node.type);
-                    if (!checkConversion(
-                            node.operand,
-                            *target,
-                            node.isImplicit ? Conversion::Implicit
-                                            : Conversion::Explicit))
-                        return nullptr;
-                    expression->isConstant = node.operand->isConstant;
-                    return target;
-                } else if constexpr (std::is_same_v<T, ast::Expr::Measure>) {
-                    auto* operand = typeExpression(node.operand);
-                    if (!operand) return nullptr;
-                    if (operand->kind != Kind::Qubit) {
-                        diagnose(
-                            expression->source.Start,
-                            "measurement requires quantum operands");
-                        return nullptr;
-                    }
-                    return context.addType(
-                        ast::Type{.kind = Kind::Bit, .shape = operand->shape});
-                } else if constexpr (std::is_same_v<T, ast::Expr::Index>) {
-                    return typeIndex(*expression, node);
-                } else if constexpr (std::is_same_v<T, ast::Expr::Range>) {
-                    expression->isConstant = true;
-                    for (auto** bound : {&node.start, &node.step, &node.stop}) {
-                        if (!*bound) continue;
-                        auto* type = typeExpression(*bound);
-                        if (!type) return nullptr;
-                        if (!integer(*type)) {
-                            diagnose(
-                                (*bound)->source.Start,
-                                "range bounds must be integers");
-                            return nullptr;
-                        }
-                        expression->isConstant &= (*bound)->isConstant;
-                    }
-                    return context.addType(
-                        ast::Type{
-                            .kind = Kind::Array,
-                            .element = scalar(Kind::Int),
-                            .shape = {std::nullopt}});
-                } else if constexpr (std::is_same_v<T, ast::Expr::Aggregate>) {
-                    return typeAggregate(*expression, node, expected);
-                }
-                return nullptr;
-            },
+        expression->type = std::visit(
+            [&](auto &node) { return visit(*expression, node, expected); },
             expression->payload);
-        expression->type = result;
-        return result;
+        return expression->type;
     }
 
     void typeSyntaxExpressions(ast::TypeSyntax &syntax)
     {
         llvm::SaveAndRestore guard(sizeExpression, true);
-        if (syntax.element) typeSyntaxExpressions(*syntax.element);
-        if (syntax.width) typeExpression(syntax.width);
-        for (auto*&dimension : syntax.dimensions) typeExpression(dimension);
+        ast::walkChildren(syntax, [&](ast::Expr*&child) {
+            if (child) typeExpression(child);
+        });
     }
 
     void
@@ -1999,49 +1633,44 @@ class SemanticTypeChecker {
         for (auto* statement : included.statements) visitStatement(statement);
     }
 
+    void visit(ast::Stmt &statement, ast::Stmt::Declaration &node)
+    { visitDeclaration(statement, node); }
+
+    void visit(ast::Stmt &statement, ast::Stmt::Include &node)
+    {
+        if (node.unit) visitUnit(*node.unit);
+    }
+
+    template<typename Node>
+    void visit(ast::Stmt &, Node &node)
+    {
+        ast::walkChildren(
+            node,
+            [&](ast::Expr*&child) {
+                if (child) typeExpression(child);
+            },
+            [&](ast::Stmt*&child) { visitStatement(child); });
+    }
+
     void visitStatement(ast::Stmt* statement)
     {
-        if (!statement) return;
-        std::visit(
-            [&](auto &node) {
-                using T = std::decay_t<decltype(node)>;
-                if constexpr (std::is_same_v<T, ast::Stmt::Declaration>) {
-                    visitDeclaration(*statement, node);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Block>) {
-                    for (auto* child : node.statements) visitStatement(child);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Assignment>) {
-                    typeExpression(node.target);
-                    typeExpression(node.value);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Action>) {
-                    for (auto*&operand : node.operands) typeExpression(operand);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Gate>) {
-                    typeExpression(node.callee);
-                    for (auto*&parameter : node.parameters)
-                        typeExpression(parameter);
-                    for (auto*&operand : node.operands) typeExpression(operand);
-                    for (auto &modifier : node.modifiers)
-                        if (modifier.argument)
-                            typeExpression(modifier.argument);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Exit>) {
-                    if (node.value) typeExpression(node.value);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Control>) {
-                    if (node.condition) typeExpression(node.condition);
-                    if (node.iterable) typeExpression(node.iterable);
-                    for (auto &arm : node.cases)
-                        for (auto*&label : arm.labels) typeExpression(label);
-                    visitStatement(node.variable);
-                    visitStatement(node.body);
-                    visitStatement(node.elseBody);
-                    for (auto &arm : node.cases) visitStatement(arm.body);
-                } else if constexpr (std::is_same_v<T, ast::Stmt::Include>) {
-                    if (node.unit) visitUnit(*node.unit);
-                }
-            },
-            statement->payload);
+        if (statement)
+            std::visit(
+                [&](auto &node) { visit(*statement, node); },
+                statement->payload);
     }
 
 public:
-    explicit SemanticTypeChecker(ast::ASTContext &context) : context(context) {}
+    explicit SemanticTypeChecker(ast::ASTContext &context)
+            : context(context),
+              constantEvaluator(
+                  [this](llvm::SMLoc location, const llvm::Twine &message) {
+                      diagnose(location, message);
+                  },
+                  [this](ast::TypeSyntax &type, llvm::SMLoc location) {
+                      return resolveType(type, location);
+                  })
+    {}
 
     bool run(ast::CompilationUnit &root)
     {

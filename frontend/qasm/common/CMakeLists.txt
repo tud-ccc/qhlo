@@ -17,6 +17,7 @@ target_link_libraries(QuantumQASMCommon
 
 add_library(QuantumQASMSemanticAnalysis
     QASMSemanticAnalysis.cpp
+    QASMConstantEvaluator.cpp
 )
 
 llvm_update_compile_flags(QuantumQASMSemanticAnalysis)

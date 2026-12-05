@@ -115,9 +115,14 @@ struct Expr {
     struct Name {
         std::string spelling;
     };
-    struct Operation {
+    struct Unary {
         Operator op;
-        std::vector<Expr*> operands;
+        Expr* operand = nullptr;
+    };
+    struct Binary {
+        Operator op;
+        Expr* lhs = nullptr;
+        Expr* rhs = nullptr;
     };
     struct Call {
         Expr* callee = nullptr;
@@ -151,7 +156,8 @@ struct Expr {
     using Payload = std::variant<
         Literal,
         Name,
-        Operation,
+        Unary,
+        Binary,
         Call,
         Cast,
         Measure,

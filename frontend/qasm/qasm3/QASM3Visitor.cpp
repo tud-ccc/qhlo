@@ -76,21 +76,35 @@ ast::Expr* QASM3Visitor::visitExpression(antlr4::ParserRuleContext* expression)
     return *value;
 }
 
-ast::Expr* QASM3Visitor::buildOperation(
+ast::Expr* QASM3Visitor::buildUnary(
     antlr4::ParserRuleContext* source,
     ast::Expr::Operator op,
-    const std::vector<qasm3Parser::ExpressionContext*> &operands)
+    qasm3Parser::ExpressionContext* operand)
 {
-    ast::Expr::Operation operation{op, {}};
-    for (auto* operand : operands) {
-        auto* value = visitExpression(operand);
-        if (!value) return nullptr;
-        operation.operands.push_back(value);
-    }
+    auto* value = visitExpression(operand);
+    if (!value) return nullptr;
     return context.addExpr(
         ast::Expr{
-            std::move(operation),
-            getSourceRange(context.sources, unit.sourceBuffer, source)});
+            ast::Expr::Unary{op, value},
+            getSourceRange(context.sources, unit.sourceBuffer, source)
+    });
+}
+
+ast::Expr* QASM3Visitor::buildBinary(
+    antlr4::ParserRuleContext* source,
+    ast::Expr::Operator op,
+    qasm3Parser::ExpressionContext* lhs,
+    qasm3Parser::ExpressionContext* rhs)
+{
+    auto* left = visitExpression(lhs);
+    if (!left) return nullptr;
+    auto* right = visitExpression(rhs);
+    if (!right) return nullptr;
+    return context.addExpr(
+        ast::Expr{
+            ast::Expr::Binary{op, left, right},
+            getSourceRange(context.sources, unit.sourceBuffer, source)
+    });
 }
 
 std::vector<ast::Expr*>
@@ -396,10 +410,11 @@ QASM3Visitor::visitExpressionList(qasm3Parser::ExpressionListContext* ctx)
 std::any
 QASM3Visitor::visitPowerExpression(qasm3Parser::PowerExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -407,10 +422,11 @@ QASM3Visitor::visitPowerExpression(qasm3Parser::PowerExpressionContext* ctx)
 std::any QASM3Visitor::visitMultiplicativeExpression(
     qasm3Parser::MultiplicativeExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -418,10 +434,11 @@ std::any QASM3Visitor::visitMultiplicativeExpression(
 std::any QASM3Visitor::visitAdditiveExpression(
     qasm3Parser::AdditiveExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -429,10 +446,11 @@ std::any QASM3Visitor::visitAdditiveExpression(
 std::any QASM3Visitor::visitBitshiftExpression(
     qasm3Parser::BitshiftExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -440,10 +458,11 @@ std::any QASM3Visitor::visitBitshiftExpression(
 std::any QASM3Visitor::visitComparisonExpression(
     qasm3Parser::ComparisonExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -451,10 +470,11 @@ std::any QASM3Visitor::visitComparisonExpression(
 std::any QASM3Visitor::visitEqualityExpression(
     qasm3Parser::EqualityExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -462,10 +482,11 @@ std::any QASM3Visitor::visitEqualityExpression(
 std::any QASM3Visitor::visitBitwiseAndExpression(
     qasm3Parser::BitwiseAndExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -473,10 +494,11 @@ std::any QASM3Visitor::visitBitwiseAndExpression(
 std::any QASM3Visitor::visitBitwiseOrExpression(
     qasm3Parser::BitwiseOrExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -484,10 +506,11 @@ std::any QASM3Visitor::visitBitwiseOrExpression(
 std::any QASM3Visitor::visitBitwiseXorExpression(
     qasm3Parser::BitwiseXorExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -495,10 +518,11 @@ std::any QASM3Visitor::visitBitwiseXorExpression(
 std::any QASM3Visitor::visitLogicalAndExpression(
     qasm3Parser::LogicalAndExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -506,10 +530,11 @@ std::any QASM3Visitor::visitLogicalAndExpression(
 std::any QASM3Visitor::visitLogicalOrExpression(
     qasm3Parser::LogicalOrExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         getBinaryOperator(ctx->op->getText()),
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -517,12 +542,12 @@ std::any QASM3Visitor::visitLogicalOrExpression(
 std::any
 QASM3Visitor::visitUnaryExpression(qasm3Parser::UnaryExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildUnary(
         ctx,
         ctx->TILDE()               ? ast::Expr::Operator::BitNot
         : ctx->EXCLAMATION_POINT() ? ast::Expr::Operator::LogicalNot
                                    : ast::Expr::Operator::Minus,
-        {ctx->expression()});
+        ctx->expression());
     if (!value) return {};
     return value;
 }

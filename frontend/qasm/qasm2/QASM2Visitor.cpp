@@ -47,21 +47,35 @@ ast::Expr* QASM2Visitor::visitExpression(antlr4::ParserRuleContext* expression)
     return *value;
 }
 
-ast::Expr* QASM2Visitor::buildOperation(
+ast::Expr* QASM2Visitor::buildUnary(
     antlr4::ParserRuleContext* source,
     ast::Expr::Operator op,
-    const std::vector<qasm2Parser::ExpressionContext*> &operands)
+    qasm2Parser::ExpressionContext* operand)
 {
-    ast::Expr::Operation operation{op, {}};
-    for (auto* operand : operands) {
-        auto* value = visitExpression(operand);
-        if (!value) return nullptr;
-        operation.operands.push_back(value);
-    }
+    auto* value = visitExpression(operand);
+    if (!value) return nullptr;
     return context.addExpr(
         ast::Expr{
-            std::move(operation),
-            getSourceRange(context.sources, unit.sourceBuffer, source)});
+            ast::Expr::Unary{op, value},
+            getSourceRange(context.sources, unit.sourceBuffer, source)
+    });
+}
+
+ast::Expr* QASM2Visitor::buildBinary(
+    antlr4::ParserRuleContext* source,
+    ast::Expr::Operator op,
+    qasm2Parser::ExpressionContext* lhs,
+    qasm2Parser::ExpressionContext* rhs)
+{
+    auto* left = visitExpression(lhs);
+    if (!left) return nullptr;
+    auto* right = visitExpression(rhs);
+    if (!right) return nullptr;
+    return context.addExpr(
+        ast::Expr{
+            ast::Expr::Binary{op, left, right},
+            getSourceRange(context.sources, unit.sourceBuffer, source)
+    });
 }
 
 std::vector<ast::Expr*>
@@ -247,8 +261,11 @@ QASM2Visitor::visitExpressionList(qasm2Parser::ExpressionListContext* ctx)
 std::any
 QASM2Visitor::visitPowerExpression(qasm2Parser::PowerExpressionContext* ctx)
 {
-    auto* value =
-        buildOperation(ctx, ast::Expr::Operator::Power, ctx->expression());
+    auto* value = buildBinary(
+        ctx,
+        ast::Expr::Operator::Power,
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -256,12 +273,13 @@ QASM2Visitor::visitPowerExpression(qasm2Parser::PowerExpressionContext* ctx)
 std::any QASM2Visitor::visitMultiplicativeExpression(
     qasm2Parser::MultiplicativeExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         ctx->op->getType() == qasm2Parser::ASTERISK
             ? ast::Expr::Operator::Multiply
             : ast::Expr::Operator::Divide,
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -269,11 +287,12 @@ std::any QASM2Visitor::visitMultiplicativeExpression(
 std::any QASM2Visitor::visitAdditiveExpression(
     qasm2Parser::AdditiveExpressionContext* ctx)
 {
-    auto* value = buildOperation(
+    auto* value = buildBinary(
         ctx,
         ctx->op->getType() == qasm2Parser::PLUS ? ast::Expr::Operator::Add
                                                 : ast::Expr::Operator::Subtract,
-        ctx->expression());
+        ctx->expression(0),
+        ctx->expression(1));
     if (!value) return {};
     return value;
 }
@@ -282,7 +301,7 @@ std::any
 QASM2Visitor::visitUnaryExpression(qasm2Parser::UnaryExpressionContext* ctx)
 {
     auto* value =
-        buildOperation(ctx, ast::Expr::Operator::Minus, {ctx->expression()});
+        buildUnary(ctx, ast::Expr::Operator::Minus, ctx->expression());
     if (!value) return {};
     return value;
 }

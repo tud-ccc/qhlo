@@ -80,10 +80,15 @@ private:
     std::any unimplemented(llvm::StringRef method);
     ast::Expr* visitExpression(antlr4::ParserRuleContext* expression);
 
-    ast::Expr* buildOperation(
+    ast::Expr* buildUnary(
         antlr4::ParserRuleContext* source,
         ast::Expr::Operator op,
-        const std::vector<qasm2Parser::ExpressionContext*> &operands);
+        qasm2Parser::ExpressionContext* operand);
+    ast::Expr* buildBinary(
+        antlr4::ParserRuleContext* source,
+        ast::Expr::Operator op,
+        qasm2Parser::ExpressionContext* lhs,
+        qasm2Parser::ExpressionContext* rhs);
     std::vector<ast::Expr*>
     buildArguments(qasm2Parser::ExpressionListContext* arguments);
 
