@@ -12,8 +12,9 @@ class ASTContext;
 struct CompilationUnit;
 } // namespace ast
 
-/// Build scopes and resolve names in place; return false after reporting
-/// errors. Type checking and constant evaluation are not implemented yet.
+/// Bind names and resolve declaration types, including constant widths and
+/// dimensions. Return false after reporting errors. General expression typing
+/// and initializer conversion checks are not implemented yet.
 [[nodiscard]] bool
 analyzeSemantics(ast::ASTContext &context, ast::CompilationUnit &root);
 

@@ -115,7 +115,14 @@ QASM3Visitor::buildScalarType(qasm3Parser::ScalarTypeContext* scalar)
     case qasm3Parser::INT: type.kind = ast::Type::Kind::Int; break;
     case qasm3Parser::UINT: type.kind = ast::Type::Kind::UInt; break;
     case qasm3Parser::FLOAT: type.kind = ast::Type::Kind::Float; break;
-    case qasm3Parser::ANGLE: type.kind = ast::Type::Kind::Angle; break;
+    case qasm3Parser::ANGLE:
+        context.sources.PrintMessage(
+            getSourceRange(context.sources, unit.sourceBuffer, scalar).Start,
+            llvm::SourceMgr::DK_Error,
+            "angle types are not supported yet; their IR representation is "
+            "undecided");
+        hadError = true;
+        return std::nullopt;
     case qasm3Parser::BOOL: type.kind = ast::Type::Kind::Bool; break;
     case qasm3Parser::COMPLEX:
         type.kind = ast::Type::Kind::Complex;
