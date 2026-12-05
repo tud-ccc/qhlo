@@ -12,9 +12,9 @@ class ASTContext;
 struct CompilationUnit;
 } // namespace ast
 
-/// Bind names and resolve declaration types, including constant widths and
-/// dimensions. Return false after reporting errors. General expression typing
-/// and initializer conversion checks are not implemented yet.
+/// Bind names, resolve declaration and expression types, and check initializer
+/// conversions. Accepted implicit conversions are recorded as casts in the AST.
+/// Return false after reporting errors.
 [[nodiscard]] bool
 analyzeSemantics(ast::ASTContext &context, ast::CompilationUnit &root);
 

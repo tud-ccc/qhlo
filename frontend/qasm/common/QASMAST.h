@@ -36,6 +36,8 @@ enum class SymbolKind {
 enum class Direction { None, Input, Output, InOut };
 
 struct Type {
+    static constexpr uint64_t defaultIntegerWidth = 32;
+    static constexpr uint64_t defaultFloatWidth = 64;
     enum class Kind {
         Void,
         Qubit,
@@ -57,6 +59,15 @@ struct Type {
     std::vector<Type*> parameters;
     std::vector<Direction> directions;
     Type* result = nullptr;
+
+    uint64_t getScalarWidth() const
+    {
+        assert(
+            (kind == Kind::Int || kind == Kind::UInt || kind == Kind::Float)
+            && "expected an integer or floating-point scalar type");
+        return width.value_or(
+            kind == Kind::Float ? defaultFloatWidth : defaultIntegerWidth);
+    }
 };
 
 /// Type spelling retains expressions until semantic resolution.
@@ -117,6 +128,7 @@ struct Expr {
     struct Cast {
         TypeSyntax type;
         Expr* operand = nullptr;
+        bool isImplicit = false;
     };
     struct Measure {
         Expr* operand = nullptr;
@@ -155,6 +167,7 @@ struct Expr {
     Type* type = nullptr;
     Symbol* symbol = nullptr;
     ValueCategory category = ValueCategory::Unresolved;
+    bool isConstant = false;
 };
 
 struct Stmt {
