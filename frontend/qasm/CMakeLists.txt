@@ -20,6 +20,8 @@ add_mlir_library(QuantumQASMFrontend
     LINK_LIBS
     PRIVATE
         QuantumQASMCommon
+        QuantumQASMSemanticAnalysis
+        QuantumQASMMLIRGen
         QuantumQASM2Frontend
         QuantumQASM3Frontend
         MLIRIR

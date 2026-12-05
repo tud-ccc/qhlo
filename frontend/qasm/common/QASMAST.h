@@ -166,6 +166,7 @@ struct Stmt {
         std::vector<Stmt*> parameters;
         Stmt* body = nullptr;
         Symbol* symbol = nullptr;
+        Scope* scope = nullptr;
     };
     struct Block {
         std::vector<Stmt*> statements;
@@ -208,6 +209,7 @@ struct Stmt {
         Stmt* elseBody = nullptr;
         // An empty label list denotes a default arm.
         std::vector<Case> cases;
+        Scope* scope = nullptr;
     };
     struct Exit {
         enum class Kind { Return, Break, Continue, End };
@@ -302,6 +304,7 @@ struct CompilationUnit {
     std::string version;
     unsigned sourceBuffer;
     std::vector<Stmt*> statements;
+    Scope* scope = nullptr;
 };
 
 /// Owns every node and source buffer; links between records are non-owning.

@@ -6,18 +6,13 @@
 #include "frontend/qasm/QASMFrontend.h"
 
 #include "QASMAST.h"
+#include "QASMMLIRGen.h"
+#include "QASMSemanticAnalysis.h"
 #include "qasm2/QASM2Frontend.h"
 #include "qasm3/QASM3Frontend.h"
-#include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
-#include "quantum-mlir/Dialect/Quantum/IR/QuantumBase.h"
 
 #include <llvm/ADT/StringExtras.h>
-#include <mlir/Dialect/Func/IR/FuncOps.h>
-#include <mlir/Dialect/SCF/IR/SCF.h>
-#include <mlir/Dialect/Tensor/IR/Tensor.h>
-#include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/Diagnostics.h>
-#include <mlir/IR/MLIRContext.h>
 
 namespace quantum::frontend {
 namespace {
@@ -64,12 +59,6 @@ QASMVersion detectQASMVersion(llvm::StringRef source)
     return QASMVersion::Unknown;
 }
 
-mlir::ModuleOp emitMLIRCode(
-    ast::CompilationUnit* root,
-    mlir::MLIRContext &context,
-    QASMVersion version)
-{ return nullptr; }
-
 } // namespace
 
 mlir::OwningOpRef<mlir::ModuleOp> parseQASM(
@@ -77,34 +66,16 @@ mlir::OwningOpRef<mlir::ModuleOp> parseQASM(
     llvm::StringRef filename,
     mlir::MLIRContext &context)
 {
-
-    context.loadDialect<
-        mlir::quantum::QuantumDialect,
-        mlir::qpu::QPUDialect,
-        mlir::tensor::TensorDialect,
-        mlir::arith::ArithDialect,
-        mlir::scf::SCFDialect,
-        mlir::func::FuncDialect>();
-
-    mlir::ModuleOp module;
     ast::ASTContext astContext;
+    ast::CompilationUnit* root = nullptr;
 
     switch (detectQASMVersion(source)) {
     case QASMVersion::QASM2:
-    {
-        ast::CompilationUnit* qasm2Root =
-            qasm2::parseQASM2(source, filename, astContext);
-        module = emitMLIRCode(qasm2Root, context, QASMVersion::QASM2);
+        root = qasm2::parseQASM2(source, filename, astContext);
         break;
-    }
-
     case QASMVersion::QASM3:
-    {
-        ast::CompilationUnit* qasm3Root =
-            qasm3::parseQASM3(source, filename, astContext);
-        module = emitMLIRCode(qasm3Root, context, QASMVersion::QASM3);
+        root = qasm3::parseQASM3(source, filename, astContext);
         break;
-    }
 
     case QASMVersion::Unknown:
         mlir::emitError(mlir::FileLineColLoc::get(&context, filename, 1, 1))
@@ -112,9 +83,8 @@ mlir::OwningOpRef<mlir::ModuleOp> parseQASM(
         return {};
     }
 
-    return module;
-
-    llvm_unreachable("invalid QASM version");
+    if (!root || !analyzeSemantics(astContext, *root)) return {};
+    return mlirCodeGen(astContext, *root, context);
 }
 
 } // namespace quantum::frontend
