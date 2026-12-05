@@ -3,8 +3,8 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_COMMON_NATIVEQUANTUMGATE_H
-#define QUANTUM_MLIR_FRONTEND_QASM_COMMON_NATIVEQUANTUMGATE_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_CODEGEN_NATIVEQUANTUMGATE_H
+#define QUANTUM_MLIR_FRONTEND_QASM_CODEGEN_NATIVEQUANTUMGATE_H
 
 #include <llvm/ADT/StringRef.h>
 #include <optional>
@@ -49,4 +49,4 @@ std::optional<NativeGateSpec> lookupNativeQuantumGate(llvm::StringRef name);
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_COMMON_NATIVEQUANTUMGATE_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_CODEGEN_NATIVEQUANTUMGATE_H

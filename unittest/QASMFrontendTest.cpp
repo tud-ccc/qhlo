@@ -1,5 +1,5 @@
-#include "QASM2Frontend.h"
-#include "QASM3Frontend.h"
+#include "qasm/qasm2/QASM2Frontend.h"
+#include "qasm/qasm3/QASM3Frontend.h"
 
 #include <doctest/doctest.h>
 #include <string>

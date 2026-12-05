@@ -1,24 +1,25 @@
-//===---- QASM2Visitor.h -  OpenQASM 2.0 Quantum Visitor ------------------===//
+//===---- QASM2ASTBuilder.h -  OpenQASM 2.0 AST Builder
+//------------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2VISITOR_H
-#define QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2VISITOR_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2ASTBUILDER_H
+#define QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2ASTBUILDER_H
 
-#include "QASMAST.h"
-#include "QASMIncludeResolver.h"
-#include "qasm2ParserBaseVisitor.h"
+#include "qasm/ast/QASMAST.h"
+#include "qasm/parsing/QASMIncludeResolver.h"
+#include "qasm/qasm2/generated/qasm2ParserBaseVisitor.h"
 
 #include <any>
 #include <llvm/ADT/StringRef.h>
 
 namespace quantum::frontend::qasm2 {
 
-class QASM2Visitor final : public qasm2ParserBaseVisitor {
+class QASM2ASTBuilder final : public qasm2ParserBaseVisitor {
 public:
     /// The context owns the unit and all nodes produced during traversal.
-    QASM2Visitor(
+    QASM2ASTBuilder(
         ast::ASTContext &context,
         ast::CompilationUnit &unit,
         QASMIncludeResolver &includeResolver);
@@ -100,4 +101,4 @@ private:
 
 } // namespace quantum::frontend::qasm2
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2VISITOR_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2ASTBUILDER_H

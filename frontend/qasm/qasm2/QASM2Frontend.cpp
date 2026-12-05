@@ -3,11 +3,11 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "QASM2Frontend.h"
+#include "qasm/qasm2/QASM2Frontend.h"
 
-#include "QASM2TranslationUnit.h"
-#include "QASM2Visitor.h"
-#include "QELib1.h"
+#include "qasm/qasm2/QASM2ASTBuilder.h"
+#include "qasm/qasm2/QASM2Parser.h"
+#include "qasm/qasm2/resources/QELib1.h"
 
 #include <llvm/Support/MemoryBuffer.h>
 
@@ -23,7 +23,7 @@ ast::CompilationUnit* parseQASM2(
         {},
         llvm::MemoryBuffer::getMemBufferCopy(source, filename));
 
-    ParsedQASM2Source parsed(context.sources, unit->sourceBuffer);
+    QASM2Parser parsed(context.sources, unit->sourceBuffer);
     if (parsed.failed()) return nullptr;
     auto* program = parsed.parseProgram();
     if (!program || parsed.failed()) return nullptr;
@@ -31,9 +31,9 @@ ast::CompilationUnit* parseQASM2(
     QASMIncludeResolver includeResolver;
     includeResolver.addBuiltin("qelib1.inc", getQELib1Source(), "<qelib1.inc>");
     includeResolver.enterSource(filename);
-    QASM2Visitor visitor(context, *unit, includeResolver);
-    visitor.visit(program);
-    return visitor.failed() ? nullptr : unit;
+    QASM2ASTBuilder builder(context, *unit, includeResolver);
+    builder.visit(program);
+    return builder.failed() ? nullptr : unit;
 }
 
 } // namespace quantum::frontend::qasm2

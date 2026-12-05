@@ -3,9 +3,7 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-// frontend/qasm/common/QASMIncludeResolver.cpp
-
-#include "QASMIncludeResolver.h"
+#include "qasm/parsing/QASMIncludeResolver.h"
 
 #include <cassert>
 #include <llvm/ADT/STLExtras.h>

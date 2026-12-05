@@ -3,9 +3,9 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "QASMMLIRGen.h"
+#include "qasm/codegen/QASMMLIRGen.h"
 
-#include "QASMAST.h"
+#include "qasm/ast/QASMAST.h"
 
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/MLIRContext.h>

@@ -1,18 +1,19 @@
-//===---- QASM2Visitor.cpp -  OpenQASM 2.0 Quantum Visitor ----------------===//
+//===---- QASM2ASTBuilder.cpp -  OpenQASM 2.0 AST Builder
+//----------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "QASM2Visitor.h"
+#include "qasm/qasm2/QASM2ASTBuilder.h"
 
-#include "QASM2TranslationUnit.h"
+#include "qasm/qasm2/QASM2Parser.h"
 
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/Twine.h>
 
 namespace quantum::frontend::qasm2 {
 
-QASM2Visitor::QASM2Visitor(
+QASM2ASTBuilder::QASM2ASTBuilder(
     ast::ASTContext &context,
     ast::CompilationUnit &unit,
     QASMIncludeResolver &includeResolver)
@@ -21,7 +22,7 @@ QASM2Visitor::QASM2Visitor(
           includeResolver(includeResolver)
 {}
 
-std::any QASM2Visitor::unimplemented(llvm::StringRef method)
+std::any QASM2ASTBuilder::unimplemented(llvm::StringRef method)
 {
     // Pending visitors must not silently return an incomplete AST as success.
     if (!hadError) {
@@ -35,7 +36,8 @@ std::any QASM2Visitor::unimplemented(llvm::StringRef method)
     return {};
 }
 
-ast::Expr* QASM2Visitor::visitExpression(antlr4::ParserRuleContext* expression)
+ast::Expr*
+QASM2ASTBuilder::visitExpression(antlr4::ParserRuleContext* expression)
 {
     auto result = visit(expression);
     if (hadError) return nullptr;
@@ -47,7 +49,7 @@ ast::Expr* QASM2Visitor::visitExpression(antlr4::ParserRuleContext* expression)
     return *value;
 }
 
-ast::Expr* QASM2Visitor::buildUnary(
+ast::Expr* QASM2ASTBuilder::buildUnary(
     antlr4::ParserRuleContext* source,
     ast::Expr::Operator op,
     qasm2Parser::ExpressionContext* operand)
@@ -61,7 +63,7 @@ ast::Expr* QASM2Visitor::buildUnary(
     });
 }
 
-ast::Expr* QASM2Visitor::buildBinary(
+ast::Expr* QASM2ASTBuilder::buildBinary(
     antlr4::ParserRuleContext* source,
     ast::Expr::Operator op,
     qasm2Parser::ExpressionContext* lhs,
@@ -79,7 +81,7 @@ ast::Expr* QASM2Visitor::buildBinary(
 }
 
 std::vector<ast::Expr*>
-QASM2Visitor::buildArguments(qasm2Parser::ExpressionListContext* arguments)
+QASM2ASTBuilder::buildArguments(qasm2Parser::ExpressionListContext* arguments)
 {
     std::vector<ast::Expr*> values;
     if (!arguments) return values;
@@ -91,7 +93,7 @@ QASM2Visitor::buildArguments(qasm2Parser::ExpressionListContext* arguments)
     return values;
 }
 
-std::any QASM2Visitor::visitProgram(qasm2Parser::ProgramContext* ctx)
+std::any QASM2ASTBuilder::visitProgram(qasm2Parser::ProgramContext* ctx)
 {
     visit(ctx->version());
     if (hadError) return {};
@@ -104,8 +106,8 @@ std::any QASM2Visitor::visitProgram(qasm2Parser::ProgramContext* ctx)
     return &unit;
 }
 
-std::any
-QASM2Visitor::visitIncludeStatement(qasm2Parser::IncludeStatementContext* ctx)
+std::any QASM2ASTBuilder::visitIncludeStatement(
+    qasm2Parser::IncludeStatementContext* ctx)
 {
     auto range = getSourceRange(context.sources, unit.sourceBuffer, ctx);
     auto spelling = ctx->StringLiteral()->getText();
@@ -137,7 +139,7 @@ QASM2Visitor::visitIncludeStatement(qasm2Parser::IncludeStatementContext* ctx)
             resolved->source,
             resolved->filename),
         range.Start);
-    ParsedQASM2Source parsed(context.sources, child->sourceBuffer);
+    QASM2Parser parsed(context.sources, child->sourceBuffer);
     if (parsed.failed()) {
         hadError = true;
         return {};
@@ -150,10 +152,10 @@ QASM2Visitor::visitIncludeStatement(qasm2Parser::IncludeStatementContext* ctx)
 
     includeResolver.enterSource(resolved->filename);
     llvm::scope_exit leaveSource([&] { includeResolver.leaveSource(); });
-    QASM2Visitor visitor(context, *child, includeResolver);
+    QASM2ASTBuilder builder(context, *child, includeResolver);
     for (auto* statement : tree->statement()) {
-        auto result = visitor.visit(statement);
-        if (visitor.failed()) {
+        auto result = builder.visit(statement);
+        if (builder.failed()) {
             hadError = true;
             return {};
         }
@@ -166,14 +168,14 @@ QASM2Visitor::visitIncludeStatement(qasm2Parser::IncludeStatementContext* ctx)
     });
 }
 
-std::any QASM2Visitor::visitVersion(qasm2Parser::VersionContext* ctx)
+std::any QASM2ASTBuilder::visitVersion(qasm2Parser::VersionContext* ctx)
 {
     unit.version = ctx->VersionSpecifier()->getText();
     return {};
 }
 
-std::any
-QASM2Visitor::visitLiteralExpression(qasm2Parser::LiteralExpressionContext* ctx)
+std::any QASM2ASTBuilder::visitLiteralExpression(
+    qasm2Parser::LiteralExpressionContext* ctx)
 {
     auto range = getSourceRange(context.sources, unit.sourceBuffer, ctx);
     auto spelling = ctx->getText();
@@ -190,7 +192,7 @@ QASM2Visitor::visitLiteralExpression(qasm2Parser::LiteralExpressionContext* ctx)
     });
 }
 
-std::any QASM2Visitor::visitOldStyleDeclarationStatement(
+std::any QASM2ASTBuilder::visitOldStyleDeclarationStatement(
     qasm2Parser::OldStyleDeclarationStatementContext* ctx)
 {
     ast::TypeSyntax type;
@@ -222,36 +224,37 @@ std::any QASM2Visitor::visitOldStyleDeclarationStatement(
 }
 
 std::any
-QASM2Visitor::visitGateCallStatement(qasm2Parser::GateCallStatementContext*)
+QASM2ASTBuilder::visitGateCallStatement(qasm2Parser::GateCallStatementContext*)
 { return unimplemented("visitGateCallStatement"); }
 
-std::any QASM2Visitor::visitMeasureArrowAssignmentStatement(
+std::any QASM2ASTBuilder::visitMeasureArrowAssignmentStatement(
     qasm2Parser::MeasureArrowAssignmentStatementContext*)
 { return unimplemented("visitMeasureArrowAssignmentStatement"); }
 
-std::any QASM2Visitor::visitResetStatement(qasm2Parser::ResetStatementContext*)
+std::any
+QASM2ASTBuilder::visitResetStatement(qasm2Parser::ResetStatementContext*)
 { return unimplemented("visitResetStatement"); }
 
 std::any
-QASM2Visitor::visitBarrierStatement(qasm2Parser::BarrierStatementContext*)
+QASM2ASTBuilder::visitBarrierStatement(qasm2Parser::BarrierStatementContext*)
 { return unimplemented("visitBarrierStatement"); }
 
-std::any QASM2Visitor::visitGateStatement(qasm2Parser::GateStatementContext*)
+std::any QASM2ASTBuilder::visitGateStatement(qasm2Parser::GateStatementContext*)
 { return unimplemented("visitGateStatement"); }
 
-std::any QASM2Visitor::visitOpaqueDeclarationStatement(
+std::any QASM2ASTBuilder::visitOpaqueDeclarationStatement(
     qasm2Parser::OpaqueDeclarationStatementContext*)
 { return unimplemented("visitOpaqueDeclarationStatement"); }
 
-std::any QASM2Visitor::visitIfStatement(qasm2Parser::IfStatementContext*)
+std::any QASM2ASTBuilder::visitIfStatement(qasm2Parser::IfStatementContext*)
 { return unimplemented("visitIfStatement"); }
 
-std::any QASM2Visitor::visitParenthesisExpression(
+std::any QASM2ASTBuilder::visitParenthesisExpression(
     qasm2Parser::ParenthesisExpressionContext* ctx)
 { return visit(ctx->expression()); }
 
 std::any
-QASM2Visitor::visitExpressionList(qasm2Parser::ExpressionListContext* ctx)
+QASM2ASTBuilder::visitExpressionList(qasm2Parser::ExpressionListContext* ctx)
 {
     auto values = buildArguments(ctx);
     if (hadError) return {};
@@ -259,7 +262,7 @@ QASM2Visitor::visitExpressionList(qasm2Parser::ExpressionListContext* ctx)
 }
 
 std::any
-QASM2Visitor::visitPowerExpression(qasm2Parser::PowerExpressionContext* ctx)
+QASM2ASTBuilder::visitPowerExpression(qasm2Parser::PowerExpressionContext* ctx)
 {
     auto* value = buildBinary(
         ctx,
@@ -270,7 +273,7 @@ QASM2Visitor::visitPowerExpression(qasm2Parser::PowerExpressionContext* ctx)
     return value;
 }
 
-std::any QASM2Visitor::visitMultiplicativeExpression(
+std::any QASM2ASTBuilder::visitMultiplicativeExpression(
     qasm2Parser::MultiplicativeExpressionContext* ctx)
 {
     auto* value = buildBinary(
@@ -284,7 +287,7 @@ std::any QASM2Visitor::visitMultiplicativeExpression(
     return value;
 }
 
-std::any QASM2Visitor::visitAdditiveExpression(
+std::any QASM2ASTBuilder::visitAdditiveExpression(
     qasm2Parser::AdditiveExpressionContext* ctx)
 {
     auto* value = buildBinary(
@@ -298,7 +301,7 @@ std::any QASM2Visitor::visitAdditiveExpression(
 }
 
 std::any
-QASM2Visitor::visitUnaryExpression(qasm2Parser::UnaryExpressionContext* ctx)
+QASM2ASTBuilder::visitUnaryExpression(qasm2Parser::UnaryExpressionContext* ctx)
 {
     auto* value =
         buildUnary(ctx, ast::Expr::Operator::Minus, ctx->expression());
@@ -307,7 +310,7 @@ QASM2Visitor::visitUnaryExpression(qasm2Parser::UnaryExpressionContext* ctx)
 }
 
 std::any
-QASM2Visitor::visitCallExpression(qasm2Parser::CallExpressionContext* ctx)
+QASM2ASTBuilder::visitCallExpression(qasm2Parser::CallExpressionContext* ctx)
 {
     auto* argument = visitExpression(ctx->expression());
     if (!argument) return {};
@@ -325,8 +328,8 @@ QASM2Visitor::visitCallExpression(qasm2Parser::CallExpressionContext* ctx)
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
-std::any
-QASM2Visitor::visitIndexedIdentifier(qasm2Parser::IndexedIdentifierContext* ctx)
+std::any QASM2ASTBuilder::visitIndexedIdentifier(
+    qasm2Parser::IndexedIdentifierContext* ctx)
 {
     auto* identifier = ctx->Identifier()->getSymbol();
     auto* base = context.addExpr(
@@ -351,7 +354,7 @@ QASM2Visitor::visitIndexedIdentifier(qasm2Parser::IndexedIdentifierContext* ctx)
     return base;
 }
 
-std::any QASM2Visitor::visitGateOperand(qasm2Parser::GateOperandContext* ctx)
+std::any QASM2ASTBuilder::visitGateOperand(qasm2Parser::GateOperandContext* ctx)
 { return visit(ctx->indexedIdentifier()); }
 
 } // namespace quantum::frontend::qasm2

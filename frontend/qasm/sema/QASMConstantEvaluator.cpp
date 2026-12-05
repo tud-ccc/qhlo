@@ -3,7 +3,7 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "QASMConstantEvaluator.h"
+#include "qasm/sema/QASMConstantEvaluator.h"
 
 #include <algorithm>
 #include <limits>

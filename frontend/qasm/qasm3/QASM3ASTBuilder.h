@@ -1,14 +1,15 @@
-//===---- QASM3Visitor.h -  OpenQASM 3 Quantum Visitor ------------------===//
+//===---- QASM3ASTBuilder.h -  OpenQASM 3 AST Builder
+//------------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3VISITOR_H
-#define QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3VISITOR_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3ASTBUILDER_H
+#define QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3ASTBUILDER_H
 
-#include "QASMAST.h"
-#include "QASMIncludeResolver.h"
-#include "qasm3ParserBaseVisitor.h"
+#include "qasm/ast/QASMAST.h"
+#include "qasm/parsing/QASMIncludeResolver.h"
+#include "qasm/qasm3/generated/qasm3ParserBaseVisitor.h"
 
 #include <any>
 #include <llvm/ADT/StringRef.h>
@@ -16,10 +17,10 @@
 
 namespace quantum::frontend::qasm3 {
 
-class QASM3Visitor final : public qasm3ParserBaseVisitor {
+class QASM3ASTBuilder final : public qasm3ParserBaseVisitor {
 public:
     /// The context owns the unit and all nodes produced during traversal.
-    QASM3Visitor(
+    QASM3ASTBuilder(
         ast::ASTContext &context,
         ast::CompilationUnit &unit,
         QASMIncludeResolver &includeResolver);
@@ -156,4 +157,4 @@ private:
 
 } // namespace quantum::frontend::qasm3
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3VISITOR_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3ASTBUILDER_H

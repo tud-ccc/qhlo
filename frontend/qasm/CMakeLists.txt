@@ -4,7 +4,10 @@
 # The QASM to quantum-mlir frontend project.
 ################################################################################
 
-add_subdirectory(common)
+add_subdirectory(ast)
+add_subdirectory(parsing)
+add_subdirectory(sema)
+add_subdirectory(codegen)
 add_subdirectory(qasm2)
 add_subdirectory(qasm3)
 
@@ -19,7 +22,7 @@ add_mlir_library(QuantumQASMFrontend
 
     LINK_LIBS
     PRIVATE
-        QuantumQASMCommon
+        QuantumQASMAST
         QuantumQASMSemanticAnalysis
         QuantumQASMMLIRGen
         QuantumQASM2Frontend

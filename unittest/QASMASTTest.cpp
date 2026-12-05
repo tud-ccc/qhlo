@@ -1,4 +1,4 @@
-#include "QASMAST.h"
+#include "qasm/ast/QASMAST.h"
 
 #include <doctest/doctest.h>
 #include <type_traits>

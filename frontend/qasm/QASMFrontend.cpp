@@ -5,11 +5,12 @@
 
 #include "frontend/qasm/QASMFrontend.h"
 
-#include "QASMAST.h"
-#include "QASMMLIRGen.h"
-#include "QASMSemanticAnalysis.h"
-#include "qasm2/QASM2Frontend.h"
-#include "qasm3/QASM3Frontend.h"
+#include "qasm/ast/QASMAST.h"
+#include "qasm/codegen/QASMMLIRGen.h"
+#include "qasm/qasm2/QASM2Frontend.h"
+#include "qasm/qasm3/QASM3Frontend.h"
+#include "qasm/sema/QASMNameBinding.h"
+#include "qasm/sema/QASMTypeChecker.h"
 
 #include <llvm/ADT/StringExtras.h>
 #include <mlir/IR/Diagnostics.h>
@@ -83,7 +84,9 @@ mlir::OwningOpRef<mlir::ModuleOp> parseQASM(
         return {};
     }
 
-    if (!root || !analyzeSemantics(astContext, *root)) return {};
+    if (!root) return {};
+    if (!bindNames(astContext, *root)) return {};
+    if (!checkTypes(astContext, *root)) return {};
     return mlirCodeGen(astContext, *root, context);
 }
 

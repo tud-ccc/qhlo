@@ -3,8 +3,8 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMINCLUDERESOLVER_H
-#define QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMINCLUDERESOLVER_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMINCLUDERESOLVER_H
+#define QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMINCLUDERESOLVER_H
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
@@ -47,4 +47,4 @@ private:
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMINCLUDERESOLVER_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMINCLUDERESOLVER_H

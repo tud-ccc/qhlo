@@ -3,10 +3,10 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "QASM3Frontend.h"
+#include "qasm/qasm3/QASM3Frontend.h"
 
-#include "QASM3TranslationUnit.h"
-#include "QASM3Visitor.h"
+#include "qasm/qasm3/QASM3ASTBuilder.h"
+#include "qasm/qasm3/QASM3Parser.h"
 
 #include <llvm/Support/MemoryBuffer.h>
 
@@ -22,16 +22,16 @@ ast::CompilationUnit* parseQASM3(
         {},
         llvm::MemoryBuffer::getMemBufferCopy(source, filename));
 
-    ParsedQASM3Source parsed(context.sources, unit->sourceBuffer);
+    QASM3Parser parsed(context.sources, unit->sourceBuffer);
     if (parsed.failed()) return nullptr;
     auto* program = parsed.parseProgram();
     if (!program || parsed.failed()) return nullptr;
 
     QASMIncludeResolver includeResolver;
     includeResolver.enterSource(filename);
-    QASM3Visitor visitor(context, *unit, includeResolver);
-    visitor.visit(program);
-    return visitor.failed() ? nullptr : unit;
+    QASM3ASTBuilder builder(context, *unit, includeResolver);
+    builder.visit(program);
+    return builder.failed() ? nullptr : unit;
 }
 
 } // namespace quantum::frontend::qasm3

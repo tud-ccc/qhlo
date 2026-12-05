@@ -3,10 +3,10 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMCONSTANTEVALUATOR_H
-#define QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMCONSTANTEVALUATOR_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMCONSTANTEVALUATOR_H
+#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMCONSTANTEVALUATOR_H
 
-#include "QASMAST.h"
+#include "qasm/ast/QASMAST.h"
 
 #include <functional>
 #include <llvm/ADT/APFloat.h>
@@ -88,4 +88,4 @@ public:
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMCONSTANTEVALUATOR_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMCONSTANTEVALUATOR_H

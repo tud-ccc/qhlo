@@ -3,7 +3,7 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "NativeQuantumGate.h"
+#include "qasm/codegen/NativeQuantumGate.h"
 
 #include <llvm/ADT/StringSwitch.h>
 

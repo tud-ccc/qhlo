@@ -3,10 +3,10 @@
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMASTWALK_H
-#define QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMASTWALK_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_AST_QASMASTWALK_H
+#define QUANTUM_MLIR_FRONTEND_QASM_AST_QASMASTWALK_H
 
-#include "QASMAST.h"
+#include "qasm/ast/QASMAST.h"
 
 #include <llvm/ADT/STLFunctionalExtras.h>
 
@@ -105,4 +105,4 @@ walkChildren(Stmt::Control &node, ExprVisitor expression, StmtVisitor statement)
 
 } // namespace quantum::frontend::ast
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_COMMON_QASMASTWALK_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_AST_QASMASTWALK_H
