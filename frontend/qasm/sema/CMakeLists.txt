@@ -1,6 +1,10 @@
 add_library(QuantumQASMSemanticAnalysis
     NameBinding.cpp
     TypeChecker.cpp
+    SemaType.cpp
+    SemaExpr.cpp
+    SemaDecl.cpp
+    SemaStmt.cpp
     ConstantEvaluator.cpp
 )
 

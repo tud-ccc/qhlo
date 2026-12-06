@@ -1,0 +1,208 @@
+#include "qasm/sema/Sema.h"
+
+#include <llvm/Support/SaveAndRestore.h>
+
+namespace quantum::frontend::detail {
+
+using Kind = ast::Type::Kind;
+
+void SemanticTypeChecker::typeSyntaxExpressions(ast::TypeSyntax &syntax)
+{
+    llvm::SaveAndRestore guard(sizeExpression, true);
+    ast::walkChildren(syntax, [&](ast::Expr*&child) {
+        if (child) typeExpression(child);
+    });
+}
+
+bool SemanticTypeChecker::validateGateBody(
+    ast::Stmt* statement,
+    ast::Symbol* gate)
+{
+    if (!statement) {
+        diagnose({}, "missing statement in gate body");
+        return false;
+    }
+    if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload)) {
+        for (auto* child : block->statements)
+            if (!validateGateBody(child, gate)) return false;
+        return true;
+    }
+    if (auto* call = std::get_if<ast::Stmt::Gate>(&statement->payload)) {
+        if (call->callee && call->callee->symbol == gate) {
+            diagnose(
+                statement->source.Start,
+                "recursive gate definitions are not supported");
+            return false;
+        }
+        return true;
+    }
+    if (std::holds_alternative<ast::Stmt::Control>(statement->payload)) {
+        diagnose(
+            statement->source.Start,
+            "gate-body control flow validation is not implemented yet");
+        return false;
+    }
+    if (auto* action = std::get_if<ast::Stmt::Action>(&statement->payload);
+        action && action->kind == ast::Stmt::Action::Kind::Barrier)
+        return true;
+    diagnose(
+        statement->source.Start,
+        "statement is not supported in a gate body");
+    return false;
+}
+
+bool SemanticTypeChecker::validateGate(
+    ast::Stmt &statement,
+    ast::Stmt::Declaration &gate)
+{
+    if (!gate.scope || !gate.scope->parent
+        || gate.scope->parent->kind != ast::Scope::Kind::Global) {
+        diagnose(
+            statement.source.Start,
+            "gate declarations require global scope");
+        return false;
+    }
+    if (gate.type.kind != Kind::Void || gate.type.width || gate.type.element
+        || !gate.type.dimensions.empty() || gate.type.isConst
+        || gate.type.direction != ast::Direction::None || gate.initializer) {
+        diagnose(
+            statement.source.Start,
+            "gate requires a void result and no initializer");
+        return false;
+    }
+    if (gate.primitive) {
+        if (gate.body) {
+            diagnose(
+                statement.source.Start,
+                "language primitive cannot have a source body");
+            return false;
+        }
+    } else if (
+        !gate.body
+        || !std::holds_alternative<ast::Stmt::Block>(gate.body->payload)) {
+        diagnose(
+            statement.source.Start,
+            "gate definition requires a block body");
+        return false;
+    }
+    bool quantum = false;
+    for (auto* parameter : gate.parameters) {
+        auto* formal =
+            parameter ? std::get_if<ast::Stmt::Declaration>(&parameter->payload)
+                      : nullptr;
+        if (!formal || formal->kind != ast::SymbolKind::Variable
+            || formal->initializer || formal->body
+            || !formal->parameters.empty() || formal->primitive
+            || formal->type.width || formal->type.element
+            || !formal->type.dimensions.empty() || formal->type.isConst) {
+            diagnose(
+                statement.source.Start,
+                "invalid gate parameter declaration");
+            return false;
+        }
+        auto &type = formal->type;
+        if (type.kind == Kind::Qubit && type.direction == ast::Direction::InOut)
+            quantum = true;
+        else if (
+            quantum || type.kind != Kind::Float
+            || type.direction != ast::Direction::Input) {
+            diagnose(
+                parameter->source.Start,
+                "gate parameters require classical inputs followed by "
+                "qubits");
+            return false;
+        }
+    }
+    if (!quantum && !gate.primitive) {
+        diagnose(
+            statement.source.Start,
+            "gate declaration requires quantum parameters");
+        return false;
+    }
+    return gate.primitive || validateGateBody(gate.body, gate.symbol);
+}
+
+void SemanticTypeChecker::typeVariableDeclaration(
+    ast::Stmt &statement,
+    ast::Stmt::Declaration &declaration)
+{
+    auto* symbol = declaration.symbol;
+    symbol->type = resolveType(declaration.type, statement.source.Start);
+    if (!symbol->type) return;
+    typeSyntaxExpressions(declaration.type);
+    bool constant = declaration.kind == ast::SymbolKind::Constant
+                    || declaration.type.isConst;
+    if (constant && !declaration.initializer) {
+        diagnose(
+            statement.source.Start,
+            "constant declaration requires an initializer");
+        return;
+    }
+    if (!declaration.initializer) return;
+    if (symbol->type->kind == Kind::Qubit) {
+        diagnose(
+            statement.source.Start,
+            "quantum allocation cannot have an initializer");
+        return;
+    }
+    if (!typeExpression(declaration.initializer, symbol->type)) return;
+    if (constant && !declaration.initializer->isConstant) {
+        diagnose(
+            declaration.initializer->source.Start,
+            "constant initializer depends on runtime values");
+        return;
+    }
+    convert(
+        declaration.initializer,
+        *symbol->type,
+        constant ? Conversion::ConstantInitializer : Conversion::Assignment);
+}
+
+void SemanticTypeChecker::typeCallableDeclaration(
+    ast::Stmt &statement,
+    ast::Stmt::Declaration &declaration)
+{
+    auto* symbol = declaration.symbol;
+    ast::Type type;
+    type.kind = ast::Type::Kind::Callable;
+    for (auto* parameter : declaration.parameters) {
+        visitStatement(parameter);
+        auto* formal = std::get_if<ast::Stmt::Declaration>(&parameter->payload);
+        if (!formal || !formal->symbol || !formal->symbol->type) return;
+        type.parameters.push_back(formal->symbol->type);
+        type.directions.push_back(formal->type.direction);
+    }
+    type.result = resolveType(declaration.type, statement.source.Start, true);
+    if (!type.result) return;
+    symbol->type = context.addType(std::move(type));
+    visitStatement(declaration.body);
+}
+
+void SemanticTypeChecker::visitDeclaration(
+    ast::Stmt &statement,
+    ast::Stmt::Declaration &declaration)
+{
+    auto* symbol = declaration.symbol;
+    if (!symbol) return;
+    symbol->type = nullptr;
+    if (declaration.kind == ast::SymbolKind::Gate
+        && !validateGate(statement, declaration))
+        return;
+    if (declaration.kind == ast::SymbolKind::Alias) {
+        diagnose(
+            statement.source.Start,
+            "alias type inference is not implemented yet");
+        return;
+    }
+    if (declaration.scope)
+        typeCallableDeclaration(statement, declaration);
+    else
+        typeVariableDeclaration(statement, declaration);
+}
+
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Declaration &node)
+{ visitDeclaration(statement, node); }
+
+} // namespace quantum::frontend::detail
