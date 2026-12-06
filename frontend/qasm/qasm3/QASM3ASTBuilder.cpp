@@ -447,9 +447,56 @@ QASM3ASTBuilder::visitGateStatement(qasm3Parser::GateStatementContext* ctx)
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
-std::any
-QASM3ASTBuilder::visitGateCallStatement(qasm3Parser::GateCallStatementContext*)
-{ return unimplemented("visitGateCallStatement"); }
+std::any QASM3ASTBuilder::visitGateCallStatement(
+    qasm3Parser::GateCallStatementContext* ctx)
+{
+    if (auto* duration = ctx->designator()) {
+        context.sources.PrintMessage(
+            getSourceRange(context.sources, unit.sourceBuffer, duration).Start,
+            llvm::SourceMgr::DK_Error,
+            "gate-call durations are not supported");
+        hadError = true;
+        return {};
+    }
+    auto* name =
+        (ctx->Identifier() ? ctx->Identifier() : ctx->GPHASE())->getSymbol();
+    ast::Stmt::Gate call;
+    call.callee = context.addExpr(
+        ast::Expr{
+            ast::Expr::Name{name->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, name)});
+    call.parameters = buildArguments(ctx->expressionList());
+    if (hadError) return {};
+    for (auto* modifier : ctx->gateModifier()) {
+        ast::Stmt::Gate::Modifier value;
+        if (modifier->INV())
+            value.kind = ast::Stmt::Gate::Modifier::Kind::Inverse;
+        else if (modifier->POW())
+            value.kind = ast::Stmt::Gate::Modifier::Kind::Power;
+        else if (modifier->CTRL())
+            value.kind = ast::Stmt::Gate::Modifier::Kind::Control;
+        else
+            value.kind = ast::Stmt::Gate::Modifier::Kind::NegativeControl;
+        if (auto* expression = modifier->expression()) {
+            value.argument = visitExpression(expression);
+            if (!value.argument) return {};
+        }
+        value.source =
+            getSourceRange(context.sources, unit.sourceBuffer, modifier);
+        call.modifiers.push_back(value);
+    }
+    if (auto* operands = ctx->gateOperandList()) {
+        for (auto* operand : operands->gateOperand()) {
+            auto* value = visitExpression(operand);
+            if (!value) return {};
+            call.operands.push_back(value);
+        }
+    }
+    return context.addStmt(
+        ast::Stmt{
+            std::move(call),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any
 QASM3ASTBuilder::visitBarrierStatement(qasm3Parser::BarrierStatementContext*)

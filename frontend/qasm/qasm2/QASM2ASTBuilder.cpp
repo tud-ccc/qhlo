@@ -249,9 +249,37 @@ std::any QASM2ASTBuilder::visitOldStyleDeclarationStatement(
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
-std::any
-QASM2ASTBuilder::visitGateCallStatement(qasm2Parser::GateCallStatementContext*)
-{ return unimplemented("visitGateCallStatement"); }
+std::any QASM2ASTBuilder::visitGateCallStatement(
+    qasm2Parser::GateCallStatementContext* ctx)
+{
+    auto* name = (ctx->Identifier() ? ctx->Identifier()
+                                    : (ctx->U() ? ctx->U() : ctx->CX()))
+                     ->getSymbol();
+    ast::Stmt::Gate call;
+    call.callee = context.addExpr(
+        ast::Expr{
+            ast::Expr::Name{name->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, name)});
+    call.parameters = buildArguments(ctx->expressionList());
+    if (hadError) return {};
+    // Built-in U and CX operands occur directly in the call rule.
+    for (auto* operand : ctx->gateOperand()) {
+        auto* value = visitExpression(operand);
+        if (!value) return {};
+        call.operands.push_back(value);
+    }
+    if (auto* operands = ctx->gateOperandList()) {
+        for (auto* operand : operands->gateOperand()) {
+            auto* value = visitExpression(operand);
+            if (!value) return {};
+            call.operands.push_back(value);
+        }
+    }
+    return context.addStmt(
+        ast::Stmt{
+            std::move(call),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM2ASTBuilder::visitMeasureArrowAssignmentStatement(
     qasm2Parser::MeasureArrowAssignmentStatementContext*)
