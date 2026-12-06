@@ -178,6 +178,9 @@ struct Expr {
 
 struct Stmt {
     struct Declaration {
+        // Language primitives have a semantic definition instead of a source
+        // body.
+        enum class Primitive { QASM2U, QASM2CX, QASM3U, QASM3GPhase };
         SymbolKind kind;
         std::string name;
         TypeSyntax type;
@@ -186,6 +189,7 @@ struct Stmt {
         Stmt* body = nullptr;
         Symbol* symbol = nullptr;
         Scope* scope = nullptr;
+        std::optional<Primitive> primitive;
     };
     struct Block {
         std::vector<Stmt*> statements;

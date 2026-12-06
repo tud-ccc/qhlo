@@ -53,19 +53,57 @@ class SymbolTableBuilder {
         scope->declarations.push_back(symbol);
     }
 
+    void addPrimitiveGate(
+        llvm::StringRef name,
+        ast::Stmt::Declaration::Primitive primitive,
+        unsigned classical,
+        unsigned quantum)
+    {
+        ast::Stmt::Declaration gate{
+            .kind = ast::SymbolKind::Gate,
+            .name = name.str(),
+            .type = {},
+            .primitive = primitive};
+        auto addParameter = [&](ast::Type::Kind kind,
+                                ast::Direction direction,
+                                std::string name) {
+            ast::Stmt::Declaration parameter{
+                .kind = ast::SymbolKind::Variable,
+                .name = std::move(name),
+                .type = {.kind = kind, .direction = direction}
+            };
+            gate.parameters.push_back(
+                context.addStmt(ast::Stmt{std::move(parameter)}));
+        };
+        for (unsigned i = 0; i < classical; ++i)
+            addParameter(
+                ast::Type::Kind::Float,
+                ast::Direction::Input,
+                "p" + std::to_string(i));
+        for (unsigned i = 0; i < quantum; ++i)
+            addParameter(
+                ast::Type::Kind::Qubit,
+                ast::Direction::InOut,
+                "q" + std::to_string(i));
+        auto* statement = context.addStmt(ast::Stmt{std::move(gate)});
+        visitStatement(statement);
+    }
+
     void addBuiltins(ast::Language language)
     {
         addBuiltin("pi", ast::SymbolKind::Constant);
-        addBuiltin("U", ast::SymbolKind::Gate);
+        using Primitive = ast::Stmt::Declaration::Primitive;
         if (language == ast::Language::QASM2) {
-            addBuiltin("CX", ast::SymbolKind::Gate);
+            addPrimitiveGate("U", Primitive::QASM2U, 3, 1);
+            addPrimitiveGate("CX", Primitive::QASM2CX, 0, 2);
             for (auto name : {"sin", "cos", "tan", "exp", "ln", "sqrt"})
                 addBuiltin(name, ast::SymbolKind::Extern);
             return;
         }
         for (auto name : {"π", "tau", "τ", "euler", "ℇ"})
             addBuiltin(name, ast::SymbolKind::Constant);
-        addBuiltin("gphase", ast::SymbolKind::Gate);
+        addPrimitiveGate("U", Primitive::QASM3U, 3, 1);
+        addPrimitiveGate("gphase", Primitive::QASM3GPhase, 1, 0);
         for (auto name :
              {"arccos",
               "arcsin",
@@ -193,6 +231,13 @@ class SymbolTableBuilder {
             declare(statement, declaration);
             return;
         }
+        if (declaration.kind == ast::SymbolKind::Gate
+            && scope->kind != ast::Scope::Kind::Global) {
+            diagnose(
+                statement.source.Start,
+                "gate declarations require global scope");
+            return;
+        }
         if (!declare(statement, declaration)) return;
         auto kind = declaration.kind == ast::SymbolKind::Gate
                             || declaration.kind == ast::SymbolKind::Opaque
@@ -300,6 +345,7 @@ public:
 
     bool run(ast::CompilationUnit &root)
     {
+        unit = &root;
         scope = makeScope(ast::Scope::Kind::Global);
         addBuiltins(root.language);
         visitUnit(root);

@@ -1148,6 +1148,10 @@ class SemanticTypeChecker {
     {
         auto* symbol = expression.symbol;
         if (!symbol) return nullptr;
+        if (symbol->kind == ast::SymbolKind::Gate && !symbol->declaration) {
+            diagnose(expression.source.Start, "gate has no declaration");
+            return nullptr;
+        }
         if (!symbol->type && !symbol->declaration) {
             symbol->type = symbol->kind == ast::SymbolKind::Constant
                                ? scalar(Kind::Float, 64)
@@ -1270,12 +1274,122 @@ class SemanticTypeChecker {
         });
     }
 
+    bool validateGateBody(ast::Stmt* statement, ast::Symbol* gate)
+    {
+        if (!statement) {
+            diagnose({}, "missing statement in gate body");
+            return false;
+        }
+        if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload)) {
+            for (auto* child : block->statements)
+                if (!validateGateBody(child, gate)) return false;
+            return true;
+        }
+        if (auto* call = std::get_if<ast::Stmt::Gate>(&statement->payload)) {
+            if (call->callee && call->callee->symbol == gate) {
+                diagnose(
+                    statement->source.Start,
+                    "recursive gate definitions are not supported");
+                return false;
+            }
+            return true;
+        }
+        if (std::holds_alternative<ast::Stmt::Control>(statement->payload)) {
+            diagnose(
+                statement->source.Start,
+                "gate-body control flow validation is not implemented yet");
+            return false;
+        }
+        if (auto* action = std::get_if<ast::Stmt::Action>(&statement->payload);
+            action && action->kind == ast::Stmt::Action::Kind::Barrier)
+            return true;
+        diagnose(
+            statement->source.Start,
+            "statement is not supported in a gate body");
+        return false;
+    }
+
+    bool validateGate(ast::Stmt &statement, ast::Stmt::Declaration &gate)
+    {
+        if (!gate.scope || !gate.scope->parent
+            || gate.scope->parent->kind != ast::Scope::Kind::Global) {
+            diagnose(
+                statement.source.Start,
+                "gate declarations require global scope");
+            return false;
+        }
+        if (gate.type.kind != Kind::Void || gate.type.width || gate.type.element
+            || !gate.type.dimensions.empty() || gate.type.isConst
+            || gate.type.direction != ast::Direction::None
+            || gate.initializer) {
+            diagnose(
+                statement.source.Start,
+                "gate requires a void result and no initializer");
+            return false;
+        }
+        if (gate.primitive) {
+            if (gate.body) {
+                diagnose(
+                    statement.source.Start,
+                    "language primitive cannot have a source body");
+                return false;
+            }
+        } else if (
+            !gate.body
+            || !std::holds_alternative<ast::Stmt::Block>(gate.body->payload)) {
+            diagnose(
+                statement.source.Start,
+                "gate definition requires a block body");
+            return false;
+        }
+        bool quantum = false;
+        for (auto* parameter : gate.parameters) {
+            auto* formal =
+                parameter
+                    ? std::get_if<ast::Stmt::Declaration>(&parameter->payload)
+                    : nullptr;
+            if (!formal || formal->kind != ast::SymbolKind::Variable
+                || formal->initializer || formal->body
+                || !formal->parameters.empty() || formal->primitive
+                || formal->type.width || formal->type.element
+                || !formal->type.dimensions.empty() || formal->type.isConst) {
+                diagnose(
+                    statement.source.Start,
+                    "invalid gate parameter declaration");
+                return false;
+            }
+            auto &type = formal->type;
+            if (type.kind == Kind::Qubit
+                && type.direction == ast::Direction::InOut)
+                quantum = true;
+            else if (
+                quantum || type.kind != Kind::Float
+                || type.direction != ast::Direction::Input) {
+                diagnose(
+                    parameter->source.Start,
+                    "gate parameters require classical inputs followed by "
+                    "qubits");
+                return false;
+            }
+        }
+        if (!quantum && !gate.primitive) {
+            diagnose(
+                statement.source.Start,
+                "gate declaration requires quantum parameters");
+            return false;
+        }
+        return gate.primitive || validateGateBody(gate.body, gate.symbol);
+    }
+
     void
     visitDeclaration(ast::Stmt &statement, ast::Stmt::Declaration &declaration)
     {
         auto* symbol = declaration.symbol;
         if (!symbol) return;
         symbol->type = nullptr;
+        if (declaration.kind == ast::SymbolKind::Gate
+            && !validateGate(statement, declaration))
+            return;
         if (declaration.kind == ast::SymbolKind::Alias) {
             diagnose(
                 statement.source.Start,
@@ -1383,6 +1497,26 @@ public:
 
     bool run(ast::CompilationUnit &root)
     {
+        if (!root.scope) {
+            unit = &root;
+            diagnose({}, "name binding is required before type checking");
+            return false;
+        }
+        unit = &root;
+        // Primitive declarations precede source statements but are not source
+        // statements themselves. Calls and lowering reach them through symbols.
+        for (auto* symbol : root.scope->declarations) {
+            if (symbol->kind != ast::SymbolKind::Gate) continue;
+            auto* declaration = symbol->declaration
+                                    ? std::get_if<ast::Stmt::Declaration>(
+                                          &symbol->declaration->payload)
+                                    : nullptr;
+            if (!declaration || declaration->kind != ast::SymbolKind::Gate) {
+                diagnose({}, "gate has no declaration");
+                continue;
+            }
+            if (declaration->primitive) visitStatement(symbol->declaration);
+        }
         visitUnit(root);
         return !hadError;
     }
