@@ -282,8 +282,24 @@ std::any QASM2ASTBuilder::visitGateCallStatement(
 }
 
 std::any QASM2ASTBuilder::visitMeasureArrowAssignmentStatement(
-    qasm2Parser::MeasureArrowAssignmentStatementContext*)
-{ return unimplemented("visitMeasureArrowAssignmentStatement"); }
+    qasm2Parser::MeasureArrowAssignmentStatementContext* ctx)
+{
+    auto* operand = visitExpression(ctx->gateOperand(0));
+    if (!operand) return {};
+    auto* target = visitExpression(ctx->gateOperand(1));
+    if (!target) return {};
+    auto range = getSourceRange(context.sources, unit.sourceBuffer, ctx);
+    auto* measurement = context.addExpr(
+        ast::Expr{
+            ast::Expr::Measure{operand},
+            llvm::SMRange{range.Start, operand->source.End}
+    });
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Assignment{.target = target, .value = measurement},
+            range
+    });
+}
 
 std::any
 QASM2ASTBuilder::visitResetStatement(qasm2Parser::ResetStatementContext*)

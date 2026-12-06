@@ -395,8 +395,28 @@ std::any QASM3ASTBuilder::visitLiteralExpression(
 }
 
 std::any QASM3ASTBuilder::visitMeasureArrowAssignmentStatement(
-    qasm3Parser::MeasureArrowAssignmentStatementContext*)
-{ return unimplemented("visitMeasureArrowAssignmentStatement"); }
+    qasm3Parser::MeasureArrowAssignmentStatementContext* ctx)
+{
+    ast::Expr* value = ctx->measureExpression()
+                           ? visitExpression(ctx->measureExpression())
+                           : visitExpression(ctx->quantumCallExpression());
+    if (!value) return {};
+    auto range = getSourceRange(context.sources, unit.sourceBuffer, ctx);
+    if (auto* destination = ctx->indexedIdentifier()) {
+        auto* target = visitExpression(destination);
+        if (!target) return {};
+        return context.addStmt(
+            ast::Stmt{
+                ast::Stmt::Assignment{.target = target, .value = value},
+                range
+        });
+    }
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Action{ast::Stmt::Action::Kind::Expression, {value}},
+            range
+    });
+}
 
 std::any QASM3ASTBuilder::visitAssignmentStatement(
     qasm3Parser::AssignmentStatementContext*)
