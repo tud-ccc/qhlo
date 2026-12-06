@@ -21,6 +21,54 @@
 namespace quantum::frontend {
 namespace {
 
+using Kind = ast::Type::Kind;
+
+bool integer(const ast::Type &type)
+{
+    return type.shape.empty()
+           && (type.kind == Kind::Int || type.kind == Kind::UInt);
+}
+
+bool numeric(const ast::Type &type)
+{
+    return type.shape.empty()
+           && (integer(type) || type.kind == Kind::Float
+               || type.kind == Kind::Complex || type.kind == Kind::Bool);
+}
+
+bool boolean(const ast::Type &type)
+{
+    return type.shape.empty()
+           && (type.kind == Kind::Bool || type.kind == Kind::Bit);
+}
+
+bool sameType(const ast::Type &lhs, const ast::Type &rhs)
+{
+    if (lhs.kind != rhs.kind || lhs.width != rhs.width
+        || lhs.shape != rhs.shape)
+        return false;
+    if (bool(lhs.element) != bool(rhs.element)) return false;
+    if (lhs.element && !sameType(*lhs.element, *rhs.element)) return false;
+    if (lhs.parameters.size() != rhs.parameters.size()
+        || lhs.directions != rhs.directions)
+        return false;
+    for (size_t i = 0; i < lhs.parameters.size(); ++i)
+        if (!sameType(*lhs.parameters[i], *rhs.parameters[i])) return false;
+    return bool(lhs.result) == bool(rhs.result)
+           && (!lhs.result || sameType(*lhs.result, *rhs.result));
+}
+
+std::optional<uint64_t> commonWidth(
+    std::optional<uint64_t> lhs,
+    std::optional<uint64_t> rhs,
+    uint64_t defaultWidth)
+{
+    auto width =
+        std::max(lhs.value_or(defaultWidth), rhs.value_or(defaultWidth));
+    if ((!lhs || !rhs) && width == defaultWidth) return std::nullopt;
+    return width;
+}
+
 class SemanticTypeChecker {
     ast::ASTContext &context;
     ast::CompilationUnit* unit = nullptr;
@@ -48,7 +96,6 @@ class SemanticTypeChecker {
         llvm::SMLoc location,
         bool allowVoid = false)
     {
-        using Kind = ast::Type::Kind;
         ast::Type type;
         type.kind = syntax.kind;
         if (type.kind == Kind::Angle) {
@@ -136,7 +183,6 @@ class SemanticTypeChecker {
         return context.addType(std::move(type));
     }
 
-    using Kind = ast::Type::Kind;
     enum class Conversion {
         Explicit,
         Implicit,
@@ -145,54 +191,8 @@ class SemanticTypeChecker {
         ConstantInitializer
     };
 
-    static bool integer(const ast::Type &type)
-    {
-        return type.shape.empty()
-               && (type.kind == Kind::Int || type.kind == Kind::UInt);
-    }
-
-    static bool numeric(const ast::Type &type)
-    {
-        return type.shape.empty()
-               && (integer(type) || type.kind == Kind::Float
-                   || type.kind == Kind::Complex || type.kind == Kind::Bool);
-    }
-
-    static bool boolean(const ast::Type &type)
-    {
-        return type.shape.empty()
-               && (type.kind == Kind::Bool || type.kind == Kind::Bit);
-    }
-
-    static bool sameType(const ast::Type &lhs, const ast::Type &rhs)
-    {
-        if (lhs.kind != rhs.kind || lhs.width != rhs.width
-            || lhs.shape != rhs.shape)
-            return false;
-        if (bool(lhs.element) != bool(rhs.element)) return false;
-        if (lhs.element && !sameType(*lhs.element, *rhs.element)) return false;
-        if (lhs.parameters.size() != rhs.parameters.size()
-            || lhs.directions != rhs.directions)
-            return false;
-        for (size_t i = 0; i < lhs.parameters.size(); ++i)
-            if (!sameType(*lhs.parameters[i], *rhs.parameters[i])) return false;
-        return bool(lhs.result) == bool(rhs.result)
-               && (!lhs.result || sameType(*lhs.result, *rhs.result));
-    }
-
     ast::Type* scalar(Kind kind, std::optional<uint64_t> width = {})
     { return context.addType(ast::Type{.kind = kind, .width = width}); }
-
-    static std::optional<uint64_t> commonWidth(
-        std::optional<uint64_t> lhs,
-        std::optional<uint64_t> rhs,
-        uint64_t defaultWidth)
-    {
-        auto width =
-            std::max(lhs.value_or(defaultWidth), rhs.value_or(defaultWidth));
-        if ((!lhs || !rhs) && width == defaultWidth) return std::nullopt;
-        return width;
-    }
 
     ast::Type* commonNumeric(ast::Type &lhs, ast::Type &rhs)
     {
@@ -966,98 +966,93 @@ class SemanticTypeChecker {
                 .shape = std::move(resultShape)});
     }
 
-    ast::Type* typeAggregate(
+    ast::Type* typeArrayInitializer(
         ast::Expr &expression,
         ast::Expr::Aggregate &aggregate,
         ast::Type* expected)
     {
-        using Aggregate = ast::Expr::Aggregate;
-        if (aggregate.elements.empty()) {
+        if (expected->shape.empty()
+            || expected->shape[0] != aggregate.elements.size()) {
             diagnose(
                 expression.source.Start,
-                "empty aggregate is not supported");
+                "array initializer shape does not match the declaration");
             return nullptr;
         }
-        if (aggregate.kind == Aggregate::Kind::Array && expected
-            && expected->kind == Kind::Array) {
-            if (expected->shape.empty()
-                || expected->shape[0] != aggregate.elements.size()) {
-                diagnose(
-                    expression.source.Start,
-                    "array initializer shape does not match the declaration");
-                return nullptr;
-            }
-            auto* childType = expected->element;
-            if (expected->shape.size() > 1) {
-                auto shape = expected->shape;
-                shape.erase(shape.begin());
-                childType = context.addType(
-                    ast::Type{
-                        .kind = Kind::Array,
-                        .element = expected->element,
-                        .shape = std::move(shape)});
-            }
-            for (auto*&child : aggregate.elements)
-                if (!typeExpression(child, childType)
-                    || !convert(child, *childType, Conversion::Assignment))
-                    return nullptr;
-            expression.isConstant = llvm::all_of(
-                aggregate.elements,
-                [](auto* child) { return child->isConstant; });
-            return expected;
+        auto* childType = expected->element;
+        if (expected->shape.size() > 1) {
+            auto shape = expected->shape;
+            shape.erase(shape.begin());
+            childType = context.addType(
+                ast::Type{
+                    .kind = Kind::Array,
+                    .element = expected->element,
+                    .shape = std::move(shape)});
         }
         for (auto*&child : aggregate.elements)
-            if (!typeExpression(child)) return nullptr;
+            if (!typeExpression(child, childType)
+                || !convert(child, *childType, Conversion::Assignment))
+                return nullptr;
         expression.isConstant = llvm::all_of(
             aggregate.elements,
             [](auto* child) { return child->isConstant; });
+        return expected;
+    }
+
+    /// Uses typed, nonempty elements.
+    ast::Type*
+    typeConcatenation(ast::Expr &expression, ast::Expr::Aggregate &aggregate)
+    {
         auto* element = aggregate.elements[0]->type;
-        if (aggregate.kind == Aggregate::Kind::Concat) {
-            if (element->kind != Kind::Array && element->kind != Kind::Qubit
-                && element->kind != Kind::Bit) {
+        if (element->kind != Kind::Array && element->kind != Kind::Qubit
+            && element->kind != Kind::Bit) {
+            diagnose(
+                expression.source.Start,
+                "concatenation requires registers or arrays");
+            return nullptr;
+        }
+        auto result = *element;
+        if (result.shape.empty()) result.shape = {1};
+        uint64_t extent = 0;
+        bool known = true;
+        bool mutableStorage = true;
+        for (auto* child : aggregate.elements) {
+            auto type = *child->type;
+            if (type.shape.empty()) type.shape = {1};
+            auto count = type.shape[0];
+            type.shape[0] = result.shape[0];
+            if (!sameType(type, result)) {
                 diagnose(
-                    expression.source.Start,
-                    "concatenation requires registers or arrays");
+                    child->source.Start,
+                    "concatenation element types or shapes do not match");
                 return nullptr;
             }
-            auto result = *element;
-            if (result.shape.empty()) result.shape = {1};
-            uint64_t extent = 0;
-            bool known = true;
-            bool mutableStorage = true;
-            for (auto* child : aggregate.elements) {
-                auto type = *child->type;
-                if (type.shape.empty()) type.shape = {1};
-                auto count = type.shape[0];
-                type.shape[0] = result.shape[0];
-                if (!sameType(type, result)) {
-                    diagnose(
-                        child->source.Start,
-                        "concatenation element types or shapes do not match");
-                    return nullptr;
-                }
-                if (!count)
-                    known = false;
-                else if (*count > uint64_t(INT64_MAX) - extent) {
-                    diagnose(
-                        child->source.Start,
-                        "concatenated extent exceeds the supported size range");
-                    return nullptr;
-                } else
-                    extent += *count;
-                mutableStorage &=
-                    child->category == ast::Expr::ValueCategory::MutableStorage;
-            }
-            result.shape[0] =
-                known ? std::optional<uint64_t>(extent) : std::nullopt;
-            if (result.kind != Kind::Array)
-                expression.category =
-                    mutableStorage ? ast::Expr::ValueCategory::MutableStorage
-                                   : ast::Expr::ValueCategory::Reference;
-            return context.addType(std::move(result));
+            if (!count)
+                known = false;
+            else if (*count > uint64_t(INT64_MAX) - extent) {
+                diagnose(
+                    child->source.Start,
+                    "concatenated extent exceeds the supported size range");
+                return nullptr;
+            } else
+                extent += *count;
+            mutableStorage &=
+                child->category == ast::Expr::ValueCategory::MutableStorage;
         }
+        result.shape[0] =
+            known ? std::optional<uint64_t>(extent) : std::nullopt;
+        if (result.kind != Kind::Array)
+            expression.category = mutableStorage
+                                      ? ast::Expr::ValueCategory::MutableStorage
+                                      : ast::Expr::ValueCategory::Reference;
+        return context.addType(std::move(result));
+    }
+
+    /// Infers a common type for typed, nonempty array or integer-set elements.
+    ast::Type* typeInferredAggregate(ast::Expr::Aggregate &aggregate)
+    {
+        auto* element = aggregate.elements[0]->type;
         for (auto* child : aggregate.elements) {
-            if (aggregate.kind == Aggregate::Kind::Set
+            if (aggregate.kind == ast::Expr::Aggregate::Kind::Set
                 && !integer(*child->type)) {
                 diagnose(
                     child->source.Start,
@@ -1092,6 +1087,31 @@ class SemanticTypeChecker {
                 .kind = Kind::Array,
                 .element = base,
                 .shape = std::move(shape)});
+    }
+
+    ast::Type* typeAggregate(
+        ast::Expr &expression,
+        ast::Expr::Aggregate &aggregate,
+        ast::Type* expected)
+    {
+        using Aggregate = ast::Expr::Aggregate;
+        if (aggregate.elements.empty()) {
+            diagnose(
+                expression.source.Start,
+                "empty aggregate is not supported");
+            return nullptr;
+        }
+        if (aggregate.kind == Aggregate::Kind::Array && expected
+            && expected->kind == Kind::Array)
+            return typeArrayInitializer(expression, aggregate, expected);
+        for (auto*&child : aggregate.elements)
+            if (!typeExpression(child)) return nullptr;
+        expression.isConstant = llvm::all_of(
+            aggregate.elements,
+            [](auto* child) { return child->isConstant; });
+        if (aggregate.kind == Aggregate::Kind::Concat)
+            return typeConcatenation(expression, aggregate);
+        return typeInferredAggregate(aggregate);
     }
 
     ast::Type*
@@ -1448,6 +1468,198 @@ class SemanticTypeChecker {
         if (!type.result) return;
         symbol->type = context.addType(std::move(type));
         visitStatement(declaration.body);
+    }
+
+    bool isWritable(const ast::Expr &expression) const
+    {
+        if (expression.category != ast::Expr::ValueCategory::MutableStorage)
+            return false;
+        if (std::holds_alternative<ast::Expr::Name>(expression.payload))
+            return expression.symbol && expression.symbol->isMutable;
+        if (auto* index = std::get_if<ast::Expr::Index>(&expression.payload))
+            return index->base && isWritable(*index->base);
+        return false;
+    }
+
+    void visit(ast::Stmt &statement, ast::Stmt::Assignment &assignment)
+    {
+        if (assignment.compound) {
+            diagnose(
+                statement.source.Start,
+                "compound assignment validation is not implemented yet");
+            return;
+        }
+        if (!assignment.target || !assignment.value) {
+            diagnose(
+                statement.source.Start,
+                "assignment requires a target and a value");
+            return;
+        }
+        if (std::holds_alternative<ast::Expr::Measure>(
+                assignment.value->payload)) {
+            if (!typeExpression(assignment.value)) return;
+            diagnose(
+                statement.source.Start,
+                "measurement assignment validation is not implemented yet");
+            return;
+        }
+        auto* target = typeExpression(assignment.target);
+        if (!target) return;
+        if (!isWritable(*assignment.target) || target->kind == Kind::Qubit
+            || target->kind == Kind::Callable) {
+            diagnose(
+                assignment.target->source.Start,
+                "assignment target is not writable classical storage");
+            return;
+        }
+        if (!typeExpression(assignment.value, target)) return;
+        convert(assignment.value, *target, Conversion::Assignment);
+    }
+
+    /// Equal symbol/index pairs identify the same qubit. The index is absent
+    /// for scalars and normalized to a nonnegative offset for register
+    /// elements.
+    using ScalarQubit = std::pair<ast::Symbol*, std::optional<int64_t>>;
+
+    std::optional<ScalarQubit> scalarQubit(ast::Expr &expression)
+    {
+        if (std::holds_alternative<ast::Expr::Name>(expression.payload)
+            && expression.symbol && expression.symbol->declaration)
+            return ScalarQubit{expression.symbol, std::nullopt};
+        auto* index = std::get_if<ast::Expr::Index>(&expression.payload);
+        if (!index || !index->base || index->selectors.size() != 1
+            || !index->selectors[0]
+            || !std::holds_alternative<ast::Expr::Name>(index->base->payload)
+            || !index->base->symbol || !index->base->symbol->declaration
+            || !index->base->type || index->base->type->shape.size() != 1
+            || !index->base->type->shape[0])
+            return std::nullopt;
+        auto offset = constantIndex(*index->selectors[0]);
+        if (!offset) return std::nullopt;
+        if (*offset < 0)
+            *offset += static_cast<int64_t>(*index->base->type->shape[0]);
+        return ScalarQubit{index->base->symbol, *offset};
+    }
+
+    ast::Type* checkGateSignature(ast::Stmt &statement, ast::Stmt::Gate &call)
+    {
+        if (!call.callee
+            || !std::holds_alternative<ast::Expr::Name>(call.callee->payload)
+            || !call.callee->symbol
+            || call.callee->symbol->kind != ast::SymbolKind::Gate
+            || !call.callee->symbol->declaration) {
+            diagnose(
+                statement.source.Start,
+                "gate application requires a declared gate");
+            return nullptr;
+        }
+        auto* signature = typeExpression(call.callee);
+        if (!signature) return nullptr;
+        if (signature->kind != Kind::Callable || !signature->result
+            || signature->result->kind != Kind::Void
+            || signature->directions.size() != signature->parameters.size()) {
+            diagnose(statement.source.Start, "invalid gate signature");
+            return nullptr;
+        }
+        size_t classical = 0, quantum = 0;
+        for (auto* formal : signature->parameters) {
+            if (!formal || !formal->shape.empty()
+                || (formal->kind != Kind::Float
+                    && formal->kind != Kind::Qubit)) {
+                diagnose(statement.source.Start, "invalid gate parameter type");
+                return nullptr;
+            }
+            if (formal->kind == Kind::Qubit)
+                ++quantum;
+            else
+                ++classical;
+        }
+        if (!call.modifiers.empty()) {
+            diagnose(
+                statement.source.Start,
+                "gate modifier validation is not implemented yet");
+            return nullptr;
+        }
+        if (call.parameters.size() != classical
+            || call.operands.size() != quantum) {
+            diagnose(
+                statement.source.Start,
+                "gate argument count does not match its signature");
+            return nullptr;
+        }
+        return signature;
+    }
+
+    bool checkGateParameters(
+        ast::Stmt &statement,
+        ast::Stmt::Gate &call,
+        const ast::Type &signature)
+    {
+        size_t parameter = 0;
+        for (auto* formal : signature.parameters) {
+            if (formal->kind == Kind::Qubit) continue;
+            auto*&argument = call.parameters[parameter++];
+            if (!argument) {
+                diagnose(
+                    statement.source.Start,
+                    "missing gate parameter expression");
+                return false;
+            }
+            if (!typeExpression(argument)
+                || !convert(argument, *formal, Conversion::Promotion))
+                return false;
+        }
+        return true;
+    }
+
+    void checkScalarGateOperands(ast::Stmt &statement, ast::Stmt::Gate &call)
+    {
+        std::vector<ScalarQubit> operands;
+        for (auto*&operand : call.operands) {
+            if (!operand) {
+                diagnose(
+                    statement.source.Start,
+                    "missing gate operand expression");
+                return;
+            }
+            auto* type = typeExpression(operand);
+            if (!type) return;
+            if (type->kind != Kind::Qubit
+                || operand->category != ast::Expr::ValueCategory::Reference) {
+                diagnose(
+                    operand->source.Start,
+                    "gate operand requires a quantum reference");
+                return;
+            }
+            if (!type->shape.empty()) {
+                diagnose(
+                    operand->source.Start,
+                    "gate broadcasting validation is not implemented yet");
+                return;
+            }
+            auto identity = scalarQubit(*operand);
+            if (!identity) {
+                diagnose(
+                    operand->source.Start,
+                    "scalar quantum reference identity is not supported yet");
+                return;
+            }
+            if (llvm::is_contained(operands, *identity)) {
+                diagnose(
+                    operand->source.Start,
+                    "gate operands must refer to distinct qubits");
+                return;
+            }
+            operands.push_back(*identity);
+        }
+    }
+
+    void visit(ast::Stmt &statement, ast::Stmt::Gate &call)
+    {
+        auto* signature = checkGateSignature(statement, call);
+        if (!signature) return;
+        if (!checkGateParameters(statement, call, *signature)) return;
+        checkScalarGateOperands(statement, call);
     }
 
     void visitUnit(ast::CompilationUnit &included)
