@@ -45,7 +45,8 @@ ReferenceRelation compareRoots(const ast::Symbol* lhs, const ast::Symbol* rhs)
 
 bool progressionsOverlap(
     const ast::ReferenceSegment &lhs,
-    const ast::ReferenceSegment &rhs)
+    const ast::ReferenceSegment &rhs,
+    std::optional<int64_t> positionDifference)
 {
     presburger::IntegerPolyhedron intersection(
         presburger::PresburgerSpace::getSetSpace(2));
@@ -65,6 +66,12 @@ bool progressionsOverlap(
             DynamicAPInt(lhs.stride),
             -DynamicAPInt(rhs.stride),
             DynamicAPInt(lhs.start) - DynamicAPInt(rhs.start)});
+    if (positionDifference)
+        intersection.addEquality(
+            llvm::SmallVector<DynamicAPInt>{
+                DynamicAPInt(1),
+                DynamicAPInt(-1),
+                DynamicAPInt(*positionDifference)});
     return !intersection.isIntegerEmpty();
 }
 
@@ -106,12 +113,14 @@ std::optional<ast::ReferenceSegment> selectSegment(
 
 ReferenceRelation compareSegments(
     const ast::ReferenceSegment &lhs,
-    const ast::ReferenceSegment &rhs)
+    const ast::ReferenceSegment &rhs,
+    std::optional<int64_t> positionDifference = std::nullopt)
 {
     auto roots = compareRoots(lhs.root, rhs.root);
     if (roots != ReferenceRelation::Overlapping) return roots;
-    return progressionsOverlap(lhs, rhs) ? ReferenceRelation::Overlapping
-                                         : ReferenceRelation::Disjoint;
+    return progressionsOverlap(lhs, rhs, positionDifference)
+               ? ReferenceRelation::Overlapping
+               : ReferenceRelation::Disjoint;
 }
 } // namespace
 
@@ -206,6 +215,36 @@ compareOverlap(const ast::ReferenceView &lhs, const ast::ReferenceView &rhs)
             if (relation == ReferenceRelation::Overlapping) return relation;
             if (relation == ReferenceRelation::Unknown) result = relation;
         }
+    return result;
+}
+
+ReferenceRelation
+compareBroadcastOverlap(const ast::Expr &lhs, const ast::Expr &rhs)
+{
+    bool scalar = lhs.type->shape.empty() || rhs.type->shape.empty();
+    auto result = ReferenceRelation::Disjoint;
+    uint64_t lhsBase = 0;
+    for (const auto &a : lhs.reference->segments) {
+        uint64_t lhsEnd = lhsBase + a.size();
+        uint64_t rhsBase = 0;
+        for (const auto &b : rhs.reference->segments) {
+            uint64_t rhsEnd = rhsBase + b.size();
+            if (scalar
+                || std::max(lhsBase, rhsBase) < std::min(lhsEnd, rhsEnd)) {
+                // Register positions advance together; scalars repeat in every
+                // lane.
+                auto difference =
+                    scalar ? std::nullopt
+                           : std::optional<int64_t>(
+                                 int64_t(lhsBase) - int64_t(rhsBase));
+                auto relation = compareSegments(a, b, difference);
+                if (relation == ReferenceRelation::Overlapping) return relation;
+                if (relation == ReferenceRelation::Unknown) result = relation;
+            }
+            rhsBase = rhsEnd;
+        }
+        lhsBase = lhsEnd;
+    }
     return result;
 }
 

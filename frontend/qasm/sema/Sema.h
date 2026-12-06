@@ -30,9 +30,6 @@ class SemanticTypeChecker {
         ConstantInitializer
     };
 
-    /// A scalar qubit is identified by its storage root and normalized offset.
-    using ScalarQubit = ast::ReferenceLocation;
-
     void diagnose(llvm::SMLoc location, const llvm::Twine &message);
 
     ast::Type* resolveType(
@@ -195,8 +192,6 @@ class SemanticTypeChecker {
 
     void visit(ast::Stmt &statement, ast::Stmt::Action &action);
 
-    std::optional<ScalarQubit> scalarQubit(ast::Expr &expression);
-
     ast::Type* checkGateSignature(ast::Stmt &statement, ast::Stmt::Gate &call);
 
     bool checkGateParameters(
@@ -204,7 +199,7 @@ class SemanticTypeChecker {
         ast::Stmt::Gate &call,
         const ast::Type &signature);
 
-    void checkScalarGateOperands(ast::Stmt &statement, ast::Stmt::Gate &call);
+    void checkGateOperands(ast::Stmt &statement, ast::Stmt::Gate &call);
 
     void visit(ast::Stmt &statement, ast::Stmt::Gate &call);
 

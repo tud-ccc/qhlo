@@ -7,6 +7,9 @@
 #include <optional>
 
 namespace quantum::frontend {
+namespace ast {
+struct Expr;
+} // namespace ast
 struct IndexSelection {
     int64_t start;
     int64_t stride;
@@ -35,6 +38,9 @@ ReferenceRelation
 compareLocations(ast::ReferenceLocation lhs, ast::ReferenceLocation rhs);
 ReferenceRelation
 compareOverlap(const ast::ReferenceView &lhs, const ast::ReferenceView &rhs);
+/// Compare checked quantum references in one broadcast lane; scalars repeat.
+ReferenceRelation
+compareBroadcastOverlap(const ast::Expr &lhs, const ast::Expr &rhs);
 ReferenceRelation internalOverlap(const ast::ReferenceView &view);
 } // namespace quantum::frontend
 #endif

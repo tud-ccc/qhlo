@@ -1,5 +1,7 @@
 #include "qasm/sema/Sema.h"
 
+#include <llvm/ADT/SmallVector.h>
+
 namespace quantum::frontend::detail {
 
 using Kind = ast::Type::Kind;
@@ -211,15 +213,6 @@ void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
     diagnose(statement.source.Start, "unsupported expression action");
 }
 
-std::optional<SemanticTypeChecker::ScalarQubit>
-SemanticTypeChecker::scalarQubit(ast::Expr &expression)
-{
-    if (!expression.reference || !expression.type
-        || !expression.type->shape.empty())
-        return std::nullopt;
-    return resolveElement(*expression.reference, 0);
-}
-
 ast::Type* SemanticTypeChecker::checkGateSignature(
     ast::Stmt &statement,
     ast::Stmt::Gate &call)
@@ -292,18 +285,26 @@ bool SemanticTypeChecker::checkGateParameters(
     return true;
 }
 
-void SemanticTypeChecker::checkScalarGateOperands(
+void SemanticTypeChecker::checkGateOperands(
     ast::Stmt &statement,
     ast::Stmt::Gate &call)
 {
-    std::vector<ScalarQubit> operands;
+    llvm::SmallVector<ast::Expr*, 4> operands;
+    std::optional<uint64_t> extent;
     for (auto*&operand : call.operands) {
         if (!operand) {
             diagnose(statement.source.Start, "missing gate operand expression");
             return;
         }
+        auto before = errorCount;
         auto* type = typeExpression(operand);
-        if (!type) return;
+        if (!type) {
+            if (errorCount == before)
+                diagnose(
+                    operand->source.Start,
+                    "gate operand has no resolved type");
+            return;
+        }
         if (type->kind != Kind::Qubit
             || operand->category != ast::Expr::ValueCategory::Reference) {
             diagnose(
@@ -311,22 +312,36 @@ void SemanticTypeChecker::checkScalarGateOperands(
                 "gate operand requires a quantum reference");
             return;
         }
-        if (!type->shape.empty()) {
+        if (type->width || type->element || type->shape.size() > 1
+            || (!type->shape.empty()
+                && (!type->shape[0] || !*type->shape[0]))) {
             diagnose(
                 operand->source.Start,
-                "gate broadcasting validation is not implemented yet");
+                "gate operand requires a scalar qubit or a statically sized "
+                "qubit register");
             return;
         }
-        auto identity = scalarQubit(*operand);
-        if (!identity) {
+        uint64_t count = type->shape.empty() ? 1 : *type->shape[0];
+        if (!operand->reference || operand->reference->segments.empty()
+            || operand->reference->extent != count
+            || count > uint64_t(INT64_MAX)) {
             diagnose(
                 operand->source.Start,
-                "scalar quantum reference identity is not supported yet");
+                "gate operand has no supported storage view");
             return;
+        }
+        if (!type->shape.empty()) {
+            if (extent && *extent != count) {
+                diagnose(
+                    operand->source.Start,
+                    "broadcast register operands must have equal lengths");
+                return;
+            }
+            extent = count;
         }
         auto relation = ReferenceRelation::Disjoint;
         for (auto previous : operands) {
-            auto compared = compareLocations(previous, *identity);
+            auto compared = compareBroadcastOverlap(*previous, *operand);
             if (compared == ReferenceRelation::Overlapping) {
                 relation = compared;
                 break;
@@ -341,16 +356,18 @@ void SemanticTypeChecker::checkScalarGateOperands(
                     : "gate operand overlap cannot be determined");
             return;
         }
-        operands.push_back(*identity);
+        operands.push_back(operand);
     }
+    call.broadcastExtent = extent;
 }
 
 void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Gate &call)
 {
+    call.broadcastExtent.reset();
     auto* signature = checkGateSignature(statement, call);
     if (!signature) return;
     if (!checkGateParameters(statement, call, *signature)) return;
-    checkScalarGateOperands(statement, call);
+    checkGateOperands(statement, call);
 }
 
 } // namespace quantum::frontend::detail

@@ -218,6 +218,8 @@ struct Stmt {
         std::vector<Expr*> parameters;
         std::vector<Expr*> operands;
         std::vector<Modifier> modifiers;
+        // Absent for scalar calls; a length-one register retains extent one.
+        std::optional<uint64_t> broadcastExtent;
     };
     struct Action {
         enum class Kind { Expression, Reset, Barrier };
