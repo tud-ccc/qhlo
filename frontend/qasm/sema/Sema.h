@@ -178,6 +178,8 @@ class SemanticTypeChecker {
 
     void visit(ast::Stmt &statement, ast::Stmt::Assignment &assignment);
 
+    void checkReset(ast::Stmt &statement, ast::Stmt::Action &action);
+
     void visit(ast::Stmt &statement, ast::Stmt::Action &action);
 
     std::optional<ScalarQubit> scalarQubit(ast::Expr &expression);

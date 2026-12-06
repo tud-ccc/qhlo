@@ -111,10 +111,45 @@ void SemanticTypeChecker::visit(
     convert(assignment.value, *target, Conversion::Assignment);
 }
 
+void SemanticTypeChecker::checkReset(
+    ast::Stmt &statement,
+    ast::Stmt::Action &action)
+{
+    if (action.operands.size() != 1 || !action.operands[0]) {
+        diagnose(statement.source.Start, "reset requires exactly one operand");
+        return;
+    }
+    auto*&operand = action.operands[0];
+    auto errorBefore = errorCount;
+    auto* type = typeExpression(operand);
+    if (!type) {
+        if (errorCount == errorBefore)
+            diagnose(
+                operand->source.Start,
+                "reset operand has no resolved type");
+        return;
+    }
+    if (type->kind != Kind::Qubit
+        || operand->category != ast::Expr::ValueCategory::Reference) {
+        diagnose(operand->source.Start, "reset requires a quantum reference");
+        return;
+    }
+    if (type->width || type->element || type->shape.size() > 1
+        || (!type->shape.empty() && !type->shape[0])) {
+        diagnose(
+            operand->source.Start,
+            "reset requires a scalar qubit or a statically sized qubit "
+            "register");
+    }
+}
+
 void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
 {
-    if (action.kind == ast::Stmt::Action::Kind::Reset
-        || action.kind == ast::Stmt::Action::Kind::Barrier) {
+    if (action.kind == ast::Stmt::Action::Kind::Reset) {
+        checkReset(statement, action);
+        return;
+    }
+    if (action.kind == ast::Stmt::Action::Kind::Barrier) {
         for (auto*&operand : action.operands)
             if (operand) typeExpression(operand);
         return;
