@@ -1469,58 +1469,48 @@ class SemanticTypeChecker {
         return gate.primitive || validateGateBody(gate.body, gate.symbol);
     }
 
-    void
-    visitDeclaration(ast::Stmt &statement, ast::Stmt::Declaration &declaration)
+    void typeVariableDeclaration(
+        ast::Stmt &statement,
+        ast::Stmt::Declaration &declaration)
     {
         auto* symbol = declaration.symbol;
-        if (!symbol) return;
-        symbol->type = nullptr;
-        if (declaration.kind == ast::SymbolKind::Gate
-            && !validateGate(statement, declaration))
-            return;
-        if (declaration.kind == ast::SymbolKind::Alias) {
+        symbol->type = resolveType(declaration.type, statement.source.Start);
+        if (!symbol->type) return;
+        typeSyntaxExpressions(declaration.type);
+        bool constant = declaration.kind == ast::SymbolKind::Constant
+                        || declaration.type.isConst;
+        if (constant && !declaration.initializer) {
             diagnose(
                 statement.source.Start,
-                "alias type inference is not implemented yet");
+                "constant declaration requires an initializer");
             return;
         }
-        bool callable = declaration.scope != nullptr;
-        if (!callable) {
-            symbol->type =
-                resolveType(declaration.type, statement.source.Start);
-            if (!symbol->type) return;
-            typeSyntaxExpressions(declaration.type);
-            bool constant = declaration.kind == ast::SymbolKind::Constant
-                            || declaration.type.isConst;
-            if (constant && !declaration.initializer) {
-                diagnose(
-                    statement.source.Start,
-                    "constant declaration requires an initializer");
-                return;
-            }
-            if (declaration.initializer) {
-                if (symbol->type->kind == Kind::Qubit) {
-                    diagnose(
-                        statement.source.Start,
-                        "quantum allocation cannot have an initializer");
-                    return;
-                }
-                if (!typeExpression(declaration.initializer, symbol->type))
-                    return;
-                if (constant && !declaration.initializer->isConstant) {
-                    diagnose(
-                        declaration.initializer->source.Start,
-                        "constant initializer depends on runtime values");
-                    return;
-                }
-                convert(
-                    declaration.initializer,
-                    *symbol->type,
-                    constant ? Conversion::ConstantInitializer
-                             : Conversion::Assignment);
-            }
+        if (!declaration.initializer) return;
+        if (symbol->type->kind == Kind::Qubit) {
+            diagnose(
+                statement.source.Start,
+                "quantum allocation cannot have an initializer");
             return;
         }
+        if (!typeExpression(declaration.initializer, symbol->type)) return;
+        if (constant && !declaration.initializer->isConstant) {
+            diagnose(
+                declaration.initializer->source.Start,
+                "constant initializer depends on runtime values");
+            return;
+        }
+        convert(
+            declaration.initializer,
+            *symbol->type,
+            constant ? Conversion::ConstantInitializer
+                     : Conversion::Assignment);
+    }
+
+    void typeCallableDeclaration(
+        ast::Stmt &statement,
+        ast::Stmt::Declaration &declaration)
+    {
+        auto* symbol = declaration.symbol;
         ast::Type type;
         type.kind = ast::Type::Kind::Callable;
         for (auto* parameter : declaration.parameters) {
@@ -1536,6 +1526,27 @@ class SemanticTypeChecker {
         if (!type.result) return;
         symbol->type = context.addType(std::move(type));
         visitStatement(declaration.body);
+    }
+
+    void
+    visitDeclaration(ast::Stmt &statement, ast::Stmt::Declaration &declaration)
+    {
+        auto* symbol = declaration.symbol;
+        if (!symbol) return;
+        symbol->type = nullptr;
+        if (declaration.kind == ast::SymbolKind::Gate
+            && !validateGate(statement, declaration))
+            return;
+        if (declaration.kind == ast::SymbolKind::Alias) {
+            diagnose(
+                statement.source.Start,
+                "alias type inference is not implemented yet");
+            return;
+        }
+        if (declaration.scope)
+            typeCallableDeclaration(statement, declaration);
+        else
+            typeVariableDeclaration(statement, declaration);
     }
 
     bool isWritable(const ast::Expr &expression) const
