@@ -2,6 +2,8 @@
 #ifndef QUANTUM_MLIR_FRONTEND_QASM_AST_AST_H
 #define QUANTUM_MLIR_FRONTEND_QASM_AST_AST_H
 
+#include "qasm/ast/Reference.h"
+
 #include <cassert>
 #include <cstdint>
 #include <llvm/ADT/StringMap.h>
@@ -172,6 +174,7 @@ struct Expr {
     llvm::SMRange source;
     Type* type = nullptr;
     Symbol* symbol = nullptr;
+    const ReferenceView* reference = nullptr;
     ValueCategory category = ValueCategory::Unresolved;
     bool isConstant = false;
 };
@@ -272,6 +275,9 @@ struct Symbol {
     Type* type = nullptr;
     bool isMutable = false;
     Direction direction = Direction::None;
+    const ReferenceView* reference = nullptr;
+    // Identifies the callable declaring a quantum parameter root.
+    Symbol* parameterOf = nullptr;
 };
 
 struct Scope {
@@ -377,6 +383,12 @@ public:
         return types.back().get();
     }
 
+    const ReferenceView* addReference(ReferenceView value)
+    {
+        references.push_back(std::make_unique<ReferenceView>(std::move(value)));
+        return references.back().get();
+    }
+
     Symbol* addSymbol(Symbol value)
     {
         symbols.push_back(std::make_unique<Symbol>(std::move(value)));
@@ -397,6 +409,7 @@ private:
     std::vector<std::unique_ptr<Stmt>> statements;
     std::vector<std::unique_ptr<Type>> types;
     std::vector<std::unique_ptr<TypeSyntax>> typeSyntaxes;
+    std::vector<std::unique_ptr<ReferenceView>> references;
     std::vector<std::unique_ptr<Symbol>> symbols;
     std::vector<std::unique_ptr<Scope>> scopes;
 };

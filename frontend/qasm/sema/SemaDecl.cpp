@@ -27,6 +27,10 @@ bool SemanticTypeChecker::validateGateBody(
             if (!validateGateBody(child, gate)) return false;
         return true;
     }
+    if (auto* declaration =
+            std::get_if<ast::Stmt::Declaration>(&statement->payload);
+        declaration && declaration->kind == ast::SymbolKind::Alias)
+        return true;
     if (auto* call = std::get_if<ast::Stmt::Gate>(&statement->payload)) {
         if (call->callee && call->callee->symbol == gate) {
             diagnose(
@@ -122,6 +126,46 @@ bool SemanticTypeChecker::validateGate(
     return gate.primitive || validateGateBody(gate.body, gate.symbol);
 }
 
+void SemanticTypeChecker::typeAliasDeclaration(
+    ast::Stmt &statement,
+    ast::Stmt::Declaration &declaration)
+{
+    if (unit->language != ast::Language::QASM3) {
+        diagnose(
+            statement.source.Start,
+            "alias declarations require OpenQASM 3");
+        return;
+    }
+    if (!declaration.initializer || declaration.body || declaration.scope
+        || !declaration.parameters.empty() || declaration.primitive
+        || declaration.type.kind != Kind::Void || declaration.type.width
+        || declaration.type.element || !declaration.type.dimensions.empty()
+        || declaration.type.isConst
+        || declaration.type.direction != ast::Direction::None) {
+        diagnose(statement.source.Start, "invalid alias declaration");
+        return;
+    }
+    auto before = errorCount;
+    auto* type = typeExpression(declaration.initializer);
+    if (!type) {
+        if (errorCount == before)
+            diagnose(
+                statement.source.Start,
+                "alias source has no resolved type");
+        return;
+    }
+    auto &source = *declaration.initializer;
+    if (type->kind != Kind::Qubit
+        || source.category != ast::Expr::ValueCategory::Reference
+        || !source.reference || !source.reference->extent) {
+        diagnose(source.source.Start, "alias requires a quantum reference");
+        return;
+    }
+    declaration.symbol->type = type;
+    declaration.symbol->reference = source.reference;
+    declaration.symbol->isMutable = false;
+}
+
 void SemanticTypeChecker::typeVariableDeclaration(
     ast::Stmt &statement,
     ast::Stmt::Declaration &declaration)
@@ -130,6 +174,17 @@ void SemanticTypeChecker::typeVariableDeclaration(
     symbol->type = resolveType(declaration.type, statement.source.Start);
     if (!symbol->type) return;
     typeSyntaxExpressions(declaration.type);
+    if (symbol->type->kind == Kind::Qubit) {
+        auto count =
+            symbol->type->shape.empty() ? uint64_t(1) : *symbol->type->shape[0];
+        symbol->parameterOf = declaration.type.direction == ast::Direction::None
+                                  ? nullptr
+                                  : callable;
+        symbol->reference = context.addReference(
+            ast::ReferenceView{
+                {{symbol, 0, 1, static_cast<int64_t>(count - 1)}},
+                count});
+    }
     bool constant = declaration.kind == ast::SymbolKind::Constant
                     || declaration.type.isConst;
     if (constant && !declaration.initializer) {
@@ -163,6 +218,7 @@ void SemanticTypeChecker::typeCallableDeclaration(
     ast::Stmt::Declaration &declaration)
 {
     auto* symbol = declaration.symbol;
+    llvm::SaveAndRestore guard(callable, symbol);
     ast::Type type;
     type.kind = ast::Type::Kind::Callable;
     for (auto* parameter : declaration.parameters) {
@@ -185,13 +241,13 @@ void SemanticTypeChecker::visitDeclaration(
     auto* symbol = declaration.symbol;
     if (!symbol) return;
     symbol->type = nullptr;
+    symbol->reference = nullptr;
+    symbol->parameterOf = nullptr;
     if (declaration.kind == ast::SymbolKind::Gate
         && !validateGate(statement, declaration))
         return;
     if (declaration.kind == ast::SymbolKind::Alias) {
-        diagnose(
-            statement.source.Start,
-            "alias type inference is not implemented yet");
+        typeAliasDeclaration(statement, declaration);
         return;
     }
     if (declaration.scope)

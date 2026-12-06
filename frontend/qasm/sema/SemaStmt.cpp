@@ -1,7 +1,5 @@
 #include "qasm/sema/Sema.h"
 
-#include <llvm/ADT/STLExtras.h>
-
 namespace quantum::frontend::detail {
 
 using Kind = ast::Type::Kind;
@@ -216,22 +214,10 @@ void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
 std::optional<SemanticTypeChecker::ScalarQubit>
 SemanticTypeChecker::scalarQubit(ast::Expr &expression)
 {
-    if (std::holds_alternative<ast::Expr::Name>(expression.payload)
-        && expression.symbol && expression.symbol->declaration)
-        return ScalarQubit{expression.symbol, std::nullopt};
-    auto* index = std::get_if<ast::Expr::Index>(&expression.payload);
-    if (!index || !index->base || index->selectors.size() != 1
-        || !index->selectors[0]
-        || !std::holds_alternative<ast::Expr::Name>(index->base->payload)
-        || !index->base->symbol || !index->base->symbol->declaration
-        || !index->base->type || index->base->type->shape.size() != 1
-        || !index->base->type->shape[0])
+    if (!expression.reference || !expression.type
+        || !expression.type->shape.empty())
         return std::nullopt;
-    auto offset = constantIndex(*index->selectors[0]);
-    if (!offset) return std::nullopt;
-    if (*offset < 0)
-        *offset += static_cast<int64_t>(*index->base->type->shape[0]);
-    return ScalarQubit{index->base->symbol, *offset};
+    return resolveElement(*expression.reference, 0);
 }
 
 ast::Type* SemanticTypeChecker::checkGateSignature(
@@ -338,10 +324,21 @@ void SemanticTypeChecker::checkScalarGateOperands(
                 "scalar quantum reference identity is not supported yet");
             return;
         }
-        if (llvm::is_contained(operands, *identity)) {
+        auto relation = ReferenceRelation::Disjoint;
+        for (auto previous : operands) {
+            auto compared = compareLocations(previous, *identity);
+            if (compared == ReferenceRelation::Overlapping) {
+                relation = compared;
+                break;
+            }
+            if (compared == ReferenceRelation::Unknown) relation = compared;
+        }
+        if (relation != ReferenceRelation::Disjoint) {
             diagnose(
                 operand->source.Start,
-                "gate operands must refer to distinct qubits");
+                relation == ReferenceRelation::Overlapping
+                    ? "gate operands must refer to distinct qubits"
+                    : "gate operand overlap cannot be determined");
             return;
         }
         operands.push_back(*identity);

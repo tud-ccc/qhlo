@@ -457,8 +457,10 @@ std::optional<int64_t> SemanticTypeChecker::constantIndex(ast::Expr &expression)
     return value->getSExtValue();
 }
 
-std::optional<uint64_t>
-SemanticTypeChecker::selectionSize(ast::Expr &selector, uint64_t extent)
+std::optional<uint64_t> SemanticTypeChecker::selectionSize(
+    ast::Expr &selector,
+    uint64_t extent,
+    std::vector<IndexSelection>* selections)
 {
     auto normalizeIndex = [&](int64_t index) -> std::optional<uint64_t> {
         if (index < 0) index += static_cast<int64_t>(extent);
@@ -505,7 +507,11 @@ SemanticTypeChecker::selectionSize(ast::Expr &selector, uint64_t extent)
         uint64_t distance = step > 0 ? *stop - *start : *start - *stop;
         uint64_t magnitude =
             step > 0 ? uint64_t(step) : uint64_t(0) - uint64_t(step);
-        return distance / magnitude + 1;
+        uint64_t count = distance / magnitude + 1;
+        if (selections)
+            selections->push_back(
+                {static_cast<int64_t>(*start), count == 1 ? 1 : step, count});
+        return count;
     }
     if (auto* set = std::get_if<ast::Expr::Aggregate>(&selector.payload)) {
         if (set->kind != ast::Expr::Aggregate::Kind::Set
@@ -513,13 +519,22 @@ SemanticTypeChecker::selectionSize(ast::Expr &selector, uint64_t extent)
             return {};
         for (auto* element : set->elements) {
             auto index = constantIndex(*element);
-            if (!index || !normalizeIndex(*index)) return {};
+            if (!index) return {};
+            auto normalized = normalizeIndex(*index);
+            if (!normalized) return {};
+            if (selections)
+                selections->push_back(
+                    {static_cast<int64_t>(*normalized), 1, 1});
         }
         return set->elements.size();
     }
     if (selector.isConstant) {
         auto index = constantIndex(selector);
-        if (!index || !normalizeIndex(*index)) return {};
+        if (!index) return {};
+        auto normalized = normalizeIndex(*index);
+        if (!normalized) return {};
+        if (selections)
+            selections->push_back({static_cast<int64_t>(*normalized), 1, 1});
     }
     return 1;
 }
@@ -548,6 +563,7 @@ SemanticTypeChecker::typeIndex(ast::Expr &expression, ast::Expr::Index &index)
         return nullptr;
     }
     std::vector<std::optional<uint64_t>> resultShape;
+    std::vector<IndexSelection> selections;
     expression.isConstant = index.base->isConstant;
     for (size_t i = 0; i < index.selectors.size(); ++i) {
         auto*&selector = index.selectors[i];
@@ -573,8 +589,12 @@ SemanticTypeChecker::typeIndex(ast::Expr &expression, ast::Expr::Index &index)
             return nullptr;
         }
         auto errorBefore = errorCount;
-        auto size = dimensions[i] ? selectionSize(*selector, *dimensions[i])
-                                  : std::nullopt;
+        auto size = dimensions[i]
+                        ? selectionSize(
+                              *selector,
+                              *dimensions[i],
+                              base->kind == Kind::Qubit ? &selections : nullptr)
+                        : std::nullopt;
         if (errorCount != errorBefore) return nullptr;
         if (range || gather)
             resultShape.push_back(size);
@@ -587,6 +607,30 @@ SemanticTypeChecker::typeIndex(ast::Expr &expression, ast::Expr::Index &index)
         dimensions.begin() + index.selectors.size(),
         dimensions.end());
     expression.category = index.base->category;
+    if (base->kind == Kind::Qubit) {
+        if (!index.base->reference
+            || index.base->category != ast::Expr::ValueCategory::Reference) {
+            diagnose(
+                expression.source.Start,
+                "quantum selection requires a storage reference");
+            return nullptr;
+        }
+        ast::ReferenceView view;
+        for (auto selection : selections) {
+            auto selected = selectReference(
+                *index.base->reference,
+                selection.start,
+                selection.stride,
+                selection.count);
+            if (!selected || !appendReference(view, *selected)) {
+                diagnose(
+                    expression.source.Start,
+                    "quantum selection exceeds the supported range");
+                return nullptr;
+            }
+        }
+        if (!recordReference(expression, std::move(view))) return nullptr;
+    }
     if (array && resultShape.empty()) return base->element;
     if (array)
         return context.addType(
@@ -632,6 +676,30 @@ ast::Type* SemanticTypeChecker::typeArrayInitializer(
     return expected;
 }
 
+bool SemanticTypeChecker::recordReference(
+    ast::Expr &expression,
+    ast::ReferenceView view)
+{
+    if (!view.extent) {
+        diagnose(
+            expression.source.Start,
+            "quantum reference selection cannot be empty");
+        return false;
+    }
+    auto overlap = internalOverlap(view);
+    if (overlap != ReferenceRelation::Disjoint) {
+        diagnose(
+            expression.source.Start,
+            overlap == ReferenceRelation::Overlapping
+                ? "quantum reference selection contains duplicate storage "
+                  "locations"
+                : "quantum reference overlap cannot be determined");
+        return false;
+    }
+    expression.reference = context.addReference(std::move(view));
+    return true;
+}
+
 ast::Type* SemanticTypeChecker::typeConcatenation(
     ast::Expr &expression,
     ast::Expr::Aggregate &aggregate)
@@ -671,6 +739,25 @@ ast::Type* SemanticTypeChecker::typeConcatenation(
             extent += *count;
         mutableStorage &=
             child->category == ast::Expr::ValueCategory::MutableStorage;
+    }
+    if (result.kind == Kind::Qubit) {
+        ast::ReferenceView view;
+        for (auto* child : aggregate.elements) {
+            if (child->category != ast::Expr::ValueCategory::Reference
+                || !child->reference) {
+                diagnose(
+                    child->source.Start,
+                    "quantum concatenation requires storage references");
+                return nullptr;
+            }
+            if (!appendReference(view, *child->reference)) {
+                diagnose(
+                    child->source.Start,
+                    "concatenated extent exceeds the supported size range");
+                return nullptr;
+            }
+        }
+        if (!recordReference(expression, std::move(view))) return nullptr;
     }
     result.shape[0] = known ? std::optional<uint64_t>(extent) : std::nullopt;
     if (result.kind != Kind::Array)
@@ -813,6 +900,15 @@ ast::Type* SemanticTypeChecker::visit(
     if (!symbol->type) {
         diagnose(expression.source.Start, "identifier has no resolved type");
         return nullptr;
+    }
+    if (symbol->type->kind == Kind::Qubit) {
+        if (!symbol->reference) {
+            diagnose(
+                expression.source.Start,
+                "quantum reference has no storage identity");
+            return nullptr;
+        }
+        expression.reference = symbol->reference;
     }
     expression.isConstant = symbol->kind == ast::SymbolKind::Constant;
     if (auto* declaration = symbol->declaration

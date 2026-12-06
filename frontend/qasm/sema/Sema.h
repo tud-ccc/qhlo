@@ -4,6 +4,7 @@
 
 #include "qasm/ast/ASTWalk.h"
 #include "qasm/sema/ConstantEvaluator.h"
+#include "qasm/sema/ReferenceAnalysis.h"
 
 namespace quantum::frontend::detail {
 
@@ -15,6 +16,7 @@ bool sameType(const ast::Type &lhs, const ast::Type &rhs);
 class SemanticTypeChecker {
     ast::ASTContext &context;
     ast::CompilationUnit* unit = nullptr;
+    ast::Symbol* callable = nullptr;
     bool hadError = false;
     bool sizeExpression = false;
     unsigned errorCount = 0;
@@ -28,10 +30,8 @@ class SemanticTypeChecker {
         ConstantInitializer
     };
 
-    /// Equal symbol/index pairs identify the same qubit. The index is absent
-    /// for scalars and normalized to a nonnegative offset for register
-    /// elements.
-    using ScalarQubit = std::pair<ast::Symbol*, std::optional<int64_t>>;
+    /// A scalar qubit is identified by its storage root and normalized offset.
+    using ScalarQubit = ast::ReferenceLocation;
 
     void diagnose(llvm::SMLoc location, const llvm::Twine &message);
 
@@ -105,7 +105,10 @@ class SemanticTypeChecker {
 
     std::optional<int64_t> constantIndex(ast::Expr &expression);
 
-    std::optional<uint64_t> selectionSize(ast::Expr &selector, uint64_t extent);
+    std::optional<uint64_t> selectionSize(
+        ast::Expr &selector,
+        uint64_t extent,
+        std::vector<IndexSelection>* selections = nullptr);
 
     ast::Type* typeIndex(ast::Expr &expression, ast::Expr::Index &index);
 
@@ -158,6 +161,12 @@ class SemanticTypeChecker {
     bool validateGateBody(ast::Stmt* statement, ast::Symbol* gate);
 
     bool validateGate(ast::Stmt &statement, ast::Stmt::Declaration &gate);
+
+    bool recordReference(ast::Expr &expression, ast::ReferenceView view);
+
+    void typeAliasDeclaration(
+        ast::Stmt &statement,
+        ast::Stmt::Declaration &declaration);
 
     void typeVariableDeclaration(
         ast::Stmt &statement,

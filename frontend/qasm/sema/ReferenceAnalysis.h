@@ -1,0 +1,37 @@
+/// Composition and identity queries for checked, static quantum references.
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_REFERENCEANALYSIS_H
+#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_REFERENCEANALYSIS_H
+
+#include "qasm/ast/Reference.h"
+
+#include <optional>
+
+namespace quantum::frontend {
+struct IndexSelection {
+    int64_t start;
+    int64_t stride;
+    uint64_t count;
+};
+
+enum class ReferenceRelation { Disjoint, Overlapping, Unknown };
+
+std::optional<ast::ReferenceLocation>
+resolveElement(const ast::ReferenceView &view, uint64_t position);
+
+/// Select logical positions without enumerating the referenced qubits.
+std::optional<ast::ReferenceView> selectReference(
+    const ast::ReferenceView &view,
+    int64_t start,
+    int64_t stride,
+    uint64_t count);
+
+bool appendReference(
+    ast::ReferenceView &target,
+    const ast::ReferenceView &source);
+ReferenceRelation
+compareLocations(ast::ReferenceLocation lhs, ast::ReferenceLocation rhs);
+ReferenceRelation
+compareOverlap(const ast::ReferenceView &lhs, const ast::ReferenceView &rhs);
+ReferenceRelation internalOverlap(const ast::ReferenceView &view);
+} // namespace quantum::frontend
+#endif

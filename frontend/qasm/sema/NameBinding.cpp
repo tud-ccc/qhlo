@@ -172,6 +172,7 @@ class SymbolTableBuilder {
     void visitExpression(ast::Expr &expression)
     {
         expression.type = nullptr;
+        expression.reference = nullptr;
         expression.category = ast::Expr::ValueCategory::Unresolved;
         expression.isConstant = false;
         std::visit(
