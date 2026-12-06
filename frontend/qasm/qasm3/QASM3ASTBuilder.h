@@ -33,6 +33,8 @@ public:
 
     std::any visitScope(qasm3Parser::ScopeContext* ctx) override;
 
+    std::any visitForStatement(qasm3Parser::ForStatementContext* ctx) override;
+
     std::any visitIfStatement(qasm3Parser::IfStatementContext* ctx) override;
 
     std::any

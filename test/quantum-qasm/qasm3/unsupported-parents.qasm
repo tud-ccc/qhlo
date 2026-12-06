@@ -28,8 +28,8 @@ return 1;
 // -----
 
 OPENQASM 3.0;
-for int i in [0:2] {reset $0;}
-// CHECK: error: OpenQASM 3 construct 'for' is not supported
+switch(1) {case 1 {reset $0;}}
+// CHECK: error: OpenQASM 3 construct 'switch' is not supported
 
 // -----
 

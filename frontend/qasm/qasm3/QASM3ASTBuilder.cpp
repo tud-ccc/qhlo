@@ -269,6 +269,47 @@ std::any QASM3ASTBuilder::visitScope(qasm3Parser::ScopeContext* ctx)
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
+std::any
+QASM3ASTBuilder::visitForStatement(qasm3Parser::ForStatementContext* ctx)
+{
+    auto type = buildScalarType(ctx->scalarType());
+    if (!type) return {};
+    ast::Expr* iterable = nullptr;
+    if (auto* set = ctx->setExpression())
+        iterable = visitExpression(set);
+    else if (auto* range = ctx->rangeExpression())
+        iterable = visitExpression(range);
+    else
+        iterable = visitExpression(ctx->expression());
+    if (!iterable) return {};
+    auto* body = buildStatement(ctx->body);
+    if (!body) return {};
+    auto variableRange =
+        getSourceRange(context.sources, unit.sourceBuffer, ctx->scalarType());
+    variableRange.End = getSourceRange(
+                            context.sources,
+                            unit.sourceBuffer,
+                            ctx->Identifier()->getSymbol())
+                            .End;
+    auto* variable = context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Declaration{
+                                   .kind = ast::SymbolKind::Variable,
+                                   .name = ctx->Identifier()->getText(),
+                                   .type = std::move(*type)},
+            variableRange
+    });
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Control{
+                               .kind = ast::Stmt::Control::Kind::For,
+                               .variable = variable,
+                               .iterable = iterable,
+                               .body = body},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
+}
+
 std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext* ctx)
 {
     auto* condition = visitExpression(ctx->expression());
