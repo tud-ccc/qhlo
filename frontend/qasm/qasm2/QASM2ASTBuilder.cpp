@@ -302,12 +302,33 @@ std::any QASM2ASTBuilder::visitMeasureArrowAssignmentStatement(
 }
 
 std::any
-QASM2ASTBuilder::visitResetStatement(qasm2Parser::ResetStatementContext*)
-{ return unimplemented("visitResetStatement"); }
+QASM2ASTBuilder::visitResetStatement(qasm2Parser::ResetStatementContext* ctx)
+{
+    auto* operand = visitExpression(ctx->gateOperand());
+    if (!operand) return {};
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Action{ast::Stmt::Action::Kind::Reset, {operand}},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
+}
 
-std::any
-QASM2ASTBuilder::visitBarrierStatement(qasm2Parser::BarrierStatementContext*)
-{ return unimplemented("visitBarrierStatement"); }
+std::any QASM2ASTBuilder::visitBarrierStatement(
+    qasm2Parser::BarrierStatementContext* ctx)
+{
+    ast::Stmt::Action barrier{ast::Stmt::Action::Kind::Barrier, {}};
+    if (auto* operands = ctx->gateOperandList()) {
+        for (auto* operand : operands->gateOperand()) {
+            auto* value = visitExpression(operand);
+            if (!value) return {};
+            barrier.operands.push_back(value);
+        }
+    }
+    return context.addStmt(
+        ast::Stmt{
+            std::move(barrier),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any
 QASM2ASTBuilder::visitGateStatement(qasm2Parser::GateStatementContext* ctx)

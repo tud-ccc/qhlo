@@ -374,7 +374,15 @@ std::any QASM3ASTBuilder::visitLiteralExpression(
         hadError = true;
         return {};
     }
-    if (ctx->Identifier() || ctx->HardwareQubit())
+    if (ctx->HardwareQubit()) {
+        context.sources.PrintMessage(
+            range.Start,
+            llvm::SourceMgr::DK_Error,
+            "hardware qubit operands are not supported");
+        hadError = true;
+        return {};
+    }
+    if (ctx->Identifier())
         return context.addExpr(
             ast::Expr{ast::Expr::Name{std::move(spelling)}, range});
 
@@ -427,8 +435,16 @@ std::any QASM3ASTBuilder::visitConstDeclarationStatement(
 { return unimplemented("visitConstDeclarationStatement"); }
 
 std::any
-QASM3ASTBuilder::visitResetStatement(qasm3Parser::ResetStatementContext*)
-{ return unimplemented("visitResetStatement"); }
+QASM3ASTBuilder::visitResetStatement(qasm3Parser::ResetStatementContext* ctx)
+{
+    auto* operand = visitExpression(ctx->gateOperand());
+    if (!operand) return {};
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Action{ast::Stmt::Action::Kind::Reset, {operand}},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
+}
 
 std::any
 QASM3ASTBuilder::visitGateStatement(qasm3Parser::GateStatementContext* ctx)
@@ -518,9 +534,22 @@ std::any QASM3ASTBuilder::visitGateCallStatement(
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
-std::any
-QASM3ASTBuilder::visitBarrierStatement(qasm3Parser::BarrierStatementContext*)
-{ return unimplemented("visitBarrierStatement"); }
+std::any QASM3ASTBuilder::visitBarrierStatement(
+    qasm3Parser::BarrierStatementContext* ctx)
+{
+    ast::Stmt::Action barrier{ast::Stmt::Action::Kind::Barrier, {}};
+    if (auto* operands = ctx->gateOperandList()) {
+        for (auto* operand : operands->gateOperand()) {
+            auto* value = visitExpression(operand);
+            if (!value) return {};
+            barrier.operands.push_back(value);
+        }
+    }
+    return context.addStmt(
+        ast::Stmt{
+            std::move(barrier),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM3ASTBuilder::visitParenthesisExpression(
     qasm3Parser::ParenthesisExpressionContext* ctx)
@@ -751,10 +780,12 @@ std::any QASM3ASTBuilder::visitIndexedIdentifier(
 std::any QASM3ASTBuilder::visitGateOperand(qasm3Parser::GateOperandContext* ctx)
 {
     if (auto* identifier = ctx->indexedIdentifier()) return visit(identifier);
-    return context.addExpr(
-        ast::Expr{
-            ast::Expr::Name{ctx->HardwareQubit()->getText()},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+    context.sources.PrintMessage(
+        getSourceRange(context.sources, unit.sourceBuffer, ctx).Start,
+        llvm::SourceMgr::DK_Error,
+        "hardware qubit operands are not supported");
+    hadError = true;
+    return {};
 }
 
 std::any QASM3ASTBuilder::visitMeasureExpression(
