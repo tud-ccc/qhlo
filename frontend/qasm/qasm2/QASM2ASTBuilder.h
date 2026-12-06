@@ -28,6 +28,8 @@ public:
 
     std::any visitProgram(qasm2Parser::ProgramContext* ctx) override;
 
+    std::any visitScope(qasm2Parser::ScopeContext* ctx) override;
+
     std::any
     visitIncludeStatement(qasm2Parser::IncludeStatementContext* ctx) override;
 
@@ -79,6 +81,7 @@ public:
 
 private:
     std::any unimplemented(llvm::StringRef method);
+    ast::Stmt* buildStatement(antlr4::ParserRuleContext* statement);
     ast::Expr* visitExpression(antlr4::ParserRuleContext* expression);
 
     ast::Expr* buildUnary(

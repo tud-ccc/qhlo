@@ -64,6 +64,18 @@ std::any QASM3ASTBuilder::unimplemented(llvm::StringRef method)
     return {};
 }
 
+ast::Stmt* QASM3ASTBuilder::buildStatement(antlr4::ParserRuleContext* statement)
+{
+    auto result = visit(statement);
+    if (hadError) return nullptr;
+    auto* value = std::any_cast<ast::Stmt*>(&result);
+    if (!value || !*value) {
+        unimplemented("statement");
+        return nullptr;
+    }
+    return *value;
+}
+
 ast::Expr*
 QASM3ASTBuilder::visitExpression(antlr4::ParserRuleContext* expression)
 {
@@ -207,15 +219,26 @@ std::any QASM3ASTBuilder::visitProgram(qasm3Parser::ProgramContext* ctx)
     }
 
     for (auto* statement : ctx->statementOrScope()) {
-        auto result = visit(statement);
-        if (hadError) return {};
-        unit.statements.push_back(std::any_cast<ast::Stmt*>(result));
+        auto* value = buildStatement(statement);
+        if (!value) return {};
+        unit.statements.push_back(value);
     }
     return &unit;
 }
 
-std::any QASM3ASTBuilder::visitScope(qasm3Parser::ScopeContext*)
-{ return unimplemented("visitScope"); }
+std::any QASM3ASTBuilder::visitScope(qasm3Parser::ScopeContext* ctx)
+{
+    ast::Stmt::Block block;
+    for (auto* statement : ctx->statementOrScope()) {
+        auto* value = buildStatement(statement);
+        if (!value) return {};
+        block.statements.push_back(value);
+    }
+    return context.addStmt(
+        ast::Stmt{
+            std::move(block),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext*)
 { return unimplemented("visitIfStatement"); }
@@ -387,8 +410,42 @@ std::any
 QASM3ASTBuilder::visitResetStatement(qasm3Parser::ResetStatementContext*)
 { return unimplemented("visitResetStatement"); }
 
-std::any QASM3ASTBuilder::visitGateStatement(qasm3Parser::GateStatementContext*)
-{ return unimplemented("visitGateStatement"); }
+std::any
+QASM3ASTBuilder::visitGateStatement(qasm3Parser::GateStatementContext* ctx)
+{
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Gate,
+        .name = ctx->Identifier()->getText(),
+        .type = {}};
+    auto addParameters = [&](qasm3Parser::IdentifierListContext* identifiers,
+                             ast::Type::Kind kind,
+                             ast::Direction direction) {
+        if (!identifiers) return;
+        for (auto* identifier : identifiers->Identifier()) {
+            ast::Stmt::Declaration parameter{
+                .kind = ast::SymbolKind::Variable,
+                .name = identifier->getText(),
+                .type = {.kind = kind, .direction = direction}
+            };
+            declaration.parameters.push_back(context.addStmt(
+                ast::Stmt{
+                    std::move(parameter),
+                    getSourceRange(
+                        context.sources,
+                        unit.sourceBuffer,
+                        identifier->getSymbol())}));
+        }
+    };
+    // Gate angles use the frontend's floating-point representation in radians.
+    addParameters(ctx->params, ast::Type::Kind::Float, ast::Direction::Input);
+    addParameters(ctx->qubits, ast::Type::Kind::Qubit, ast::Direction::InOut);
+    declaration.body = buildStatement(ctx->scope());
+    if (!declaration.body) return {};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any
 QASM3ASTBuilder::visitGateCallStatement(qasm3Parser::GateCallStatementContext*)

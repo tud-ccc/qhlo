@@ -36,6 +36,18 @@ std::any QASM2ASTBuilder::unimplemented(llvm::StringRef method)
     return {};
 }
 
+ast::Stmt* QASM2ASTBuilder::buildStatement(antlr4::ParserRuleContext* statement)
+{
+    auto result = visit(statement);
+    if (hadError) return nullptr;
+    auto* value = std::any_cast<ast::Stmt*>(&result);
+    if (!value || !*value) {
+        unimplemented("statement");
+        return nullptr;
+    }
+    return *value;
+}
+
 ast::Expr*
 QASM2ASTBuilder::visitExpression(antlr4::ParserRuleContext* expression)
 {
@@ -99,11 +111,25 @@ std::any QASM2ASTBuilder::visitProgram(qasm2Parser::ProgramContext* ctx)
     if (hadError) return {};
 
     for (auto* statement : ctx->statement()) {
-        auto result = visit(statement);
-        if (hadError) return {};
-        unit.statements.push_back(std::any_cast<ast::Stmt*>(result));
+        auto* value = buildStatement(statement);
+        if (!value) return {};
+        unit.statements.push_back(value);
     }
     return &unit;
+}
+
+std::any QASM2ASTBuilder::visitScope(qasm2Parser::ScopeContext* ctx)
+{
+    ast::Stmt::Block block;
+    for (auto* statement : ctx->gateOperation()) {
+        auto* value = buildStatement(statement);
+        if (!value) return {};
+        block.statements.push_back(value);
+    }
+    return context.addStmt(
+        ast::Stmt{
+            std::move(block),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any QASM2ASTBuilder::visitIncludeStatement(
@@ -154,12 +180,12 @@ std::any QASM2ASTBuilder::visitIncludeStatement(
     llvm::scope_exit leaveSource([&] { includeResolver.leaveSource(); });
     QASM2ASTBuilder builder(context, *child, includeResolver);
     for (auto* statement : tree->statement()) {
-        auto result = builder.visit(statement);
-        if (builder.failed()) {
+        auto* value = builder.buildStatement(statement);
+        if (!value) {
             hadError = true;
             return {};
         }
-        child->statements.push_back(std::any_cast<ast::Stmt*>(result));
+        child->statements.push_back(value);
     }
     return context.addStmt(
         ast::Stmt{
@@ -239,12 +265,53 @@ std::any
 QASM2ASTBuilder::visitBarrierStatement(qasm2Parser::BarrierStatementContext*)
 { return unimplemented("visitBarrierStatement"); }
 
-std::any QASM2ASTBuilder::visitGateStatement(qasm2Parser::GateStatementContext*)
-{ return unimplemented("visitGateStatement"); }
+std::any
+QASM2ASTBuilder::visitGateStatement(qasm2Parser::GateStatementContext* ctx)
+{
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Gate,
+        .name = ctx->Identifier()->getText(),
+        .type = {}};
+    auto addParameters = [&](qasm2Parser::IdentifierListContext* identifiers,
+                             ast::Type::Kind kind,
+                             ast::Direction direction) {
+        if (!identifiers) return;
+        for (auto* identifier : identifiers->Identifier()) {
+            ast::Stmt::Declaration parameter{
+                .kind = ast::SymbolKind::Variable,
+                .name = identifier->getText(),
+                .type = {.kind = kind, .direction = direction}
+            };
+            declaration.parameters.push_back(context.addStmt(
+                ast::Stmt{
+                    std::move(parameter),
+                    getSourceRange(
+                        context.sources,
+                        unit.sourceBuffer,
+                        identifier->getSymbol())}));
+        }
+    };
+    // Gate angles use the frontend's floating-point representation in radians.
+    addParameters(ctx->params, ast::Type::Kind::Float, ast::Direction::Input);
+    addParameters(ctx->qubits, ast::Type::Kind::Qubit, ast::Direction::InOut);
+    declaration.body = buildStatement(ctx->scope());
+    if (!declaration.body) return {};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM2ASTBuilder::visitOpaqueDeclarationStatement(
-    qasm2Parser::OpaqueDeclarationStatementContext*)
-{ return unimplemented("visitOpaqueDeclarationStatement"); }
+    qasm2Parser::OpaqueDeclarationStatementContext* ctx)
+{
+    context.sources.PrintMessage(
+        getSourceRange(context.sources, unit.sourceBuffer, ctx).Start,
+        llvm::SourceMgr::DK_Error,
+        "opaque gate declarations are unsupported");
+    hadError = true;
+    return {};
+}
 
 std::any QASM2ASTBuilder::visitIfStatement(qasm2Parser::IfStatementContext*)
 { return unimplemented("visitIfStatement"); }

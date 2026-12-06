@@ -128,6 +128,7 @@ public:
 
 private:
     std::any unimplemented(llvm::StringRef method);
+    ast::Stmt* buildStatement(antlr4::ParserRuleContext* statement);
     ast::Expr* visitExpression(antlr4::ParserRuleContext* expression);
 
     ast::Expr* buildUnary(
