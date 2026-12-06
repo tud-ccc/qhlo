@@ -513,17 +513,11 @@ std::any QASM3ASTBuilder::visitMeasureArrowAssignmentStatement(
     if (auto* destination = ctx->indexedIdentifier()) {
         auto* target = visitExpression(destination);
         if (!target) return {};
-        return context.addStmt(
-            ast::Stmt{
-                ast::Stmt::Assignment{.target = target, .value = value},
-                range
-        });
+        ast::Stmt::Assignment assignment{.target = target, .value = value};
+        return context.addStmt(ast::Stmt{std::move(assignment), range});
     }
-    return context.addStmt(
-        ast::Stmt{
-            ast::Stmt::Action{ast::Stmt::Action::Kind::Expression, {value}},
-            range
-    });
+    ast::Stmt::Action action{ast::Stmt::Action::Kind::Expression, {value}};
+    return context.addStmt(ast::Stmt{std::move(action), range});
 }
 
 std::any QASM3ASTBuilder::visitAssignmentStatement(
@@ -589,11 +583,11 @@ QASM3ASTBuilder::visitResetStatement(qasm3Parser::ResetStatementContext* ctx)
 {
     auto* operand = visitExpression(ctx->gateOperand());
     if (!operand) return {};
+    ast::Stmt::Action reset{ast::Stmt::Action::Kind::Reset, {operand}};
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Action{ast::Stmt::Action::Kind::Reset, {operand}},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)
-    });
+            std::move(reset),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any
@@ -613,13 +607,13 @@ QASM3ASTBuilder::visitGateStatement(qasm3Parser::GateStatementContext* ctx)
                 .name = identifier->getText(),
                 .type = {.kind = kind, .direction = direction}
             };
-            declaration.parameters.push_back(context.addStmt(
-                ast::Stmt{
-                    std::move(parameter),
-                    getSourceRange(
-                        context.sources,
-                        unit.sourceBuffer,
-                        identifier->getSymbol())}));
+            auto range = getSourceRange(
+                context.sources,
+                unit.sourceBuffer,
+                identifier->getSymbol());
+            auto* statement =
+                context.addStmt(ast::Stmt{std::move(parameter), range});
+            declaration.parameters.push_back(statement);
         }
     };
     // Gate angles use the frontend's floating-point representation in radians.

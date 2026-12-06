@@ -224,20 +224,13 @@ std::any QASM2ASTBuilder::visitOldStyleDeclarationStatement(
     ast::TypeSyntax type;
     type.kind = ctx->QREG() ? ast::Type::Kind::Qubit : ast::Type::Kind::Bit;
     auto* literal = ctx->designator()->DecimalIntegerLiteral()->getSymbol();
-    auto location = getSourceLocation(
-        context.sources,
-        unit.sourceBuffer,
-        literal->getLine(),
-        literal->getCharPositionInLine());
-    auto end = llvm::SMLoc::getFromPointer(
-        location.getPointer() + literal->getText().size());
+    ast::Expr::Literal value{
+        ast::Expr::LiteralKind::Integer,
+        literal->getText()};
     auto* size = context.addExpr(
         ast::Expr{
-            ast::Expr::Literal{
-                               ast::Expr::LiteralKind::Integer,
-                               literal->getText()                  },
-            llvm::SMRange{                       location, end}
-    });
+            std::move(value),
+            getSourceRange(context.sources, unit.sourceBuffer, literal)});
     type.dimensions.push_back(size);
     ast::Stmt::Declaration declaration{
         .kind = ast::SymbolKind::Variable,
@@ -252,9 +245,10 @@ std::any QASM2ASTBuilder::visitOldStyleDeclarationStatement(
 std::any QASM2ASTBuilder::visitGateCallStatement(
     qasm2Parser::GateCallStatementContext* ctx)
 {
-    auto* name = (ctx->Identifier() ? ctx->Identifier()
-                                    : (ctx->U() ? ctx->U() : ctx->CX()))
-                     ->getSymbol();
+    auto* calleeToken = ctx->Identifier();
+    if (!calleeToken) calleeToken = ctx->U();
+    if (!calleeToken) calleeToken = ctx->CX();
+    auto* name = calleeToken->getSymbol();
     ast::Stmt::Gate call;
     call.callee = context.addExpr(
         ast::Expr{
@@ -294,11 +288,8 @@ std::any QASM2ASTBuilder::visitMeasureArrowAssignmentStatement(
             ast::Expr::Measure{operand},
             llvm::SMRange{range.Start, operand->source.End}
     });
-    return context.addStmt(
-        ast::Stmt{
-            ast::Stmt::Assignment{.target = target, .value = measurement},
-            range
-    });
+    ast::Stmt::Assignment assignment{.target = target, .value = measurement};
+    return context.addStmt(ast::Stmt{std::move(assignment), range});
 }
 
 std::any
@@ -306,11 +297,11 @@ QASM2ASTBuilder::visitResetStatement(qasm2Parser::ResetStatementContext* ctx)
 {
     auto* operand = visitExpression(ctx->gateOperand());
     if (!operand) return {};
+    ast::Stmt::Action reset{ast::Stmt::Action::Kind::Reset, {operand}};
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Action{ast::Stmt::Action::Kind::Reset, {operand}},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)
-    });
+            std::move(reset),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any QASM2ASTBuilder::visitBarrierStatement(
@@ -347,13 +338,13 @@ QASM2ASTBuilder::visitGateStatement(qasm2Parser::GateStatementContext* ctx)
                 .name = identifier->getText(),
                 .type = {.kind = kind, .direction = direction}
             };
-            declaration.parameters.push_back(context.addStmt(
-                ast::Stmt{
-                    std::move(parameter),
-                    getSourceRange(
-                        context.sources,
-                        unit.sourceBuffer,
-                        identifier->getSymbol())}));
+            auto range = getSourceRange(
+                context.sources,
+                unit.sourceBuffer,
+                identifier->getSymbol());
+            auto* statement =
+                context.addStmt(ast::Stmt{std::move(parameter), range});
+            declaration.parameters.push_back(statement);
         }
     };
     // Gate angles use the frontend's floating-point representation in radians.
@@ -386,13 +377,13 @@ std::any QASM2ASTBuilder::visitIfStatement(qasm2Parser::IfStatementContext* ctx)
             ast::Expr::Name{name->getText()},
             getSourceRange(context.sources, unit.sourceBuffer, name)});
     auto* literal = ctx->DecimalIntegerLiteral()->getSymbol();
+    ast::Expr::Literal value{
+        ast::Expr::LiteralKind::Integer,
+        literal->getText()};
     auto* rhs = context.addExpr(
         ast::Expr{
-            ast::Expr::Literal{
-                               ast::Expr::LiteralKind::Integer,
-                               literal->getText()},
-            getSourceRange(context.sources, unit.sourceBuffer, literal)
-    });
+            std::move(value),
+            getSourceRange(context.sources, unit.sourceBuffer, literal)});
     auto* condition = context.addExpr(
         ast::Expr{
             ast::Expr::Binary{ast::Expr::Operator::Equal, lhs, rhs},
@@ -499,13 +490,13 @@ std::any QASM2ASTBuilder::visitIndexedIdentifier(
             getSourceRange(context.sources, unit.sourceBuffer, identifier)});
     if (auto* designator = ctx->designator()) {
         auto* literal = designator->DecimalIntegerLiteral()->getSymbol();
+        ast::Expr::Literal value{
+            ast::Expr::LiteralKind::Integer,
+            literal->getText()};
         auto* selector = context.addExpr(
             ast::Expr{
-                ast::Expr::Literal{
-                                   ast::Expr::LiteralKind::Integer,
-                                   literal->getText()},
-                getSourceRange(context.sources, unit.sourceBuffer, literal)
-        });
+                std::move(value),
+                getSourceRange(context.sources, unit.sourceBuffer, literal)});
         base = context.addExpr(
             ast::Expr{
                 ast::Expr::Index{base, {selector}},
