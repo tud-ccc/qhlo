@@ -69,6 +69,25 @@ std::optional<uint64_t> commonWidth(
     return width;
 }
 
+bool isEqualityOperator(ast::Expr::Operator op)
+{
+    return op == ast::Expr::Operator::Equal
+           || op == ast::Expr::Operator::NotEqual;
+}
+
+bool isComparisonOperator(ast::Expr::Operator op)
+{
+    using Op = ast::Expr::Operator;
+    return isEqualityOperator(op) || op == Op::Less || op == Op::LessEqual
+           || op == Op::Greater || op == Op::GreaterEqual;
+}
+
+bool isBitwiseOperator(ast::Expr::Operator op)
+{
+    using Op = ast::Expr::Operator;
+    return op == Op::BitAnd || op == Op::BitOr || op == Op::BitXor;
+}
+
 class SemanticTypeChecker {
     ast::ASTContext &context;
     ast::CompilationUnit* unit = nullptr;
@@ -486,6 +505,96 @@ class SemanticTypeChecker {
         return nullptr;
     }
 
+    ast::Type* typeBooleanBinary(ast::Expr::Binary &node)
+    {
+        auto* result = scalar(Kind::Bool);
+        if (!convert(node.lhs, *result, Conversion::Promotion)
+            || !convert(node.rhs, *result, Conversion::Promotion))
+            return nullptr;
+        return result;
+    }
+
+    ast::Type* typeShift(ast::Expr &expression, ast::Expr::Binary &node)
+    {
+        auto* lhs = node.lhs->type;
+        auto* rhs = node.rhs->type;
+        if ((!integer(*lhs) && lhs->kind != Kind::Bit) || !integer(*rhs)) {
+            diagnose(expression.source.Start, "invalid shift operand types");
+            return nullptr;
+        }
+        if (integer(*lhs) && !lhs->width && !node.lhs->isConstant) {
+            diagnose(
+                expression.source.Start,
+                "bit shifts require an explicit integer width");
+            return nullptr;
+        }
+        if (node.rhs->isConstant
+            && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
+            auto amount = constantEvaluator.evaluateInteger(*node.rhs);
+            if (!amount) return nullptr;
+            if (amount->isNegative()) {
+                diagnose(expression.source.Start, "negative shift count");
+                return nullptr;
+            }
+        }
+        if (!checkConstantOperation(expression, *lhs)) return nullptr;
+        return lhs;
+    }
+
+    ast::Type* typeBitBinary(ast::Expr &expression, ast::Expr::Binary &node)
+    {
+        auto* lhs = node.lhs->type;
+        auto* rhs = node.rhs->type;
+        bool bitwise = isBitwiseOperator(node.op);
+        bool comparison = isComparisonOperator(node.op);
+        if (lhs->kind == Kind::Bit && sameType(*lhs, *rhs)
+            && (bitwise || comparison))
+            return comparison ? scalar(Kind::Bool) : lhs;
+        diagnose(expression.source.Start, "incompatible bit-register operands");
+        return nullptr;
+    }
+
+    ast::Type* typeNumericBinary(ast::Expr &expression, ast::Expr::Binary &node)
+    {
+        using Op = ast::Expr::Operator;
+        auto* lhs = node.lhs->type;
+        auto* rhs = node.rhs->type;
+        bool equality = isEqualityOperator(node.op);
+        bool comparison = isComparisonOperator(node.op);
+        bool bitwise = isBitwiseOperator(node.op);
+        auto* common = commonNumeric(*lhs, *rhs);
+        if (!common
+            || (!equality && comparison && common->kind == Kind::Complex)
+            || ((bitwise || node.op == Op::Remainder) && !integer(*common))) {
+            diagnose(
+                expression.source.Start,
+                "invalid operand types for binary operator");
+            return nullptr;
+        }
+        if (bitwise && !common->width) {
+            diagnose(
+                expression.source.Start,
+                "bitwise operations require an explicit integer width");
+            return nullptr;
+        }
+        if (!convert(node.lhs, *common, Conversion::Promotion)
+            || !convert(node.rhs, *common, Conversion::Promotion))
+            return nullptr;
+        if ((node.op == Op::Divide || node.op == Op::Remainder) && integer(*rhs)
+            && node.rhs->isConstant
+            && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
+            auto divisor = constantEvaluator.evaluateInteger(*node.rhs);
+            if (!divisor) return nullptr;
+            if (divisor->isZero()) {
+                diagnose(expression.source.Start, "division by zero");
+                return nullptr;
+            }
+        }
+        if (!comparison && !checkConstantOperation(expression, *common))
+            return nullptr;
+        return comparison ? scalar(Kind::Bool) : common;
+    }
+
     ast::Type* typeBinary(ast::Expr &expression, ast::Expr::Binary &node)
     {
         using Op = ast::Expr::Operator;
@@ -522,98 +631,22 @@ class SemanticTypeChecker {
         expression.isConstant = node.lhs->isConstant && node.rhs->isConstant;
         auto* lhs = node.lhs->type;
         auto* rhs = node.rhs->type;
-        bool logical = node.op == Op::LogicalAnd || node.op == Op::LogicalOr;
-        bool equality = node.op == Op::Equal || node.op == Op::NotEqual;
-        bool comparison = equality || node.op == Op::Less
-                          || node.op == Op::LessEqual || node.op == Op::Greater
-                          || node.op == Op::GreaterEqual;
-        bool bitwise = node.op == Op::BitAnd || node.op == Op::BitOr
-                       || node.op == Op::BitXor;
-        if (logical) {
+        if (node.op == Op::LogicalAnd || node.op == Op::LogicalOr) {
             if (!boolean(*lhs) || !boolean(*rhs)) {
                 diagnose(
                     expression.source.Start,
                     "logical operators require scalar Boolean operands");
                 return nullptr;
             }
-            auto* result = scalar(Kind::Bool);
-            if (!convert(node.lhs, *result, Conversion::Promotion)
-                || !convert(node.rhs, *result, Conversion::Promotion))
-                return nullptr;
-            return result;
+            return typeBooleanBinary(node);
         }
-        if (node.op == Op::ShiftLeft || node.op == Op::ShiftRight) {
-            if ((!integer(*lhs) && lhs->kind != Kind::Bit) || !integer(*rhs)) {
-                diagnose(
-                    expression.source.Start,
-                    "invalid shift operand types");
-                return nullptr;
-            }
-            if (integer(*lhs) && !lhs->width && !node.lhs->isConstant) {
-                diagnose(
-                    expression.source.Start,
-                    "bit shifts require an explicit integer width");
-                return nullptr;
-            }
-            if (node.rhs->isConstant
-                && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
-                auto amount = constantEvaluator.evaluateInteger(*node.rhs);
-                if (!amount) return nullptr;
-                if (amount->isNegative()) {
-                    diagnose(expression.source.Start, "negative shift count");
-                    return nullptr;
-                }
-            }
-            if (!checkConstantOperation(expression, *lhs)) return nullptr;
-            return lhs;
-        }
-        if (equality && boolean(*lhs) && boolean(*rhs)) {
-            auto* result = scalar(Kind::Bool);
-            if (!convert(node.lhs, *result, Conversion::Promotion)
-                || !convert(node.rhs, *result, Conversion::Promotion))
-                return nullptr;
-            return result;
-        }
-        if (lhs->kind == Kind::Bit || rhs->kind == Kind::Bit) {
-            if (lhs->kind == Kind::Bit && sameType(*lhs, *rhs)
-                && (bitwise || comparison))
-                return comparison ? scalar(Kind::Bool) : lhs;
-            diagnose(
-                expression.source.Start,
-                "incompatible bit-register operands");
-            return nullptr;
-        }
-        auto* common = commonNumeric(*lhs, *rhs);
-        if (!common
-            || (!equality && comparison && common->kind == Kind::Complex)
-            || ((bitwise || node.op == Op::Remainder) && !integer(*common))) {
-            diagnose(
-                expression.source.Start,
-                "invalid operand types for binary operator");
-            return nullptr;
-        }
-        if (bitwise && !common->width) {
-            diagnose(
-                expression.source.Start,
-                "bitwise operations require an explicit integer width");
-            return nullptr;
-        }
-        if (!convert(node.lhs, *common, Conversion::Promotion)
-            || !convert(node.rhs, *common, Conversion::Promotion))
-            return nullptr;
-        if ((node.op == Op::Divide || node.op == Op::Remainder) && integer(*rhs)
-            && node.rhs->isConstant
-            && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
-            auto divisor = constantEvaluator.evaluateInteger(*node.rhs);
-            if (!divisor) return nullptr;
-            if (divisor->isZero()) {
-                diagnose(expression.source.Start, "division by zero");
-                return nullptr;
-            }
-        }
-        if (!comparison && !checkConstantOperation(expression, *common))
-            return nullptr;
-        return comparison ? scalar(Kind::Bool) : common;
+        if (node.op == Op::ShiftLeft || node.op == Op::ShiftRight)
+            return typeShift(expression, node);
+        if (isEqualityOperator(node.op) && boolean(*lhs) && boolean(*rhs))
+            return typeBooleanBinary(node);
+        if (lhs->kind == Kind::Bit || rhs->kind == Kind::Bit)
+            return typeBitBinary(expression, node);
+        return typeNumericBinary(expression, node);
     }
 
     ast::Type* typeBuiltinCall(
