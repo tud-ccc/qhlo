@@ -649,90 +649,100 @@ class SemanticTypeChecker {
         return typeNumericBinary(expression, node);
     }
 
-    ast::Type* typeBuiltinCall(
+    bool checkBuiltinArity(
         ast::Expr &expression,
-        ast::Expr::Call &call,
-        ast::Symbol &callee)
+        const ast::Expr::Call &call,
+        size_t count)
     {
-        auto name = llvm::StringRef(callee.name);
-        if (!call.operands.empty()) {
+        if (call.arguments.size() == count) return true;
+        diagnose(
+            expression.source.Start,
+            "wrong number of built-in function arguments");
+        return false;
+    }
+
+    ast::Type* typeSizeof(ast::Expr &expression, ast::Expr::Call &call)
+    {
+        if (call.arguments.empty() || call.arguments.size() > 2) {
             diagnose(
                 expression.source.Start,
-                "classical function cannot take quantum operands");
+                "sizeof requires one or two arguments");
             return nullptr;
         }
-        auto arity = [&](size_t count) {
-            if (call.arguments.size() == count) return true;
+        auto* type = call.arguments[0]->type;
+        if (type->shape.empty()
+            || (call.arguments.size() == 2
+                && !integer(*call.arguments[1]->type))) {
+            diagnose(expression.source.Start, "invalid sizeof operands");
+            return nullptr;
+        }
+        expression.isConstant =
+            call.arguments.size() == 1 || call.arguments[1]->isConstant;
+        if (expression.isConstant
+            && !constantEvaluator.evaluateInteger(expression))
+            return nullptr;
+        return scalar(Kind::UInt);
+    }
+
+    ast::Type*
+    typeComplexComponent(ast::Expr &expression, ast::Expr::Call &call)
+    {
+        if (!checkBuiltinArity(expression, call, 1)) return nullptr;
+        if (call.arguments[0]->type->kind != Kind::Complex) {
             diagnose(
                 expression.source.Start,
-                "wrong number of built-in function arguments");
-            return false;
-        };
-        expression.isConstant = llvm::all_of(call.arguments, [](auto* arg) {
-            return arg->isConstant;
-        });
-        if (name == "sizeof") {
-            if (call.arguments.empty() || call.arguments.size() > 2) {
-                diagnose(
-                    expression.source.Start,
-                    "sizeof requires one or two arguments");
-                return nullptr;
-            }
-            auto* type = call.arguments[0]->type;
-            if (type->shape.empty()
-                || (call.arguments.size() == 2
-                    && !integer(*call.arguments[1]->type))) {
-                diagnose(expression.source.Start, "invalid sizeof operands");
-                return nullptr;
-            }
-            expression.isConstant =
-                call.arguments.size() == 1 || call.arguments[1]->isConstant;
-            if (expression.isConstant
-                && !constantEvaluator.evaluateInteger(expression))
-                return nullptr;
-            return scalar(Kind::UInt);
+                "real and imag require a complex argument");
+            return nullptr;
         }
-        if (name == "real" || name == "imag") {
-            if (!arity(1)) return nullptr;
-            if (call.arguments[0]->type->kind != Kind::Complex) {
-                diagnose(
-                    expression.source.Start,
-                    "real and imag require a complex argument");
-                return nullptr;
-            }
-            return call.arguments[0]->type->element;
+        return call.arguments[0]->type->element;
+    }
+
+    ast::Type* typeBitFunction(
+        ast::Expr &expression,
+        ast::Expr::Call &call,
+        llvm::StringRef name)
+    {
+        if (!checkBuiltinArity(expression, call, name == "popcount" ? 1 : 2))
+            return nullptr;
+        auto* type = call.arguments[0]->type;
+        if ((type->kind != Kind::Bit && type->kind != Kind::UInt)
+            || (type->kind == Kind::UInt && !type->width)
+            || (call.arguments.size() == 2
+                && !integer(*call.arguments[1]->type))) {
+            diagnose(
+                expression.source.Start,
+                "invalid bit-function argument types");
+            return nullptr;
         }
-        if (name == "popcount" || name == "rotl" || name == "rotr") {
-            if (!arity(name == "popcount" ? 1 : 2)) return nullptr;
-            auto* type = call.arguments[0]->type;
-            if ((type->kind != Kind::Bit && type->kind != Kind::UInt)
-                || (type->kind == Kind::UInt && !type->width)
-                || (call.arguments.size() == 2
-                    && !integer(*call.arguments[1]->type))) {
-                diagnose(
-                    expression.source.Start,
-                    "invalid bit-function argument types");
-                return nullptr;
-            }
-            return name == "popcount" ? scalar(Kind::UInt) : type;
+        return name == "popcount" ? scalar(Kind::UInt) : type;
+    }
+
+    ast::Type* typeBinaryMathFunction(
+        ast::Expr &expression,
+        ast::Expr::Call &call,
+        llvm::StringRef name)
+    {
+        if (!checkBuiltinArity(expression, call, 2)) return nullptr;
+        auto* result =
+            commonNumeric(*call.arguments[0]->type, *call.arguments[1]->type);
+        if (!result || (name == "mod" && result->kind == Kind::Complex)) {
+            diagnose(
+                expression.source.Start,
+                "invalid mathematical function argument types");
+            return nullptr;
         }
-        if (name == "mod" || name == "pow") {
-            if (!arity(2)) return nullptr;
-            auto* result = commonNumeric(
-                *call.arguments[0]->type,
-                *call.arguments[1]->type);
-            if (!result || (name == "mod" && result->kind == Kind::Complex)) {
-                diagnose(
-                    expression.source.Start,
-                    "invalid mathematical function argument types");
+        for (auto*&argument : call.arguments)
+            if (!convert(argument, *result, Conversion::Promotion))
                 return nullptr;
-            }
-            for (auto*&argument : call.arguments)
-                if (!convert(argument, *result, Conversion::Promotion))
-                    return nullptr;
-            return result;
-        }
-        if (!arity(1)) return nullptr;
+        return result;
+    }
+
+    ast::Type* typeUnaryMathFunction(
+        ast::Expr &expression,
+        ast::Expr::Call &call,
+        llvm::StringRef name)
+    {
+        if (!checkBuiltinArity(expression, call, 1)) return nullptr;
         auto* type = call.arguments[0]->type;
         if (type->kind == Kind::Complex && (name == "exp" || name == "sqrt"))
             return type;
@@ -746,6 +756,31 @@ class SemanticTypeChecker {
         if (!convert(call.arguments[0], *result, Conversion::Promotion))
             return nullptr;
         return result;
+    }
+
+    ast::Type* typeBuiltinCall(
+        ast::Expr &expression,
+        ast::Expr::Call &call,
+        ast::Symbol &callee)
+    {
+        auto name = llvm::StringRef(callee.name);
+        if (!call.operands.empty()) {
+            diagnose(
+                expression.source.Start,
+                "classical function cannot take quantum operands");
+            return nullptr;
+        }
+        expression.isConstant = llvm::all_of(call.arguments, [](auto* arg) {
+            return arg->isConstant;
+        });
+        if (name == "sizeof") return typeSizeof(expression, call);
+        if (name == "real" || name == "imag")
+            return typeComplexComponent(expression, call);
+        if (name == "popcount" || name == "rotl" || name == "rotr")
+            return typeBitFunction(expression, call, name);
+        if (name == "mod" || name == "pow")
+            return typeBinaryMathFunction(expression, call, name);
+        return typeUnaryMathFunction(expression, call, name);
     }
 
     ast::Type* typeCall(ast::Expr &expression, ast::Expr::Call &call)
