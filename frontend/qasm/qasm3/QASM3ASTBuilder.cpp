@@ -427,12 +427,62 @@ std::any QASM3ASTBuilder::visitMeasureArrowAssignmentStatement(
 }
 
 std::any QASM3ASTBuilder::visitAssignmentStatement(
-    qasm3Parser::AssignmentStatementContext*)
-{ return unimplemented("visitAssignmentStatement"); }
+    qasm3Parser::AssignmentStatementContext* ctx)
+{
+    ast::Stmt::Assignment assignment;
+    assignment.target = visitExpression(ctx->indexedIdentifier());
+    if (!assignment.target) return {};
+    if (auto* expression = ctx->expression())
+        assignment.value = visitExpression(expression);
+    else if (auto* measurement = ctx->measureExpression())
+        assignment.value = visitExpression(measurement);
+    else
+        assignment.value = visitExpression(ctx->quantumCallExpression());
+    if (!assignment.value) return {};
+    auto spelling = ctx->op->getText();
+    if (spelling != "=")
+        assignment.compound =
+            getBinaryOperator(llvm::StringRef(spelling).drop_back());
+    return context.addStmt(
+        ast::Stmt{
+            std::move(assignment),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM3ASTBuilder::visitConstDeclarationStatement(
-    qasm3Parser::ConstDeclarationStatementContext*)
-{ return unimplemented("visitConstDeclarationStatement"); }
+    qasm3Parser::ConstDeclarationStatementContext* ctx)
+{
+    auto type = buildScalarType(ctx->scalarType());
+    if (!type) return {};
+    type->isConst = true;
+    auto* initializer = visitExpression(ctx->declarationExpression());
+    if (!initializer) return {};
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Constant,
+        .name = ctx->Identifier()->getText(),
+        .type = std::move(*type),
+        .initializer = initializer};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any QASM3ASTBuilder::visitAliasDeclarationStatement(
+    qasm3Parser::AliasDeclarationStatementContext* ctx)
+{
+    auto* initializer = visitExpression(ctx->aliasExpression());
+    if (!initializer) return {};
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Alias,
+        .name = ctx->Identifier()->getText(),
+        .type = {},
+        .initializer = initializer};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any
 QASM3ASTBuilder::visitResetStatement(qasm3Parser::ResetStatementContext* ctx)

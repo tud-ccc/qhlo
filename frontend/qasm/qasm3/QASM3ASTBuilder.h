@@ -65,6 +65,9 @@ public:
     std::any visitConstDeclarationStatement(
         qasm3Parser::ConstDeclarationStatementContext* ctx) override;
 
+    std::any visitAliasDeclarationStatement(
+        qasm3Parser::AliasDeclarationStatementContext* ctx) override;
+
     std::any
     visitResetStatement(qasm3Parser::ResetStatementContext* ctx) override;
 
