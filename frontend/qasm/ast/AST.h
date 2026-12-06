@@ -200,6 +200,9 @@ struct Stmt {
         Expr* value = nullptr;
         // Absent for '='; otherwise the operation in a compound assignment.
         std::optional<Expr::Operator> compound;
+        // Compound operations convert the loaded target to this type, then
+        // convert the result back to the target type before storing.
+        Type* compoundType = nullptr;
     };
     struct Gate {
         struct Modifier {

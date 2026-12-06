@@ -46,9 +46,9 @@ a = b;
 // -----
 
 OPENQASM 3.0;
-int n;
+const int n = 1;
 n += 1;
-// CHECK: error: compound assignment validation is not implemented yet
+// CHECK: error: assignment target is not writable classical storage
 
 // -----
 

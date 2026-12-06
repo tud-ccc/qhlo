@@ -82,12 +82,6 @@ SemanticTypeChecker::typeShift(ast::Expr &expression, ast::Expr::Binary &node)
         diagnose(expression.source.Start, "invalid shift operand types");
         return nullptr;
     }
-    if (integer(*lhs) && !lhs->width && !node.lhs->isConstant) {
-        diagnose(
-            expression.source.Start,
-            "bit shifts require an explicit integer width");
-        return nullptr;
-    }
     if (node.rhs->isConstant
         && ConstantEvaluator::canEvaluateInteger(*node.rhs)) {
         auto amount = constantEvaluator.evaluateInteger(*node.rhs);
@@ -132,12 +126,6 @@ ast::Type* SemanticTypeChecker::typeNumericBinary(
         diagnose(
             expression.source.Start,
             "invalid operand types for binary operator");
-        return nullptr;
-    }
-    if (bitwise && !common->width) {
-        diagnose(
-            expression.source.Start,
-            "bitwise operations require an explicit integer width");
         return nullptr;
     }
     if (!convert(node.lhs, *common, Conversion::Promotion)

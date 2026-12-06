@@ -172,6 +172,10 @@ class SemanticTypeChecker {
 
     bool isWritable(const ast::Expr &expression) const;
 
+    void checkCompoundAssignment(
+        ast::Stmt &statement,
+        ast::Stmt::Assignment &assignment);
+
     void visit(ast::Stmt &statement, ast::Stmt::Assignment &assignment);
 
     std::optional<ScalarQubit> scalarQubit(ast::Expr &expression);

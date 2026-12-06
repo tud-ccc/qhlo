@@ -6,6 +6,17 @@ namespace quantum::frontend::detail {
 
 using Kind = ast::Type::Kind;
 
+static bool containsMeasurement(ast::Expr &expression)
+{
+    if (std::holds_alternative<ast::Expr::Measure>(expression.payload))
+        return true;
+    bool found = false;
+    ast::walkChildren(expression, [&](ast::Expr*&child) {
+        if (child && !found) found = containsMeasurement(*child);
+    });
+    return found;
+}
+
 bool SemanticTypeChecker::isWritable(const ast::Expr &expression) const
 {
     if (expression.category != ast::Expr::ValueCategory::MutableStorage)
@@ -17,23 +28,75 @@ bool SemanticTypeChecker::isWritable(const ast::Expr &expression) const
     return false;
 }
 
+void SemanticTypeChecker::checkCompoundAssignment(
+    ast::Stmt &statement,
+    ast::Stmt::Assignment &assignment)
+{
+    using Op = ast::Expr::Operator;
+    if (unit->language != ast::Language::QASM3) {
+        diagnose(
+            statement.source.Start,
+            "compound assignment requires OpenQASM 3");
+        return;
+    }
+    switch (*assignment.compound) {
+    case Op::Add:
+    case Op::Subtract:
+    case Op::Multiply:
+    case Op::Divide:
+    case Op::Remainder:
+    case Op::Power:
+    case Op::ShiftLeft:
+    case Op::ShiftRight:
+    case Op::BitAnd:
+    case Op::BitOr:
+    case Op::BitXor: break;
+    default:
+        diagnose(
+            statement.source.Start,
+            "invalid compound assignment operator");
+        return;
+    }
+    if (containsMeasurement(*assignment.value)) {
+        diagnose(
+            assignment.value->source.Start,
+            "measurement compound assignment is not supported");
+        return;
+    }
+    // This temporary operation reuses the typed target without retaining a
+    // second access or replacing the writable target with a value cast.
+    ast::Expr operation{
+        ast::Expr::Binary{
+                          *assignment.compound,
+                          assignment.target,
+                          assignment.value},
+        statement.source
+    };
+    auto &binary = std::get<ast::Expr::Binary>(operation.payload);
+    operation.type = typeBinary(operation, binary);
+    if (!operation.type) return;
+    if (!checkConversion(
+            &operation,
+            *assignment.target->type,
+            Conversion::Assignment))
+        return;
+    assignment.value = binary.rhs;
+    assignment.compoundType = operation.type;
+}
+
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
     ast::Stmt::Assignment &assignment)
 {
-    if (assignment.compound) {
-        diagnose(
-            statement.source.Start,
-            "compound assignment validation is not implemented yet");
-        return;
-    }
     if (!assignment.target || !assignment.value) {
         diagnose(
             statement.source.Start,
             "assignment requires a target and a value");
         return;
     }
-    if (std::holds_alternative<ast::Expr::Measure>(assignment.value->payload)) {
+    if (!assignment.compound
+        && std::holds_alternative<ast::Expr::Measure>(
+            assignment.value->payload)) {
         if (!typeExpression(assignment.value)) return;
         diagnose(
             statement.source.Start,
@@ -47,6 +110,10 @@ void SemanticTypeChecker::visit(
         diagnose(
             assignment.target->source.Start,
             "assignment target is not writable classical storage");
+        return;
+    }
+    if (assignment.compound) {
+        checkCompoundAssignment(statement, assignment);
         return;
     }
     if (!typeExpression(assignment.value, target)) return;
