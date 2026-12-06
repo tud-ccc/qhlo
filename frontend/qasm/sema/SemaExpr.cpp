@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <llvm/ADT/STLExtras.h>
+#include <llvm/Support/CheckedArithmetic.h>
 #include <llvm/Support/SaveAndRestore.h>
 
 namespace quantum::frontend::detail {
@@ -391,6 +392,11 @@ SemanticTypeChecker::typeCall(ast::Expr &expression, ast::Expr::Call &call)
             "gate applications do not produce expression values");
         return nullptr;
     }
+    if (signature->directions.size() != signature->parameters.size()
+        || llvm::is_contained(signature->parameters, nullptr)) {
+        diagnose(expression.source.Start, "invalid callable signature");
+        return nullptr;
+    }
     std::vector<ast::Expr**> arguments;
     size_t classical = 0, quantum = 0;
     for (auto* formal : signature->parameters) {
@@ -413,10 +419,11 @@ SemanticTypeChecker::typeCall(ast::Expr &expression, ast::Expr::Call &call)
             "function argument count does not match its signature");
         return nullptr;
     }
-    for (size_t i = 0; i < arguments.size(); ++i) {
-        auto*&arg = *arguments[i];
-        auto* formal = signature->parameters[i];
-        auto direction = signature->directions[i];
+    for (auto [argument, formal, direction] : llvm::zip_equal(
+             arguments,
+             signature->parameters,
+             signature->directions)) {
+        auto*&arg = *argument;
         bool reference = formal->kind == Kind::Qubit
                          || formal->kind == Kind::Array
                          || direction == ast::Direction::Output
@@ -462,15 +469,13 @@ std::optional<uint64_t> SemanticTypeChecker::selectionSize(
     uint64_t extent,
     std::vector<IndexSelection>* selections)
 {
-    auto normalizeIndex = [&](int64_t index) -> std::optional<uint64_t> {
-        if (index < 0) index += static_cast<int64_t>(extent);
-        if (index < 0 || uint64_t(index) >= extent) {
+    auto checkIndex = [&](int64_t index) {
+        auto normalized = normalizeIndex(index, extent);
+        if (!normalized)
             diagnose(
                 selector.source.Start,
                 "index is outside the source extent");
-            return {};
-        }
-        return static_cast<uint64_t>(index);
+        return normalized;
     };
     if (auto* range = std::get_if<ast::Expr::Range>(&selector.payload)) {
         if (!selector.isConstant) return {};
@@ -496,7 +501,7 @@ std::optional<uint64_t> SemanticTypeChecker::selectionSize(
             if (!value) return {};
             last = *value;
         }
-        auto start = normalizeIndex(first), stop = normalizeIndex(last);
+        auto start = checkIndex(first), stop = checkIndex(last);
         if (!start || !stop) return {};
         if ((step > 0 && *start > *stop) || (step < 0 && *start < *stop)) {
             diagnose(
@@ -504,10 +509,7 @@ std::optional<uint64_t> SemanticTypeChecker::selectionSize(
                 "register selection cannot be empty");
             return {};
         }
-        uint64_t distance = step > 0 ? *stop - *start : *start - *stop;
-        uint64_t magnitude =
-            step > 0 ? uint64_t(step) : uint64_t(0) - uint64_t(step);
-        uint64_t count = distance / magnitude + 1;
+        uint64_t count = ast::inclusiveRangeSize(*start, step, *stop);
         if (selections)
             selections->push_back(
                 {static_cast<int64_t>(*start), count == 1 ? 1 : step, count});
@@ -520,7 +522,7 @@ std::optional<uint64_t> SemanticTypeChecker::selectionSize(
         for (auto* element : set->elements) {
             auto index = constantIndex(*element);
             if (!index) return {};
-            auto normalized = normalizeIndex(*index);
+            auto normalized = checkIndex(*index);
             if (!normalized) return {};
             if (selections)
                 selections->push_back(
@@ -531,7 +533,7 @@ std::optional<uint64_t> SemanticTypeChecker::selectionSize(
     if (selector.isConstant) {
         auto index = constantIndex(selector);
         if (!index) return {};
-        auto normalized = normalizeIndex(*index);
+        auto normalized = checkIndex(*index);
         if (!normalized) return {};
         if (selections)
             selections->push_back({static_cast<int64_t>(*normalized), 1, 1});
@@ -728,17 +730,20 @@ ast::Type* SemanticTypeChecker::typeConcatenation(
                 "concatenation element types or shapes do not match");
             return nullptr;
         }
-        if (!count)
+        mutableStorage &=
+            child->category == ast::Expr::ValueCategory::MutableStorage;
+        if (!count) {
             known = false;
-        else if (*count > uint64_t(INT64_MAX) - extent) {
+            continue;
+        }
+        auto combined = llvm::checkedAddUnsigned(extent, *count);
+        if (!combined || *combined > uint64_t(INT64_MAX)) {
             diagnose(
                 child->source.Start,
                 "concatenated extent exceeds the supported size range");
             return nullptr;
-        } else
-            extent += *count;
-        mutableStorage &=
-            child->category == ast::Expr::ValueCategory::MutableStorage;
+        }
+        extent = *combined;
     }
     if (result.kind == Kind::Qubit) {
         ast::ReferenceView view;

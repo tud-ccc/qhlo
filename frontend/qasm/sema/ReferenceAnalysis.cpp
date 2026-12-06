@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <llvm/ADT/DynamicAPInt.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/Support/CheckedArithmetic.h>
 #include <mlir/Analysis/Presburger/IntegerRelation.h>
 
 namespace quantum::frontend {
@@ -114,6 +115,17 @@ ReferenceRelation compareSegments(
 }
 } // namespace
 
+std::optional<uint64_t> normalizeIndex(int64_t index, uint64_t extent)
+{
+    if (extent > uint64_t(INT64_MAX)) return std::nullopt;
+    auto normalized =
+        index < 0 ? llvm::checkedAdd(index, static_cast<int64_t>(extent))
+                  : std::optional<int64_t>(index);
+    if (!normalized || *normalized < 0 || uint64_t(*normalized) >= extent)
+        return std::nullopt;
+    return static_cast<uint64_t>(*normalized);
+}
+
 std::optional<ast::ReferenceLocation>
 resolveElement(const ast::ReferenceView &view, uint64_t position)
 {
@@ -135,14 +147,13 @@ bool appendReference(
     ast::ReferenceView &target,
     const ast::ReferenceView &source)
 {
-    if (target.extent > uint64_t(INT64_MAX)
-        || source.extent > uint64_t(INT64_MAX) - target.extent)
-        return false;
+    auto extent = llvm::checkedAddUnsigned(target.extent, source.extent);
+    if (!extent || *extent > uint64_t(INT64_MAX)) return false;
     target.segments.insert(
         target.segments.end(),
         source.segments.begin(),
         source.segments.end());
-    target.extent += source.extent;
+    target.extent = *extent;
     return true;
 }
 

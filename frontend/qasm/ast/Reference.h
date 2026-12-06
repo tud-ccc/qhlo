@@ -4,10 +4,19 @@
 
 #include <cassert>
 #include <cstdint>
+#include <llvm/Support/MathExtras.h>
 #include <vector>
 
 namespace quantum::frontend::ast {
 struct Symbol;
+
+/// Count a checked, nonempty range with inclusive bounds.
+inline uint64_t inclusiveRangeSize(int64_t start, int64_t stride, int64_t end)
+{
+    assert(stride && start >= 0 && end >= 0);
+    assert((stride > 0 && start <= end) || (stride < 0 && start >= end));
+    return uint64_t(llvm::divideFloorSigned(end - start, stride)) + 1;
+}
 
 /// A nonempty progression into an allocation or parameter root.
 /// The end bound is inclusive, strides are nonzero, and indices are
@@ -18,16 +27,7 @@ struct ReferenceSegment {
     int64_t stride;
     int64_t end;
 
-    uint64_t size() const
-    {
-        assert(stride && start >= 0 && end >= 0);
-        assert((stride > 0 && start <= end) || (stride < 0 && start >= end));
-        uint64_t distance = stride > 0 ? uint64_t(end) - uint64_t(start)
-                                       : uint64_t(start) - uint64_t(end);
-        uint64_t step =
-            stride > 0 ? uint64_t(stride) : uint64_t(0) - uint64_t(stride);
-        return distance / step + 1;
-    }
+    uint64_t size() const { return inclusiveRangeSize(start, stride, end); }
 };
 
 /// Segments retain logical order; extent is the sum of their sizes.

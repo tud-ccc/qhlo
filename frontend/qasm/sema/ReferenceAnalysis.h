@@ -15,6 +15,9 @@ struct IndexSelection {
 
 enum class ReferenceRelation { Disjoint, Overlapping, Unknown };
 
+/// Resolve a possibly negative index within a supported static extent.
+std::optional<uint64_t> normalizeIndex(int64_t index, uint64_t extent);
+
 std::optional<ast::ReferenceLocation>
 resolveElement(const ast::ReferenceView &view, uint64_t position);
 

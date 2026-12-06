@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/APSInt.h>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/SaveAndRestore.h>
 
 namespace quantum::frontend::detail {
@@ -35,11 +36,12 @@ bool sameType(const ast::Type &lhs, const ast::Type &rhs)
         return false;
     if (bool(lhs.element) != bool(rhs.element)) return false;
     if (lhs.element && !sameType(*lhs.element, *rhs.element)) return false;
-    if (lhs.parameters.size() != rhs.parameters.size()
-        || lhs.directions != rhs.directions)
+    if (lhs.directions != rhs.directions
+        || !llvm::equal(
+            lhs.parameters,
+            rhs.parameters,
+            [](auto* lhs, auto* rhs) { return sameType(*lhs, *rhs); }))
         return false;
-    for (size_t i = 0; i < lhs.parameters.size(); ++i)
-        if (!sameType(*lhs.parameters[i], *rhs.parameters[i])) return false;
     return bool(lhs.result) == bool(rhs.result)
            && (!lhs.result || sameType(*lhs.result, *rhs.result));
 }
