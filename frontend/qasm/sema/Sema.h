@@ -178,7 +178,11 @@ class SemanticTypeChecker {
 
     void visit(ast::Stmt &statement, ast::Stmt::Assignment &assignment);
 
+    bool checkQuantumReference(ast::Expr*&operand, llvm::StringRef operation);
+
     void checkReset(ast::Stmt &statement, ast::Stmt::Action &action);
+
+    void checkBarrier(ast::Stmt &statement, ast::Stmt::Action &action);
 
     void visit(ast::Stmt &statement, ast::Stmt::Action &action);
 

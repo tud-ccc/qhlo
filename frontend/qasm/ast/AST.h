@@ -219,7 +219,8 @@ struct Stmt {
     struct Action {
         enum class Kind { Expression, Reset, Barrier };
         Kind kind;
-        // For Barrier, an empty operand list denotes all qubits (QASM3).
+        // For Barrier, an empty operand list denotes all qubits visible at
+        // this statement (QASM3).
         std::vector<Expr*> operands;
     };
     struct Control {

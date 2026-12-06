@@ -111,6 +111,36 @@ void SemanticTypeChecker::visit(
     convert(assignment.value, *target, Conversion::Assignment);
 }
 
+bool SemanticTypeChecker::checkQuantumReference(
+    ast::Expr*&operand,
+    llvm::StringRef operation)
+{
+    auto errorBefore = errorCount;
+    auto* type = typeExpression(operand);
+    if (!type) {
+        if (errorCount == errorBefore)
+            diagnose(
+                operand->source.Start,
+                operation + " operand has no resolved type");
+        return false;
+    }
+    if (type->kind != Kind::Qubit
+        || operand->category != ast::Expr::ValueCategory::Reference) {
+        diagnose(
+            operand->source.Start,
+            operation + " requires a quantum reference");
+        return false;
+    }
+    if (type->width || type->element || type->shape.size() > 1
+        || (!type->shape.empty() && !type->shape[0])) {
+        diagnose(
+            operand->source.Start,
+            operation + " requires a scalar qubit or a statically sized qubit register");
+        return false;
+    }
+    return true;
+}
+
 void SemanticTypeChecker::checkReset(
     ast::Stmt &statement,
     ast::Stmt::Action &action)
@@ -119,27 +149,26 @@ void SemanticTypeChecker::checkReset(
         diagnose(statement.source.Start, "reset requires exactly one operand");
         return;
     }
-    auto*&operand = action.operands[0];
-    auto errorBefore = errorCount;
-    auto* type = typeExpression(operand);
-    if (!type) {
-        if (errorCount == errorBefore)
-            diagnose(
-                operand->source.Start,
-                "reset operand has no resolved type");
-        return;
-    }
-    if (type->kind != Kind::Qubit
-        || operand->category != ast::Expr::ValueCategory::Reference) {
-        diagnose(operand->source.Start, "reset requires a quantum reference");
-        return;
-    }
-    if (type->width || type->element || type->shape.size() > 1
-        || (!type->shape.empty() && !type->shape[0])) {
+    checkQuantumReference(action.operands[0], "reset");
+}
+
+void SemanticTypeChecker::checkBarrier(
+    ast::Stmt &statement,
+    ast::Stmt::Action &action)
+{
+    if (action.operands.empty() && unit->language != ast::Language::QASM3) {
         diagnose(
-            operand->source.Start,
-            "reset requires a scalar qubit or a statically sized qubit "
-            "register");
+            statement.source.Start,
+            "OpenQASM 2 barrier requires operands");
+        return;
+    }
+    // Repeated and overlapping references impose the same ordering constraint.
+    for (auto*&operand : action.operands) {
+        if (!operand) {
+            diagnose(statement.source.Start, "missing barrier operand");
+            return;
+        }
+        if (!checkQuantumReference(operand, "barrier")) return;
     }
 }
 
@@ -150,8 +179,7 @@ void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
         return;
     }
     if (action.kind == ast::Stmt::Action::Kind::Barrier) {
-        for (auto*&operand : action.operands)
-            if (operand) typeExpression(operand);
+        checkBarrier(statement, action);
         return;
     }
     if (action.kind != ast::Stmt::Action::Kind::Expression) {
