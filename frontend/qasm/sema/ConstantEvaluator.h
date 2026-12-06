@@ -1,12 +1,12 @@
-//===---- QASMConstantEvaluator.h - QASM Constant Evaluation ------------===//
+//===---- ConstantEvaluator.h - QASM Constant Evaluation ------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMCONSTANTEVALUATOR_H
-#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMCONSTANTEVALUATOR_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_CONSTANTEVALUATOR_H
+#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_CONSTANTEVALUATOR_H
 
-#include "qasm/ast/QASMAST.h"
+#include "qasm/ast/AST.h"
 
 #include <functional>
 #include <llvm/ADT/APFloat.h>
@@ -17,7 +17,7 @@
 
 namespace quantum::frontend {
 
-class QASMConstantEvaluator {
+class ConstantEvaluator {
     std::function<void(llvm::SMLoc, const llvm::Twine &)> diagnose;
     std::function<ast::Type*(ast::TypeSyntax &, llvm::SMLoc)> resolveType;
     llvm::DenseMap<ast::Symbol*, llvm::APInt> constants;
@@ -73,7 +73,7 @@ class QASMConstantEvaluator {
     { return false; }
 
 public:
-    QASMConstantEvaluator(
+    ConstantEvaluator(
         std::function<void(llvm::SMLoc, const llvm::Twine &)> diagnose,
         std::function<ast::Type*(ast::TypeSyntax &, llvm::SMLoc)> resolveType)
             : diagnose(std::move(diagnose)),
@@ -88,4 +88,4 @@ public:
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMCONSTANTEVALUATOR_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_SEMA_CONSTANTEVALUATOR_H

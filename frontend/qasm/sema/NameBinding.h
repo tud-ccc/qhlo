@@ -1,11 +1,11 @@
-//===---- QASMNameBinding.h - Shared QASM Semantic Analysis
+//===---- NameBinding.h - Shared QASM Semantic Analysis
 //----------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMNAMEBINDING_H
-#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMNAMEBINDING_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_NAMEBINDING_H
+#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_NAMEBINDING_H
 
 namespace quantum::frontend {
 namespace ast {
@@ -18,4 +18,4 @@ bindNames(ast::ASTContext &context, ast::CompilationUnit &root);
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMNAMEBINDING_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_SEMA_NAMEBINDING_H

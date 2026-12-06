@@ -1,10 +1,10 @@
-//===---- QASMMLIRGen.h - Shared QASM AST to QILLR Generation -----------===//
+//===---- MLIRGen.h - Shared QASM AST to QILLR Generation -----------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_QASMMLIRGEN_H
-#define QUANTUM_MLIR_FRONTEND_QASM_QASMMLIRGEN_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_MLIRGEN_H
+#define QUANTUM_MLIR_FRONTEND_QASM_MLIRGEN_H
 
 #include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/OwningOpRef.h>
@@ -23,4 +23,4 @@ struct CompilationUnit;
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_QASMMLIRGEN_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_MLIRGEN_H

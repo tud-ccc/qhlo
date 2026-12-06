@@ -1,9 +1,9 @@
-//===---- QASMConstantEvaluator.cpp - QASM Constant Evaluation ----------===//
+//===---- ConstantEvaluator.cpp - QASM Constant Evaluation ----------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "qasm/sema/QASMConstantEvaluator.h"
+#include "qasm/sema/ConstantEvaluator.h"
 
 #include <algorithm>
 #include <limits>
@@ -12,11 +12,11 @@
 
 namespace quantum::frontend {
 
-llvm::APInt QASMConstantEvaluator::normalize(llvm::APInt value)
+llvm::APInt ConstantEvaluator::normalize(llvm::APInt value)
 { return value.sextOrTrunc(std::max(2u, value.getSignificantBits())); }
 
 std::optional<unsigned>
-QASMConstantEvaluator::bitWidth(uint64_t width, llvm::SMLoc location)
+ConstantEvaluator::bitWidth(uint64_t width, llvm::SMLoc location)
 {
     if (width > std::numeric_limits<unsigned>::max()) {
         diagnose(location, "integer constant is too large to evaluate");
@@ -25,7 +25,7 @@ QASMConstantEvaluator::bitWidth(uint64_t width, llvm::SMLoc location)
     return static_cast<unsigned>(width);
 }
 
-std::optional<llvm::APInt> QASMConstantEvaluator::multiply(
+std::optional<llvm::APInt> ConstantEvaluator::multiply(
     const llvm::APInt &lhs,
     const llvm::APInt &rhs,
     llvm::SMLoc location)
@@ -36,8 +36,7 @@ std::optional<llvm::APInt> QASMConstantEvaluator::multiply(
     return normalize(lhs.sext(*width) * rhs.sext(*width));
 }
 
-std::optional<uint64_t>
-QASMConstantEvaluator::evaluateSize(ast::Expr &expression)
+std::optional<uint64_t> ConstantEvaluator::evaluateSize(ast::Expr &expression)
 {
     auto value = evaluateInteger(expression);
     if (!value) return std::nullopt;
@@ -56,7 +55,7 @@ QASMConstantEvaluator::evaluateSize(ast::Expr &expression)
     return value->getZExtValue();
 }
 
-std::optional<llvm::APInt> QASMConstantEvaluator::evaluateBinary(
+std::optional<llvm::APInt> ConstantEvaluator::evaluateBinary(
     ast::Expr::Operator op,
     ast::Expr* lhsExpression,
     ast::Expr* rhsExpression,
@@ -140,7 +139,7 @@ std::optional<llvm::APInt> QASMConstantEvaluator::evaluateBinary(
     }
 }
 
-std::optional<llvm::APInt> QASMConstantEvaluator::normalizeOperation(
+std::optional<llvm::APInt> ConstantEvaluator::normalizeOperation(
     ast::Expr &expression,
     std::optional<llvm::APInt> value)
 {
@@ -154,7 +153,7 @@ std::optional<llvm::APInt> QASMConstantEvaluator::normalizeOperation(
 }
 
 std::optional<llvm::APInt>
-QASMConstantEvaluator::evaluateInteger(ast::Expr &expression)
+ConstantEvaluator::evaluateInteger(ast::Expr &expression)
 {
     return std::visit(
         [&](auto &node) { return evaluate(expression, node); },
@@ -162,7 +161,7 @@ QASMConstantEvaluator::evaluateInteger(ast::Expr &expression)
 }
 
 std::optional<llvm::APInt>
-QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Literal &node)
+ConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Literal &node)
 {
     auto location = expression.source.Start;
     if (node.kind != ast::Expr::LiteralKind::Integer) {
@@ -191,7 +190,7 @@ QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Literal &node)
 }
 
 std::optional<llvm::APInt>
-QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Name &)
+ConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Name &)
 {
     auto location = expression.source.Start;
     auto* symbol = expression.symbol;
@@ -241,7 +240,7 @@ QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Name &)
 }
 
 std::optional<llvm::APInt>
-QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Cast &node)
+ConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Cast &node)
 {
     auto location = expression.source.Start;
     auto* type = resolveType(node.type, location);
@@ -261,7 +260,7 @@ QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Cast &node)
 }
 
 std::optional<llvm::APInt>
-QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Call &node)
+ConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Call &node)
 {
     auto location = expression.source.Start;
     auto* callee = node.callee ? node.callee->symbol : nullptr;
@@ -303,7 +302,7 @@ QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Call &node)
 }
 
 std::optional<llvm::APInt>
-QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Unary &node)
+ConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Unary &node)
 {
     using Op = ast::Expr::Operator;
     auto location = expression.source.Start;
@@ -330,7 +329,7 @@ QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Unary &node)
 }
 
 std::optional<llvm::APInt>
-QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Binary &node)
+ConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Binary &node)
 {
     return normalizeOperation(
         expression,
@@ -338,7 +337,7 @@ QASMConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Binary &node)
 }
 
 std::optional<llvm::APFloat>
-QASMConstantEvaluator::floatingLiteral(ast::Expr &expression)
+ConstantEvaluator::floatingLiteral(ast::Expr &expression)
 {
     if (auto* operation = std::get_if<ast::Expr::Unary>(&expression.payload)) {
         if (!operation->operand || operation->op != ast::Expr::Operator::Minus)
@@ -364,19 +363,19 @@ QASMConstantEvaluator::floatingLiteral(ast::Expr &expression)
     return value;
 }
 
-bool QASMConstantEvaluator::canEvaluateInteger(const ast::Expr &expression)
+bool ConstantEvaluator::canEvaluateInteger(const ast::Expr &expression)
 {
     return std::visit(
         [&](const auto &node) { return supports(expression, node); },
         expression.payload);
 }
 
-bool QASMConstantEvaluator::supports(
+bool ConstantEvaluator::supports(
     const ast::Expr &,
     const ast::Expr::Literal &node)
 { return node.kind == ast::Expr::LiteralKind::Integer; }
 
-bool QASMConstantEvaluator::supports(
+bool ConstantEvaluator::supports(
     const ast::Expr &,
     const ast::Expr::Unary &node)
 {
@@ -386,7 +385,7 @@ bool QASMConstantEvaluator::supports(
            && canEvaluateInteger(*node.operand);
 }
 
-bool QASMConstantEvaluator::supports(
+bool ConstantEvaluator::supports(
     const ast::Expr &,
     const ast::Expr::Binary &node)
 {
@@ -409,9 +408,7 @@ bool QASMConstantEvaluator::supports(
            && canEvaluateInteger(*node.rhs);
 }
 
-bool QASMConstantEvaluator::supports(
-    const ast::Expr &,
-    const ast::Expr::Cast &node)
+bool ConstantEvaluator::supports(const ast::Expr &, const ast::Expr::Cast &node)
 {
     return node.operand
            && (node.type.kind == ast::Type::Kind::Int
@@ -419,7 +416,7 @@ bool QASMConstantEvaluator::supports(
            && canEvaluateInteger(*node.operand);
 }
 
-bool QASMConstantEvaluator::supports(
+bool ConstantEvaluator::supports(
     const ast::Expr &expression,
     const ast::Expr::Call &node)
 {
@@ -432,7 +429,7 @@ bool QASMConstantEvaluator::supports(
               });
 }
 
-bool QASMConstantEvaluator::supports(
+bool ConstantEvaluator::supports(
     const ast::Expr &expression,
     const ast::Expr::Name &)
 {

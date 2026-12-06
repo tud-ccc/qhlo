@@ -5,12 +5,12 @@
 
 #include "frontend/qasm/QASMFrontend.h"
 
-#include "qasm/ast/QASMAST.h"
-#include "qasm/codegen/QASMMLIRGen.h"
+#include "qasm/ast/AST.h"
+#include "qasm/codegen/MLIRGen.h"
 #include "qasm/qasm2/QASM2Frontend.h"
 #include "qasm/qasm3/QASM3Frontend.h"
-#include "qasm/sema/QASMNameBinding.h"
-#include "qasm/sema/QASMTypeChecker.h"
+#include "qasm/sema/NameBinding.h"
+#include "qasm/sema/TypeChecker.h"
 
 #include <llvm/ADT/StringExtras.h>
 #include <mlir/IR/Diagnostics.h>

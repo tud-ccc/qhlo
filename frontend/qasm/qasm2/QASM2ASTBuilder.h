@@ -7,8 +7,8 @@
 #ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2ASTBUILDER_H
 #define QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2ASTBUILDER_H
 
-#include "qasm/ast/QASMAST.h"
-#include "qasm/parsing/QASMIncludeResolver.h"
+#include "qasm/ast/AST.h"
+#include "qasm/parsing/IncludeResolver.h"
 #include "qasm/qasm2/generated/qasm2ParserBaseVisitor.h"
 
 #include <any>
@@ -22,7 +22,7 @@ public:
     QASM2ASTBuilder(
         ast::ASTContext &context,
         ast::CompilationUnit &unit,
-        QASMIncludeResolver &includeResolver);
+        IncludeResolver &includeResolver);
 
     bool failed() const { return hadError; }
 
@@ -98,7 +98,7 @@ private:
 
     ast::ASTContext &context;
     ast::CompilationUnit &unit;
-    QASMIncludeResolver &includeResolver;
+    IncludeResolver &includeResolver;
     bool hadError = false;
 };
 

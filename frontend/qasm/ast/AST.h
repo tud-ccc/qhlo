@@ -1,6 +1,6 @@
 /// Shared, source-owned OpenQASM syntax and semantic records.
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_AST_QASMAST_H
-#define QUANTUM_MLIR_FRONTEND_QASM_AST_QASMAST_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_AST_AST_H
+#define QUANTUM_MLIR_FRONTEND_QASM_AST_AST_H
 
 #include <cassert>
 #include <cstdint>

@@ -1,14 +1,14 @@
-//===---- QASMTypeChecker.cpp - Shared QASM Semantic Analysis
+//===---- TypeChecker.cpp - Shared QASM Semantic Analysis
 //--------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "qasm/sema/QASMTypeChecker.h"
+#include "qasm/sema/TypeChecker.h"
 
-#include "qasm/ast/QASMAST.h"
-#include "qasm/ast/QASMASTWalk.h"
-#include "qasm/sema/QASMConstantEvaluator.h"
+#include "qasm/ast/AST.h"
+#include "qasm/ast/ASTWalk.h"
+#include "qasm/sema/ConstantEvaluator.h"
 
 #include <algorithm>
 #include <llvm/ADT/APFloat.h>
@@ -94,7 +94,7 @@ class SemanticTypeChecker {
     bool hadError = false;
     bool sizeExpression = false;
     unsigned errorCount = 0;
-    QASMConstantEvaluator constantEvaluator;
+    ConstantEvaluator constantEvaluator;
 
     void diagnose(llvm::SMLoc location, const llvm::Twine &message)
     {
@@ -339,10 +339,9 @@ class SemanticTypeChecker {
     {
         auto* source = expression->type;
         if (!source) return false;
-        bool literalBit =
-            target.kind == Kind::Bit && target.shape.empty() && integer(*source)
-            && expression->isConstant
-            && QASMConstantEvaluator::canEvaluateInteger(*expression);
+        bool literalBit = target.kind == Kind::Bit && target.shape.empty()
+                          && integer(*source) && expression->isConstant
+                          && ConstantEvaluator::canEvaluateInteger(*expression);
         if (literalBit) {
             auto value = constantEvaluator.evaluateInteger(*expression);
             if (!value) return false;
@@ -351,7 +350,7 @@ class SemanticTypeChecker {
         bool constantIntegerInitializer =
             mode == Conversion::ConstantInitializer && integer(target)
             && integer(*source) && expression->isConstant
-            && QASMConstantEvaluator::canEvaluateInteger(*expression);
+            && ConstantEvaluator::canEvaluateInteger(*expression);
         bool constantFloatLiteral =
             mode == Conversion::ConstantInitializer
             && target.kind == Kind::Float && source->kind == Kind::Float
@@ -368,7 +367,7 @@ class SemanticTypeChecker {
         if ((mode == Conversion::Assignment
              || mode == Conversion::ConstantInitializer)
             && integer(target) && expression->isConstant && integer(*source)
-            && QASMConstantEvaluator::canEvaluateInteger(*expression)) {
+            && ConstantEvaluator::canEvaluateInteger(*expression)) {
             auto value = constantEvaluator.evaluateInteger(*expression);
             if (!value) return false;
             bool fits =
@@ -452,7 +451,7 @@ class SemanticTypeChecker {
     bool checkConstantOperation(ast::Expr &expression, ast::Type &type)
     {
         if (!integer(type) || !expression.isConstant
-            || !QASMConstantEvaluator::canEvaluateInteger(expression))
+            || !ConstantEvaluator::canEvaluateInteger(expression))
             return true;
         llvm::SaveAndRestore guard(expression.type, &type);
         auto value = constantEvaluator.evaluateInteger(expression);
@@ -529,7 +528,7 @@ class SemanticTypeChecker {
             return nullptr;
         }
         if (node.rhs->isConstant
-            && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
+            && ConstantEvaluator::canEvaluateInteger(*node.rhs)) {
             auto amount = constantEvaluator.evaluateInteger(*node.rhs);
             if (!amount) return nullptr;
             if (amount->isNegative()) {
@@ -582,7 +581,7 @@ class SemanticTypeChecker {
             return nullptr;
         if ((node.op == Op::Divide || node.op == Op::Remainder) && integer(*rhs)
             && node.rhs->isConstant
-            && QASMConstantEvaluator::canEvaluateInteger(*node.rhs)) {
+            && ConstantEvaluator::canEvaluateInteger(*node.rhs)) {
             auto divisor = constantEvaluator.evaluateInteger(*node.rhs);
             if (!divisor) return nullptr;
             if (divisor->isZero()) {
@@ -873,7 +872,7 @@ class SemanticTypeChecker {
     std::optional<int64_t> constantIndex(ast::Expr &expression)
     {
         if (!expression.isConstant) return std::nullopt;
-        if (!QASMConstantEvaluator::canEvaluateInteger(expression)) {
+        if (!ConstantEvaluator::canEvaluateInteger(expression)) {
             diagnose(
                 expression.source.Start,
                 "constant index expression is not supported yet");

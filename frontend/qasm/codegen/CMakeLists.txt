@@ -1,5 +1,5 @@
 add_mlir_library(QuantumQASMMLIRGen
-    QASMMLIRGen.cpp
+    MLIRGen.cpp
     NativeQuantumGate.cpp
 
     EXCLUDE_FROM_LIBMLIR

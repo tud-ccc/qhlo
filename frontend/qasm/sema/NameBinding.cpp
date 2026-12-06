@@ -1,13 +1,13 @@
-//===---- QASMNameBinding.cpp - Shared QASM Semantic Analysis
+//===---- NameBinding.cpp - Shared QASM Semantic Analysis
 //--------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "qasm/sema/QASMNameBinding.h"
+#include "qasm/sema/NameBinding.h"
 
-#include "qasm/ast/QASMAST.h"
-#include "qasm/ast/QASMASTWalk.h"
+#include "qasm/ast/AST.h"
+#include "qasm/ast/ASTWalk.h"
 
 #include <llvm/ADT/Twine.h>
 #include <llvm/Support/SaveAndRestore.h>

@@ -27,7 +27,7 @@ ast::CompilationUnit* parseQASM3(
     auto* program = parsed.parseProgram();
     if (!program || parsed.failed()) return nullptr;
 
-    QASMIncludeResolver includeResolver;
+    IncludeResolver includeResolver;
     includeResolver.enterSource(filename);
     QASM3ASTBuilder builder(context, *unit, includeResolver);
     builder.visit(program);

@@ -1,11 +1,11 @@
-//===---- QASMMLIRGen.cpp - Shared QASM AST to QILLR Generation ---------===//
+//===---- MLIRGen.cpp - Shared QASM AST to QILLR Generation ---------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "qasm/codegen/QASMMLIRGen.h"
+#include "qasm/codegen/MLIRGen.h"
 
-#include "qasm/ast/QASMAST.h"
+#include "qasm/ast/AST.h"
 
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/MLIRContext.h>

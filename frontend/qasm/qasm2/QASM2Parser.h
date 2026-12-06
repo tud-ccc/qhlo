@@ -6,15 +6,15 @@
 #ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2PARSER_H
 #define QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2PARSER_H
 
-#include "qasm/parsing/QASMParserSupport.h"
+#include "qasm/parsing/ParserSupport.h"
 #include "qasm/qasm2/generated/qasm2Lexer.h"
 #include "qasm/qasm2/generated/qasm2Parser.h"
 
 namespace quantum::frontend::qasm2 {
 
-class QASM2Parser final : public QASMParserBase<qasm2Lexer, qasm2Parser> {
+class QASM2Parser final : public ParserBase<qasm2Lexer, qasm2Parser> {
 public:
-    using QASMParserBase::QASMParserBase;
+    using ParserBase::ParserBase;
 
     qasm2Parser::IncludeFileContext* parseInclude()
     { return getParser().includeFile(); }

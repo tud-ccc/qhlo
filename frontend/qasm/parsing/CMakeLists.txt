@@ -1,5 +1,5 @@
 add_library(QuantumQASMParsing
-    QASMIncludeResolver.cpp
+    IncludeResolver.cpp
 )
 
 llvm_update_compile_flags(QuantumQASMParsing)

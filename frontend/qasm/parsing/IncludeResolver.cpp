@@ -1,9 +1,9 @@
-//===---- QASMIncludeResolver.cpp -  OpenQASM Include Resolution --------===//
+//===---- IncludeResolver.cpp -  OpenQASM Include Resolution --------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#include "qasm/parsing/QASMIncludeResolver.h"
+#include "qasm/parsing/IncludeResolver.h"
 
 #include <cassert>
 #include <llvm/ADT/STLExtras.h>
@@ -29,22 +29,22 @@ static std::string getSourceIdentity(llvm::StringRef filename)
     return path.str().str();
 }
 
-bool QASMIncludeResolver::isSourceActive(llvm::StringRef filename) const
+bool IncludeResolver::isSourceActive(llvm::StringRef filename) const
 { return llvm::is_contained(activeSources, getSourceIdentity(filename)); }
 
-void QASMIncludeResolver::enterSource(llvm::StringRef filename)
+void IncludeResolver::enterSource(llvm::StringRef filename)
 {
     assert(!isSourceActive(filename) && "recursive include must be rejected");
     activeSources.push_back(getSourceIdentity(filename));
 }
 
-void QASMIncludeResolver::leaveSource()
+void IncludeResolver::leaveSource()
 {
     assert(!activeSources.empty() && "no source is active");
     activeSources.pop_back();
 }
 
-void QASMIncludeResolver::addBuiltin(
+void IncludeResolver::addBuiltin(
     llvm::StringRef name,
     llvm::StringRef source,
     llvm::StringRef logicalFilename)
@@ -57,7 +57,7 @@ void QASMIncludeResolver::addBuiltin(
         });
 }
 
-void QASMIncludeResolver::addSearchPath(llvm::StringRef path)
+void IncludeResolver::addSearchPath(llvm::StringRef path)
 { searchPaths.push_back(path.str()); }
 
 static llvm::Expected<ResolvedInclude> readIncludeFile(llvm::StringRef path)
@@ -77,7 +77,7 @@ static llvm::Expected<ResolvedInclude> readIncludeFile(llvm::StringRef path)
     };
 }
 
-llvm::Expected<ResolvedInclude> QASMIncludeResolver::resolve(
+llvm::Expected<ResolvedInclude> IncludeResolver::resolve(
     llvm::StringRef includeName,
     llvm::StringRef includingFile) const
 {

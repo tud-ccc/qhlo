@@ -16,7 +16,7 @@ namespace quantum::frontend::qasm2 {
 QASM2ASTBuilder::QASM2ASTBuilder(
     ast::ASTContext &context,
     ast::CompilationUnit &unit,
-    QASMIncludeResolver &includeResolver)
+    IncludeResolver &includeResolver)
         : context(context),
           unit(unit),
           includeResolver(includeResolver)

@@ -6,7 +6,7 @@
 #ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2FRONTEND_H
 #define QUANTUM_MLIR_FRONTEND_QASM_QASM2_QASM2FRONTEND_H
 
-#include "qasm/ast/QASMAST.h"
+#include "qasm/ast/AST.h"
 
 #include <llvm/ADT/StringRef.h>
 

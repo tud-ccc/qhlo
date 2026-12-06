@@ -28,7 +28,7 @@ ast::CompilationUnit* parseQASM2(
     auto* program = parsed.parseProgram();
     if (!program || parsed.failed()) return nullptr;
 
-    QASMIncludeResolver includeResolver;
+    IncludeResolver includeResolver;
     includeResolver.addBuiltin("qelib1.inc", getQELib1Source(), "<qelib1.inc>");
     includeResolver.enterSource(filename);
     QASM2ASTBuilder builder(context, *unit, includeResolver);

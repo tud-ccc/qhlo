@@ -1,11 +1,11 @@
-//===---- QASMTypeChecker.h - Shared QASM Semantic Analysis
+//===---- TypeChecker.h - Shared QASM Semantic Analysis
 //----------------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMTYPECHECKER_H
-#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMTYPECHECKER_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_SEMA_TYPECHECKER_H
+#define QUANTUM_MLIR_FRONTEND_QASM_SEMA_TYPECHECKER_H
 
 namespace quantum::frontend {
 namespace ast {
@@ -18,4 +18,4 @@ checkTypes(ast::ASTContext &context, ast::CompilationUnit &root);
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_SEMA_QASMTYPECHECKER_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_SEMA_TYPECHECKER_H

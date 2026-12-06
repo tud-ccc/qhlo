@@ -1,7 +1,7 @@
 add_library(QuantumQASMSemanticAnalysis
-    QASMNameBinding.cpp
-    QASMTypeChecker.cpp
-    QASMConstantEvaluator.cpp
+    NameBinding.cpp
+    TypeChecker.cpp
+    ConstantEvaluator.cpp
 )
 
 llvm_update_compile_flags(QuantumQASMSemanticAnalysis)

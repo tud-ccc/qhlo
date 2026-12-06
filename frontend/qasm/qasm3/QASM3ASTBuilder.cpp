@@ -44,7 +44,7 @@ static ast::Expr::Operator getBinaryOperator(llvm::StringRef spelling)
 QASM3ASTBuilder::QASM3ASTBuilder(
     ast::ASTContext &context,
     ast::CompilationUnit &unit,
-    QASMIncludeResolver &includeResolver)
+    IncludeResolver &includeResolver)
         : context(context),
           unit(unit),
           includeResolver(includeResolver)

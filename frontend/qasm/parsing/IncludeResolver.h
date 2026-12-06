@@ -1,10 +1,10 @@
-//===---- QASMIncludeResolver.h -  OpenQASM Include Resolution ----------===//
+//===---- IncludeResolver.h -  OpenQASM Include Resolution ----------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMINCLUDERESOLVER_H
-#define QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMINCLUDERESOLVER_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_PARSING_INCLUDERESOLVER_H
+#define QUANTUM_MLIR_FRONTEND_QASM_PARSING_INCLUDERESOLVER_H
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
@@ -20,7 +20,7 @@ struct ResolvedInclude {
     std::string source;
 };
 
-class QASMIncludeResolver {
+class IncludeResolver {
 public:
     void addBuiltin(
         llvm::StringRef name,
@@ -47,4 +47,4 @@ private:
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMINCLUDERESOLVER_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_PARSING_INCLUDERESOLVER_H

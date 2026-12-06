@@ -1,10 +1,10 @@
-//===---- QASMParserSupport.h -  OpenQASM Parser Support -----------===//
+//===---- ParserSupport.h -  OpenQASM Parser Support -----------===//
 //
 // @author  Lars Schütze (lars.schuetze@tu-dresden.de)
 //===----------------------------------------------------------------------===//
 
-#ifndef QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMPARSERSUPPORT_H
-#define QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMPARSERSUPPORT_H
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_PARSING_PARSERSUPPORT_H
+#define QUANTUM_MLIR_FRONTEND_QASM_PARSING_PARSERSUPPORT_H
 
 #include <antlr4-runtime.h>
 #include <llvm/ADT/StringRef.h>
@@ -72,9 +72,9 @@ inline llvm::SMRange getSourceRange(
         llvm::SMLoc::getFromPointer(end.getPointer() + stop->getText().size())};
 }
 
-class QASMErrorListener final : public antlr4::BaseErrorListener {
+class ErrorListener final : public antlr4::BaseErrorListener {
 public:
-    QASMErrorListener(llvm::SourceMgr &sources, unsigned sourceBuffer)
+    ErrorListener(llvm::SourceMgr &sources, unsigned sourceBuffer)
             : sources(sources),
               sourceBuffer(sourceBuffer)
     {}
@@ -103,9 +103,9 @@ private:
 };
 
 template<typename LexerT, typename ParserT>
-class QASMParserBase {
+class ParserBase {
 public:
-    QASMParserBase(llvm::SourceMgr &sources, unsigned sourceBuffer)
+    ParserBase(llvm::SourceMgr &sources, unsigned sourceBuffer)
             : errorListener(sources, sourceBuffer),
               source(sources.getMemoryBuffer(sourceBuffer)->getBuffer().str()),
               filename(sources.getMemoryBuffer(sourceBuffer)
@@ -126,10 +126,10 @@ public:
     }
 
     // ANTLR objects retain pointers to other members of this source.
-    QASMParserBase(const QASMParserBase &) = delete;
-    QASMParserBase &operator=(const QASMParserBase &) = delete;
-    QASMParserBase(QASMParserBase &&) = delete;
-    QASMParserBase &operator=(QASMParserBase &&) = delete;
+    ParserBase(const ParserBase &) = delete;
+    ParserBase &operator=(const ParserBase &) = delete;
+    ParserBase(ParserBase &&) = delete;
+    ParserBase &operator=(ParserBase &&) = delete;
 
     llvm::StringRef getFilename() const { return filename; }
 
@@ -139,7 +139,7 @@ protected:
     ParserT &getParser() { return parser; }
 
 private:
-    QASMErrorListener errorListener;
+    ErrorListener errorListener;
     // Declaration order matters because later objects reference earlier
     // ones.
     std::string source;
@@ -153,4 +153,4 @@ private:
 
 } // namespace quantum::frontend
 
-#endif // QUANTUM_MLIR_FRONTEND_QASM_PARSING_QASMPARSERSUPPORT_H
+#endif // QUANTUM_MLIR_FRONTEND_QASM_PARSING_PARSERSUPPORT_H
