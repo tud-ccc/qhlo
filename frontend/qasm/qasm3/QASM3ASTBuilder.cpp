@@ -64,6 +64,35 @@ std::any QASM3ASTBuilder::unimplemented(llvm::StringRef method)
     return {};
 }
 
+std::any QASM3ASTBuilder::visitChildren(antlr4::tree::ParseTree* node)
+{
+    if (hadError) return {};
+    auto* rule = dynamic_cast<antlr4::ParserRuleContext*>(node);
+    assert(rule && "expected a parser rule");
+    // Only transparent grammar wrappers may inherit child traversal. Pending
+    // constructs must not masquerade as an AST node returned by their children.
+    switch (rule->getRuleIndex()) {
+    case qasm3Parser::RuleStatementOrScope:
+        return qasm3ParserBaseVisitor::visitChildren(node);
+    case qasm3Parser::RuleStatement:
+    {
+        auto* statement = static_cast<qasm3Parser::StatementContext*>(rule);
+        if (statement->annotation().empty())
+            return qasm3ParserBaseVisitor::visitChildren(node);
+        rule = statement->annotation(0);
+        break;
+    }
+    default: break;
+    }
+    context.sources.PrintMessage(
+        getSourceRange(context.sources, unit.sourceBuffer, rule).Start,
+        llvm::SourceMgr::DK_Error,
+        "OpenQASM 3 construct '" + rule->getStart()->getText()
+            + "' is not supported");
+    hadError = true;
+    return {};
+}
+
 ast::Stmt* QASM3ASTBuilder::buildStatement(antlr4::ParserRuleContext* statement)
 {
     auto result = visit(statement);
@@ -240,8 +269,27 @@ std::any QASM3ASTBuilder::visitScope(qasm3Parser::ScopeContext* ctx)
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
-std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext*)
-{ return unimplemented("visitIfStatement"); }
+std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext* ctx)
+{
+    auto* condition = visitExpression(ctx->expression());
+    if (!condition) return {};
+    auto* body = buildStatement(ctx->if_body);
+    if (!body) return {};
+    ast::Stmt* elseBody = nullptr;
+    if (ctx->else_body) {
+        elseBody = buildStatement(ctx->else_body);
+        if (!elseBody) return {};
+    }
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Control{
+                               .kind = ast::Stmt::Control::Kind::If,
+                               .condition = condition,
+                               .body = body,
+                               .elseBody = elseBody},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
+}
 
 std::any
 QASM3ASTBuilder::visitWhileStatement(qasm3Parser::WhileStatementContext*)

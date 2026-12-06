@@ -27,6 +27,8 @@ public:
 
     bool failed() const { return hadError; }
 
+    std::any visitChildren(antlr4::tree::ParseTree* node) override;
+
     std::any visitProgram(qasm3Parser::ProgramContext* ctx) override;
 
     std::any visitScope(qasm3Parser::ScopeContext* ctx) override;

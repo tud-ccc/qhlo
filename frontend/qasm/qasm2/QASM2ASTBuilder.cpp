@@ -378,8 +378,37 @@ std::any QASM2ASTBuilder::visitOpaqueDeclarationStatement(
     return {};
 }
 
-std::any QASM2ASTBuilder::visitIfStatement(qasm2Parser::IfStatementContext*)
-{ return unimplemented("visitIfStatement"); }
+std::any QASM2ASTBuilder::visitIfStatement(qasm2Parser::IfStatementContext* ctx)
+{
+    auto* name = ctx->Identifier()->getSymbol();
+    auto* lhs = context.addExpr(
+        ast::Expr{
+            ast::Expr::Name{name->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, name)});
+    auto* literal = ctx->DecimalIntegerLiteral()->getSymbol();
+    auto* rhs = context.addExpr(
+        ast::Expr{
+            ast::Expr::Literal{
+                               ast::Expr::LiteralKind::Integer,
+                               literal->getText()},
+            getSourceRange(context.sources, unit.sourceBuffer, literal)
+    });
+    auto* condition = context.addExpr(
+        ast::Expr{
+            ast::Expr::Binary{ast::Expr::Operator::Equal, lhs, rhs},
+            llvm::SMRange{lhs->source.Start, rhs->source.End}
+    });
+    auto* body = buildStatement(ctx->quantumOperation());
+    if (!body) return {};
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Control{
+                               .kind = ast::Stmt::Control::Kind::If,
+                               .condition = condition,
+                               .body = body},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
+}
 
 std::any QASM2ASTBuilder::visitParenthesisExpression(
     qasm2Parser::ParenthesisExpressionContext* ctx)
