@@ -22,7 +22,8 @@ struct ResolvedInclude {
 
 class IncludeResolver {
 public:
-    void addBuiltin(
+    /// Register a source used when no filesystem include is found.
+    void addFallback(
         llvm::StringRef name,
         llvm::StringRef source,
         llvm::StringRef logicalFilename);
@@ -41,7 +42,7 @@ public:
 
 private:
     llvm::SmallVector<std::string> activeSources;
-    llvm::StringMap<ResolvedInclude> builtins;
+    llvm::StringMap<ResolvedInclude> fallbacks;
     llvm::SmallVector<std::string> searchPaths;
 };
 

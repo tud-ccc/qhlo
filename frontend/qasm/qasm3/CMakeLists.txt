@@ -62,6 +62,33 @@ target_link_libraries(QuantumQASM3Parser
 )
 
 ################################################################################
+# Embedded stdgates.inc
+################################################################################
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/stdgates.inc"
+)
+
+file(READ
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/stdgates.inc"
+    STDGATES_SOURCE
+)
+
+set(QASM3_GENERATED_RESOURCE_DIR
+    "${CMAKE_CURRENT_BINARY_DIR}/resources"
+)
+
+file(MAKE_DIRECTORY
+    "${QASM3_GENERATED_RESOURCE_DIR}"
+)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/StdGates.h.in"
+    "${QASM3_GENERATED_RESOURCE_DIR}/StdGates.h"
+    @ONLY
+)
+
+################################################################################
 # The QASM 3.x frontend
 ################################################################################
 

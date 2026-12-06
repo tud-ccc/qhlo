@@ -8,9 +8,11 @@
 #include <cassert>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallString.h>
+#include <llvm/Support/ErrorOr.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
+#include <system_error>
 
 namespace quantum::frontend {
 
@@ -44,12 +46,12 @@ void IncludeResolver::leaveSource()
     activeSources.pop_back();
 }
 
-void IncludeResolver::addBuiltin(
+void IncludeResolver::addFallback(
     llvm::StringRef name,
     llvm::StringRef source,
     llvm::StringRef logicalFilename)
 {
-    builtins.try_emplace(
+    fallbacks.try_emplace(
         name,
         ResolvedInclude{
             .filename = logicalFilename.str(),
@@ -60,60 +62,54 @@ void IncludeResolver::addBuiltin(
 void IncludeResolver::addSearchPath(llvm::StringRef path)
 { searchPaths.push_back(path.str()); }
 
-static llvm::Expected<ResolvedInclude> readIncludeFile(llvm::StringRef path)
+static llvm::ErrorOr<ResolvedInclude> readIncludeFile(llvm::StringRef path)
 {
     auto buffer = llvm::MemoryBuffer::getFile(path);
+    if (!buffer) return buffer.getError();
+    return ResolvedInclude{path.str(), (*buffer)->getBuffer().str()};
+}
 
-    if (!buffer) {
-        return llvm::createStringError(
-            buffer.getError(),
-            "cannot open include file '%s'",
-            path.str().c_str());
-    }
-
-    return ResolvedInclude{
-        .filename = path.str(),
-        .source = (*buffer)->getBuffer().str(),
-    };
+static llvm::Error includeReadError(llvm::StringRef path, std::error_code error)
+{
+    return llvm::createStringError(
+        error,
+        "cannot open include file '%s'",
+        path.str().c_str());
 }
 
 llvm::Expected<ResolvedInclude> IncludeResolver::resolve(
     llvm::StringRef includeName,
     llvm::StringRef includingFile) const
 {
-    // 1. Built-in resources have precedence.
-    if (auto it = builtins.find(includeName); it != builtins.end())
-        return it->second;
+    if (llvm::sys::path::is_absolute(includeName)) {
+        auto result = readIncludeFile(includeName);
+        if (!result) return includeReadError(includeName, result.getError());
+        return std::move(*result);
+    }
 
-    // Absolute paths must not be appended to the including directory.
-    if (llvm::sys::path::is_absolute(includeName))
-        return readIncludeFile(includeName);
-
-    // 2. Resolve relative to the including file.
-    //
-    // Ignore synthetic filenames such as "<qelib1.inc>".
+    llvm::SmallVector<llvm::SmallString<256>, 2> candidates;
     if (!includingFile.empty() && !includingFile.starts_with("<")) {
-
         llvm::SmallString<256> path(includingFile);
         llvm::sys::path::remove_filename(path);
         llvm::sys::path::append(path, includeName);
-
-        if (auto result = readIncludeFile(path))
-            return result;
-        else
-            llvm::consumeError(result.takeError());
+        candidates.push_back(std::move(path));
     }
-
-    // 3. Search explicitly configured include directories.
     for (const std::string &searchPath : searchPaths) {
         llvm::SmallString<256> path(searchPath);
         llvm::sys::path::append(path, includeName);
-
-        if (auto result = readIncludeFile(path))
-            return result;
-        else
-            llvm::consumeError(result.takeError());
+        candidates.push_back(std::move(path));
     }
+    for (const auto &path : candidates) {
+        auto result = readIncludeFile(path);
+        if (result) return std::move(*result);
+        auto error = result.getError();
+        // Only absent candidates permit trying another source.
+        if (error != std::errc::no_such_file_or_directory
+            && error != std::errc::not_a_directory)
+            return includeReadError(path, error);
+    }
+    if (auto it = fallbacks.find(includeName); it != fallbacks.end())
+        return it->second;
 
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),

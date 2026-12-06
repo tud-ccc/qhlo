@@ -7,6 +7,7 @@
 
 #include "qasm/qasm3/QASM3ASTBuilder.h"
 #include "qasm/qasm3/QASM3Parser.h"
+#include "qasm/qasm3/resources/StdGates.h"
 
 #include <llvm/Support/MemoryBuffer.h>
 
@@ -28,6 +29,10 @@ ast::CompilationUnit* parseQASM3(
     if (!program || parsed.failed()) return nullptr;
 
     IncludeResolver includeResolver;
+    includeResolver.addFallback(
+        "stdgates.inc",
+        getStdGatesSource(),
+        "<stdgates.inc>");
     includeResolver.enterSource(filename);
     QASM3ASTBuilder builder(context, *unit, includeResolver);
     builder.visit(program);

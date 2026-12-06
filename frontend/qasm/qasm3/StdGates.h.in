@@ -1,0 +1,14 @@
+/// Embedded OpenQASM 3.0 standard gate library.
+#ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM3_STDGATES_H
+#define QUANTUM_MLIR_FRONTEND_QASM_QASM3_STDGATES_H
+
+#include "llvm/ADT/StringRef.h"
+
+namespace quantum::frontend::qasm3 {
+inline constexpr char StdGatesSource[] = R"STDGATES(
+@STDGATES_SOURCE@
+)STDGATES";
+
+inline llvm::StringRef getStdGatesSource() { return StdGatesSource; }
+} // namespace quantum::frontend::qasm3
+#endif

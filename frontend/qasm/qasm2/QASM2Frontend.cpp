@@ -29,7 +29,10 @@ ast::CompilationUnit* parseQASM2(
     if (!program || parsed.failed()) return nullptr;
 
     IncludeResolver includeResolver;
-    includeResolver.addBuiltin("qelib1.inc", getQELib1Source(), "<qelib1.inc>");
+    includeResolver.addFallback(
+        "qelib1.inc",
+        getQELib1Source(),
+        "<qelib1.inc>");
     includeResolver.enterSource(filename);
     QASM2ASTBuilder builder(context, *unit, includeResolver);
     builder.visit(program);
