@@ -178,6 +178,8 @@ class SemanticTypeChecker {
 
     void visit(ast::Stmt &statement, ast::Stmt::Assignment &assignment);
 
+    void visit(ast::Stmt &statement, ast::Stmt::Action &action);
+
     std::optional<ScalarQubit> scalarQubit(ast::Expr &expression);
 
     ast::Type* checkGateSignature(ast::Stmt &statement, ast::Stmt::Gate &call);

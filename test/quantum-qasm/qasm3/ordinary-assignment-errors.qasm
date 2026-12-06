@@ -53,7 +53,7 @@ n += 1;
 // -----
 
 OPENQASM 3.0;
-qubit q;
+qubit[1] q;
 bit b;
 b = measure q;
-// CHECK: error: measurement assignment validation is not implemented yet
+// CHECK: error: measurement source and destination shapes must match

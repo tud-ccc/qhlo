@@ -270,6 +270,21 @@ bool SemanticTypeChecker::checkConversion(
 {
     auto* source = expression->type;
     if (!source) return false;
+    if (mode != Conversion::Explicit
+        && std::holds_alternative<ast::Expr::Measure>(expression->payload)) {
+        if (target.kind != Kind::Bit) {
+            diagnose(
+                expression->source.Start,
+                "measurement destination must have bit type");
+            return false;
+        }
+        if (source->shape != target.shape) {
+            diagnose(
+                expression->source.Start,
+                "measurement source and destination shapes must match");
+            return false;
+        }
+    }
     bool literalBit = target.kind == Kind::Bit && target.shape.empty()
                       && integer(*source) && expression->isConstant
                       && ConstantEvaluator::canEvaluateInteger(*expression);

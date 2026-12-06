@@ -94,15 +94,6 @@ void SemanticTypeChecker::visit(
             "assignment requires a target and a value");
         return;
     }
-    if (!assignment.compound
-        && std::holds_alternative<ast::Expr::Measure>(
-            assignment.value->payload)) {
-        if (!typeExpression(assignment.value)) return;
-        diagnose(
-            statement.source.Start,
-            "measurement assignment validation is not implemented yet");
-        return;
-    }
     auto* target = typeExpression(assignment.target);
     if (!target) return;
     if (!isWritable(*assignment.target) || target->kind == Kind::Qubit
@@ -118,6 +109,45 @@ void SemanticTypeChecker::visit(
     }
     if (!typeExpression(assignment.value, target)) return;
     convert(assignment.value, *target, Conversion::Assignment);
+}
+
+void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
+{
+    if (action.kind == ast::Stmt::Action::Kind::Reset
+        || action.kind == ast::Stmt::Action::Kind::Barrier) {
+        for (auto*&operand : action.operands)
+            if (operand) typeExpression(operand);
+        return;
+    }
+    if (action.kind != ast::Stmt::Action::Kind::Expression) {
+        diagnose(statement.source.Start, "unsupported action");
+        return;
+    }
+    if (unit->language != ast::Language::QASM3) {
+        diagnose(
+            statement.source.Start,
+            "expression actions require OpenQASM 3");
+        return;
+    }
+    if (action.operands.size() != 1 || !action.operands[0]) {
+        diagnose(
+            statement.source.Start,
+            "expression action requires exactly one operand");
+        return;
+    }
+    auto*&expression = action.operands[0];
+    if (std::holds_alternative<ast::Expr::Measure>(expression->payload)) {
+        typeExpression(expression);
+        return;
+    }
+    if (std::holds_alternative<ast::Expr::Call>(expression->payload)) {
+        if (!typeExpression(expression)) return;
+        diagnose(
+            statement.source.Start,
+            "quantum-call expression actions are not supported");
+        return;
+    }
+    diagnose(statement.source.Start, "unsupported expression action");
 }
 
 std::optional<SemanticTypeChecker::ScalarQubit>

@@ -334,14 +334,36 @@ ast::Type* SemanticTypeChecker::typeBuiltinCall(
 ast::Type*
 SemanticTypeChecker::typeCall(ast::Expr &expression, ast::Expr::Call &call)
 {
+    if (!call.callee) {
+        diagnose(expression.source.Start, "call expression requires a callee");
+        return nullptr;
+    }
     if (!typeExpression(call.callee)) return nullptr;
-    for (auto*&arg : call.arguments)
+    for (auto*&arg : call.arguments) {
+        if (!arg) {
+            diagnose(
+                expression.source.Start,
+                "missing call argument expression");
+            return nullptr;
+        }
         if (!typeExpression(arg)) return nullptr;
-    for (auto*&operand : call.operands)
+    }
+    for (auto*&operand : call.operands) {
+        if (!operand) {
+            diagnose(expression.source.Start, "missing quantum-call operand");
+            return nullptr;
+        }
         if (!typeExpression(operand)) return nullptr;
+    }
     auto* callee = call.callee->symbol;
     if (callee && !callee->declaration
         && callee->kind == ast::SymbolKind::Extern) {
+        if (!call.operands.empty()) {
+            diagnose(
+                expression.source.Start,
+                "built-in functions do not accept quantum operands");
+            return nullptr;
+        }
         auto* result = typeBuiltinCall(expression, call, *callee);
         if (!result) return nullptr;
         ast::Type signature;
@@ -848,14 +870,42 @@ ast::Type* SemanticTypeChecker::visit(
     ast::Expr::Measure &node,
     ast::Type*)
 {
+    if (!node.operand) {
+        diagnose(expression.source.Start, "measurement requires an operand");
+        return nullptr;
+    }
+    auto errorBefore = errorCount;
     auto* operand = typeExpression(node.operand);
-    if (!operand) return nullptr;
+    if (!operand) {
+        if (errorCount == errorBefore)
+            diagnose(
+                expression.source.Start,
+                "measurement operand has no resolved type");
+        return nullptr;
+    }
     if (operand->kind != Kind::Qubit) {
         diagnose(
             expression.source.Start,
             "measurement requires quantum operands");
         return nullptr;
     }
+    if (node.operand->category != ast::Expr::ValueCategory::Reference) {
+        diagnose(
+            expression.source.Start,
+            "measurement requires a quantum reference");
+        return nullptr;
+    }
+    if (operand->width || operand->element || operand->shape.size() > 1
+        || (!operand->shape.empty() && !operand->shape[0])) {
+        diagnose(
+            expression.source.Start,
+            "measurement requires a scalar qubit or a statically sized "
+            "qubit register");
+        return nullptr;
+    }
+    // A measurement yields a value snapshot, not a reference to its source.
+    expression.category = ast::Expr::ValueCategory::Value;
+    expression.isConstant = false;
     return context.addType(
         ast::Type{.kind = Kind::Bit, .shape = operand->shape});
 }
