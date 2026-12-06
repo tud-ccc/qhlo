@@ -291,23 +291,21 @@ QASM3ASTBuilder::visitForStatement(qasm3Parser::ForStatementContext* ctx)
                             unit.sourceBuffer,
                             ctx->Identifier()->getSymbol())
                             .End;
-    auto* variable = context.addStmt(
-        ast::Stmt{
-            ast::Stmt::Declaration{
-                                   .kind = ast::SymbolKind::Variable,
-                                   .name = ctx->Identifier()->getText(),
-                                   .type = std::move(*type)},
-            variableRange
-    });
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Variable,
+        .name = ctx->Identifier()->getText(),
+        .type = std::move(*type)};
+    auto* variable =
+        context.addStmt(ast::Stmt{std::move(declaration), variableRange});
+    ast::Stmt::Control control{
+        .kind = ast::Stmt::Control::Kind::For,
+        .variable = variable,
+        .iterable = iterable,
+        .body = body};
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Control{
-                               .kind = ast::Stmt::Control::Kind::For,
-                               .variable = variable,
-                               .iterable = iterable,
-                               .body = body},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)
-    });
+            std::move(control),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext* ctx)
@@ -321,20 +319,33 @@ std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext* ctx)
         elseBody = buildStatement(ctx->else_body);
         if (!elseBody) return {};
     }
+    ast::Stmt::Control control{
+        .kind = ast::Stmt::Control::Kind::If,
+        .condition = condition,
+        .body = body,
+        .elseBody = elseBody};
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Control{
-                               .kind = ast::Stmt::Control::Kind::If,
-                               .condition = condition,
-                               .body = body,
-                               .elseBody = elseBody},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)
-    });
+            std::move(control),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any
-QASM3ASTBuilder::visitWhileStatement(qasm3Parser::WhileStatementContext*)
-{ return unimplemented("visitWhileStatement"); }
+QASM3ASTBuilder::visitWhileStatement(qasm3Parser::WhileStatementContext* ctx)
+{
+    auto* condition = visitExpression(ctx->expression());
+    if (!condition) return {};
+    auto* body = buildStatement(ctx->body);
+    if (!body) return {};
+    ast::Stmt::Control control{
+        .kind = ast::Stmt::Control::Kind::While,
+        .condition = condition,
+        .body = body};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(control),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
 
 std::any QASM3ASTBuilder::visitIncludeStatement(
     qasm3Parser::IncludeStatementContext* ctx)

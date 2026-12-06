@@ -400,14 +400,14 @@ std::any QASM2ASTBuilder::visitIfStatement(qasm2Parser::IfStatementContext* ctx)
     });
     auto* body = buildStatement(ctx->quantumOperation());
     if (!body) return {};
+    ast::Stmt::Control control{
+        .kind = ast::Stmt::Control::Kind::If,
+        .condition = condition,
+        .body = body};
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Control{
-                               .kind = ast::Stmt::Control::Kind::If,
-                               .condition = condition,
-                               .body = body},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)
-    });
+            std::move(control),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any QASM2ASTBuilder::visitParenthesisExpression(
