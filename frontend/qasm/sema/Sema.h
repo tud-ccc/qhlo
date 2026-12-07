@@ -19,8 +19,6 @@ class SemanticTypeChecker {
     ast::Symbol* callable = nullptr;
     bool hadError = false;
     bool sizeExpression = false;
-    bool inLoopBody = false;
-    bool inSwitchArm = false;
     unsigned errorCount = 0;
     ConstantEvaluator constantEvaluator;
 
@@ -159,7 +157,10 @@ class SemanticTypeChecker {
 
     bool validateGateBody(ast::Stmt* statement, ast::Symbol* gate);
 
-    bool validateGate(ast::Stmt &statement, ast::Stmt::Declaration &gate);
+    bool validateGate(
+        ast::Stmt &statement,
+        ast::Stmt::Declaration &gate,
+        const ast::Scope &scope);
 
     bool recordReference(ast::Expr &expression, ast::ReferenceView view);
 
@@ -169,11 +170,13 @@ class SemanticTypeChecker {
 
     void typeVariableDeclaration(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &declaration);
+        ast::Stmt::Declaration &declaration,
+        const ast::Scope &scope);
 
     bool validateSubroutine(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &declaration);
+        ast::Stmt::Declaration &declaration,
+        const ast::Scope &scope);
 
     bool
     validateSubroutineBody(ast::Stmt* statement, bool returnAllowed = true);
@@ -185,8 +188,10 @@ class SemanticTypeChecker {
         ast::Stmt &statement,
         ast::Stmt::Declaration &declaration);
 
-    void
-    visitDeclaration(ast::Stmt &statement, ast::Stmt::Declaration &declaration);
+    void visitDeclaration(
+        ast::Stmt &statement,
+        ast::Stmt::Declaration &declaration,
+        const ast::Scope &scope);
 
     bool isWritable(const ast::Expr &expression) const;
 
@@ -194,7 +199,10 @@ class SemanticTypeChecker {
         ast::Stmt &statement,
         ast::Stmt::Assignment &assignment);
 
-    void visit(ast::Stmt &statement, ast::Stmt::Assignment &assignment);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Assignment &assignment,
+        const ast::Scope &scope);
 
     bool checkQuantumReference(ast::Expr*&operand, llvm::StringRef operation);
 
@@ -202,7 +210,10 @@ class SemanticTypeChecker {
 
     void checkBarrier(ast::Stmt &statement, ast::Stmt::Action &action);
 
-    void visit(ast::Stmt &statement, ast::Stmt::Action &action);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Action &action,
+        const ast::Scope &scope);
 
     bool checkGateModifiers(ast::Stmt::Gate &call, size_t &quantum);
 
@@ -215,7 +226,8 @@ class SemanticTypeChecker {
 
     void checkGateOperands(ast::Stmt &statement, ast::Stmt::Gate &call);
 
-    void visit(ast::Stmt &statement, ast::Stmt::Gate &call);
+    void
+    visit(ast::Stmt &statement, ast::Stmt::Gate &call, const ast::Scope &scope);
 
     bool checkForRange(
         ast::Expr &iterable,
@@ -224,9 +236,15 @@ class SemanticTypeChecker {
 
     bool checkForIterable(ast::Expr &iterable, ast::Type &target);
 
-    void checkFor(ast::Stmt &statement, ast::Stmt::Control &control);
+    void checkFor(
+        ast::Stmt &statement,
+        ast::Stmt::Control &control,
+        const ast::Scope &scope);
 
-    void checkSwitch(ast::Stmt &statement, ast::Stmt::Control &control);
+    void checkSwitch(
+        ast::Stmt &statement,
+        ast::Stmt::Control &control,
+        const ast::Scope &scope);
 
     bool checkSwitchLabel(ast::Expr*&label, ast::Type* selector);
 
@@ -234,28 +252,45 @@ class SemanticTypeChecker {
 
     void checkQASM3Condition(ast::Expr*&condition);
 
-    void visit(ast::Stmt &statement, ast::Stmt::Control &control);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Control &control,
+        const ast::Scope &scope);
 
-    void visitUnit(ast::CompilationUnit &included);
+    void visitUnit(ast::CompilationUnit &included, const ast::Scope &scope);
 
-    void visit(ast::Stmt &statement, ast::Stmt::Declaration &node);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Declaration &node,
+        const ast::Scope &scope);
 
-    void visit(ast::Stmt &statement, ast::Stmt::Include &node);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Include &node,
+        const ast::Scope &scope);
 
-    void visit(ast::Stmt &statement, ast::Stmt::Exit &node);
+    void
+    visit(ast::Stmt &statement, ast::Stmt::Exit &node, const ast::Scope &scope);
 
     template<typename Node>
-    void visit(ast::Stmt &, Node &node)
+    void visit(ast::Stmt &, Node &node, const ast::Scope &scope)
     {
         ast::walkChildren(
             node,
             [&](ast::Expr*&child) {
                 if (child) typeExpression(child);
             },
-            [&](ast::Stmt*&child) { visitStatement(child); });
+            [&](ast::Stmt*&child) { visitStatement(child, scope); });
     }
 
-    void visitStatement(ast::Stmt* statement);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Block &node,
+        const ast::Scope &scope);
+
+    void visitScopedStatement(ast::Stmt* statement, const ast::Scope &scope);
+
+    void visitStatement(ast::Stmt* statement, const ast::Scope &scope);
 
 public:
     explicit SemanticTypeChecker(ast::ASTContext &context);

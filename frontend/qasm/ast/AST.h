@@ -272,6 +272,9 @@ struct Stmt {
     {}
     Payload payload;
     llvm::SMRange source;
+    // Scope active on entry, before entering any scope owned by the payload.
+    // This also retains the implicit scope of a single-statement body.
+    Scope* enclosingScope = nullptr;
 };
 
 struct Symbol {

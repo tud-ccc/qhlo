@@ -58,10 +58,11 @@ bool SemanticTypeChecker::validateGateBody(
 
 bool SemanticTypeChecker::validateGate(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &gate)
+    ast::Stmt::Declaration &gate,
+    const ast::Scope &scope)
 {
-    if (!gate.scope || !gate.scope->parent
-        || gate.scope->parent->kind != ast::Scope::Kind::Global) {
+    if (scope.kind != ast::Scope::Kind::Global || !gate.scope
+        || gate.scope->parent != &scope) {
         diagnose(
             statement.source.Start,
             "gate declarations require global scope");
@@ -195,14 +196,15 @@ bool SemanticTypeChecker::validateSubroutineBody(
 
 bool SemanticTypeChecker::validateSubroutine(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration)
+    ast::Stmt::Declaration &declaration,
+    const ast::Scope &scope)
 {
     if (unit->language != ast::Language::QASM3) {
         diagnose(statement.source.Start, "subroutines require OpenQASM 3");
         return false;
     }
-    if (!declaration.scope || !declaration.scope->parent
-        || declaration.scope->parent->kind != ast::Scope::Kind::Global) {
+    if (scope.kind != ast::Scope::Kind::Global || !declaration.scope
+        || declaration.scope->parent != &scope) {
         diagnose(
             statement.source.Start,
             "subroutine declarations require global scope");
@@ -298,10 +300,11 @@ void SemanticTypeChecker::typeAliasDeclaration(
 
 void SemanticTypeChecker::typeVariableDeclaration(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration)
+    ast::Stmt::Declaration &declaration,
+    const ast::Scope &scope)
 {
-    if ((inLoopBody || inSwitchArm
-         || (callable && callable->kind == ast::SymbolKind::Subroutine))
+    // Quantum and array parameters are references, rather than allocations.
+    if (scope.kind != ast::Scope::Kind::Global
         && declaration.type.direction == ast::Direction::None
         && (declaration.type.kind == Kind::Qubit
             || declaration.type.kind == Kind::Array)) {
@@ -366,7 +369,7 @@ void SemanticTypeChecker::typeCallableDeclaration(
             diagnose(statement.source.Start, "missing callable parameter");
             return;
         }
-        visitStatement(parameter);
+        visitStatement(parameter, *declaration.scope);
         auto* formal = std::get_if<ast::Stmt::Declaration>(&parameter->payload);
         if (!formal || !formal->symbol || !formal->symbol->type) return;
         formal->symbol->parameterOf = symbol;
@@ -377,7 +380,7 @@ void SemanticTypeChecker::typeCallableDeclaration(
     if (!type.result) return;
     typeSyntaxExpressions(declaration.type);
     symbol->type = context.addType(std::move(type));
-    visitStatement(declaration.body);
+    visitStatement(declaration.body, *declaration.scope);
     if (declaration.kind == ast::SymbolKind::Subroutine
         && symbol->type->result->kind != Kind::Void
         && !hasTerminalReturn(declaration.body))
@@ -388,7 +391,8 @@ void SemanticTypeChecker::typeCallableDeclaration(
 
 void SemanticTypeChecker::visitDeclaration(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration)
+    ast::Stmt::Declaration &declaration,
+    const ast::Scope &scope)
 {
     auto* symbol = declaration.symbol;
     if (!symbol) return;
@@ -396,10 +400,10 @@ void SemanticTypeChecker::visitDeclaration(
     symbol->reference = nullptr;
     symbol->parameterOf = nullptr;
     if (declaration.kind == ast::SymbolKind::Gate
-        && !validateGate(statement, declaration))
+        && !validateGate(statement, declaration, scope))
         return;
     if (declaration.kind == ast::SymbolKind::Subroutine
-        && !validateSubroutine(statement, declaration))
+        && !validateSubroutine(statement, declaration, scope))
         return;
     if (declaration.kind == ast::SymbolKind::Alias) {
         typeAliasDeclaration(statement, declaration);
@@ -408,12 +412,13 @@ void SemanticTypeChecker::visitDeclaration(
     if (declaration.scope)
         typeCallableDeclaration(statement, declaration);
     else
-        typeVariableDeclaration(statement, declaration);
+        typeVariableDeclaration(statement, declaration, scope);
 }
 
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &node)
-{ visitDeclaration(statement, node); }
+    ast::Stmt::Declaration &node,
+    const ast::Scope &scope)
+{ visitDeclaration(statement, node, scope); }
 
 } // namespace quantum::frontend::detail

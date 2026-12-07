@@ -257,6 +257,7 @@ class SymbolTableBuilder {
         // Parameters and the outermost body block share the callable scope.
         if (auto* body =
                 std::get_if<ast::Stmt::Block>(&declaration.body->payload)) {
+            declaration.body->enclosingScope = scope;
             body->scope = scope;
             for (auto* child : body->statements) visitStatement(child);
         } else {
@@ -338,10 +339,11 @@ class SymbolTableBuilder {
 
     void visitStatement(ast::Stmt* statement)
     {
-        if (statement)
-            std::visit(
-                [&](auto &node) { visit(*statement, node); },
-                statement->payload);
+        if (!statement) return;
+        statement->enclosingScope = scope;
+        std::visit(
+            [&](auto &node) { visit(*statement, node); },
+            statement->payload);
     }
 
 public:

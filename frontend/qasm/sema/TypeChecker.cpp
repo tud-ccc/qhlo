@@ -19,22 +19,69 @@ void SemanticTypeChecker::diagnose(
     ++errorCount;
 }
 
-void SemanticTypeChecker::visitUnit(ast::CompilationUnit &included)
+void SemanticTypeChecker::visitUnit(
+    ast::CompilationUnit &included,
+    const ast::Scope &scope)
 {
     llvm::SaveAndRestore guard(unit, &included);
-    for (auto* statement : included.statements) visitStatement(statement);
+    for (auto* statement : included.statements)
+        visitStatement(statement, scope);
 }
 
-void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Include &node)
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Include &node,
+    const ast::Scope &scope)
 {
-    if (node.unit) visitUnit(*node.unit);
+    if (node.unit) visitUnit(*node.unit, scope);
 }
 
-void SemanticTypeChecker::visitStatement(ast::Stmt* statement)
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Block &node,
+    const ast::Scope &scope)
+{
+    // A callable's outer body shares its parameter scope. Other explicit
+    // blocks own a child scope established by name binding.
+    if (!node.scope || (node.scope != &scope && node.scope->parent != &scope)) {
+        diagnose(statement.source.Start, "block has no matching bound scope");
+        return;
+    }
+    ast::walkChildren(
+        node,
+        [&](ast::Expr*&child) {
+            if (child) typeExpression(child);
+        },
+        [&](ast::Stmt*&child) { visitStatement(child, *node.scope); });
+}
+
+void SemanticTypeChecker::visitScopedStatement(
+    ast::Stmt* statement,
+    const ast::Scope &scope)
+{
+    if (!statement) return;
+    if (std::holds_alternative<ast::Stmt::Block>(statement->payload)) {
+        visitStatement(statement, scope);
+        return;
+    }
+    auto* bodyScope = statement->enclosingScope;
+    if (!bodyScope || bodyScope->parent != &scope
+        || bodyScope->kind != ast::Scope::Kind::Block) {
+        diagnose(
+            statement->source.Start,
+            "control-flow body has no matching bound scope");
+        return;
+    }
+    visitStatement(statement, *bodyScope);
+}
+
+void SemanticTypeChecker::visitStatement(
+    ast::Stmt* statement,
+    const ast::Scope &scope)
 {
     if (statement)
         std::visit(
-            [&](auto &node) { visit(*statement, node); },
+            [&](auto &node) { visit(*statement, node, scope); },
             statement->payload);
 }
 
@@ -69,9 +116,10 @@ bool SemanticTypeChecker::run(ast::CompilationUnit &root)
             diagnose({}, "gate has no declaration");
             continue;
         }
-        if (declaration->primitive) visitStatement(symbol->declaration);
+        if (declaration->primitive)
+            visitStatement(symbol->declaration, *root.scope);
     }
-    visitUnit(root);
+    visitUnit(root, *root.scope);
     return !hadError;
 }
 

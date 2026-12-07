@@ -230,14 +230,16 @@ bool SemanticTypeChecker::checkForIterable(
 
 void SemanticTypeChecker::checkFor(
     ast::Stmt &statement,
-    ast::Stmt::Control &control)
+    ast::Stmt::Control &control,
+    const ast::Scope &scope)
 {
     auto* variable =
         control.variable
             ? std::get_if<ast::Stmt::Declaration>(&control.variable->payload)
             : nullptr;
     if (!control.iterable || !control.body || !variable || !control.scope
-        || control.condition || control.elseBody || !control.cases.empty()
+        || control.scope->parent != &scope || control.condition
+        || control.elseBody || !control.cases.empty()
         || variable->kind != ast::SymbolKind::Variable || !variable->symbol
         || variable->initializer || variable->body || variable->scope
         || !variable->parameters.empty() || variable->primitive
@@ -273,7 +275,7 @@ void SemanticTypeChecker::checkFor(
     } else {
         valid = typeExpression(control.iterable) != nullptr;
     }
-    visitStatement(control.variable);
+    visitStatement(control.variable, *control.scope);
     auto* target = variable->symbol->type;
     if (!target) return;
     if ((!numeric(*target) && target->kind != Kind::Bit)
@@ -285,8 +287,7 @@ void SemanticTypeChecker::checkFor(
     }
     if (valid) checkForIterable(*control.iterable, *target);
     // Assignments to the copy do not alter the iterable or its next element.
-    llvm::SaveAndRestore guard(inLoopBody, true);
-    visitStatement(control.body);
+    visitScopedStatement(control.body, *control.scope);
 }
 
 bool SemanticTypeChecker::checkSwitchLabel(
@@ -314,7 +315,8 @@ bool SemanticTypeChecker::checkSwitchLabel(
 
 void SemanticTypeChecker::checkSwitch(
     ast::Stmt &statement,
-    ast::Stmt::Control &control)
+    ast::Stmt::Control &control,
+    const ast::Scope &scope)
 {
     if (control.body || control.elseBody || control.variable
         || control.iterable)
@@ -371,8 +373,7 @@ void SemanticTypeChecker::checkSwitch(
             diagnose(location, "switch arm requires a block body");
         // Every arm is checked independently, with no fallthrough or pruning
         // based on a constant selector, including an invalid selector.
-        llvm::SaveAndRestore guard(inSwitchArm, true);
-        visitStatement(arm.body);
+        visitScopedStatement(arm.body, scope);
     }
     if (!hasCase)
         diagnose(
@@ -382,7 +383,8 @@ void SemanticTypeChecker::checkSwitch(
 
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Control &control)
+    ast::Stmt::Control &control,
+    const ast::Scope &scope)
 {
     if (unit->language != ast::Language::QASM2) {
         if (control.kind == ast::Stmt::Control::Kind::If) {
@@ -396,8 +398,8 @@ void SemanticTypeChecker::visit(
                     statement.source.Start,
                     "OpenQASM 3 if requires a body");
             // Both branches must be valid even for a constant condition.
-            visitStatement(control.body);
-            visitStatement(control.elseBody);
+            visitScopedStatement(control.body, scope);
+            visitScopedStatement(control.elseBody, scope);
             return;
         }
         if (control.kind == ast::Stmt::Control::Kind::While) {
@@ -412,15 +414,14 @@ void SemanticTypeChecker::visit(
                     statement.source.Start,
                     "OpenQASM 3 while requires a body");
             // Retain the runtime condition and check even an unreachable body.
-            llvm::SaveAndRestore guard(inLoopBody, true);
-            visitStatement(control.body);
+            visitScopedStatement(control.body, scope);
             return;
         }
         if (control.kind == ast::Stmt::Control::Kind::For) {
-            checkFor(statement, control);
+            checkFor(statement, control, scope);
             return;
         }
-        checkSwitch(statement, control);
+        checkSwitch(statement, control, scope);
         return;
     }
     if (control.kind != ast::Stmt::Control::Kind::If || control.elseBody
@@ -438,10 +439,13 @@ void SemanticTypeChecker::visit(
         return;
     }
     // Checking never depends on the register's initial or measured value.
-    visitStatement(control.body);
+    visitScopedStatement(control.body, scope);
 }
 
-void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Exit &node)
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Exit &node,
+    const ast::Scope &)
 {
     if (node.kind != ast::Stmt::Exit::Kind::Return) {
         diagnose(
@@ -552,7 +556,8 @@ void SemanticTypeChecker::checkCompoundAssignment(
 
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Assignment &assignment)
+    ast::Stmt::Assignment &assignment,
+    const ast::Scope &)
 {
     if (!assignment.target || !assignment.value) {
         diagnose(
@@ -638,7 +643,10 @@ void SemanticTypeChecker::checkBarrier(
     }
 }
 
-void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Action &action,
+    const ast::Scope &)
 {
     if (action.kind == ast::Stmt::Action::Kind::Reset) {
         checkReset(statement, action);
@@ -914,7 +922,10 @@ void SemanticTypeChecker::checkGateOperands(
     call.broadcastExtent = extent;
 }
 
-void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Gate &call)
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Gate &call,
+    const ast::Scope &)
 {
     call.broadcastExtent.reset();
     auto* signature = checkGateSignature(statement, call);
