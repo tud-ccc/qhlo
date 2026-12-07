@@ -235,6 +235,8 @@ struct Stmt {
         struct Case {
             std::vector<Expr*> labels;
             Stmt* body = nullptr;
+            // Preserve syntax so a missing case label cannot become default.
+            bool isDefault = false;
         };
         Kind kind;
         Expr* condition = nullptr;

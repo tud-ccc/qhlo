@@ -379,6 +379,31 @@ std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext* ctx)
 }
 
 std::any
+QASM3ASTBuilder::visitSwitchStatement(qasm3Parser::SwitchStatementContext* ctx)
+{
+    auto* selector = visitExpression(ctx->expression());
+    if (!selector) return {};
+    ast::Stmt::Control control{
+        .kind = ast::Stmt::Control::Kind::Switch,
+        .condition = selector};
+    for (auto* item : ctx->switchCaseItem()) {
+        ast::Stmt::Control::Case arm;
+        arm.isDefault = item->DEFAULT() != nullptr;
+        if (!arm.isDefault) {
+            arm.labels = buildArguments(item->expressionList());
+            if (hadError || arm.labels.empty()) return {};
+        }
+        arm.body = buildStatement(item->scope());
+        if (!arm.body) return {};
+        control.cases.push_back(std::move(arm));
+    }
+    return context.addStmt(
+        ast::Stmt{
+            std::move(control),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any
 QASM3ASTBuilder::visitWhileStatement(qasm3Parser::WhileStatementContext* ctx)
 {
     auto* condition = visitExpression(ctx->expression());

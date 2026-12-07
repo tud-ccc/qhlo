@@ -38,6 +38,9 @@ public:
     std::any visitIfStatement(qasm3Parser::IfStatementContext* ctx) override;
 
     std::any
+    visitSwitchStatement(qasm3Parser::SwitchStatementContext* ctx) override;
+
+    std::any
     visitWhileStatement(qasm3Parser::WhileStatementContext* ctx) override;
 
     std::any

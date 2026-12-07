@@ -1,6 +1,7 @@
 #include "qasm/sema/Sema.h"
 
 #include <algorithm>
+#include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/SaveAndRestore.h>
@@ -288,6 +289,97 @@ void SemanticTypeChecker::checkFor(
     visitStatement(control.body);
 }
 
+bool SemanticTypeChecker::checkSwitchLabel(
+    ast::Expr*&label,
+    ast::Type* selector)
+{
+    if (!typeExpression(label)) return false;
+    if (!integer(*label->type) || !label->isConstant) {
+        diagnose(
+            label->source.Start,
+            "switch case label requires a compile-time integer");
+        return false;
+    }
+    if (!ConstantEvaluator::canEvaluateInteger(*label)) {
+        diagnose(
+            label->source.Start,
+            "switch case integer expression is not supported yet");
+        return false;
+    }
+    // Constant-initializer conversion checks representability before creating
+    // the implicit cast. Explicit casts within the label may still truncate.
+    return selector
+           && convert(label, *selector, Conversion::ConstantInitializer);
+}
+
+void SemanticTypeChecker::checkSwitch(
+    ast::Stmt &statement,
+    ast::Stmt::Control &control)
+{
+    if (control.body || control.elseBody || control.variable
+        || control.iterable)
+        diagnose(statement.source.Start, "invalid fields in OpenQASM 3 switch");
+    ast::Type* selector = nullptr;
+    if (!control.condition)
+        diagnose(statement.source.Start, "switch requires a selector");
+    else {
+        auto before = errorCount;
+        selector = typeExpression(control.condition);
+        if (!selector && errorCount == before)
+            diagnose(
+                control.condition->source.Start,
+                "switch selector has no resolved type");
+        if (selector && !integer(*selector)) {
+            diagnose(
+                control.condition->source.Start,
+                "switch selector requires a scalar int or uint without "
+                "implicit conversion");
+            selector = nullptr;
+        }
+    }
+    llvm::DenseSet<llvm::APInt> labels;
+    bool hasDefault = false, hasCase = false;
+    for (auto &arm : control.cases) {
+        auto location =
+            arm.body ? arm.body->source.Start : statement.source.Start;
+        if (arm.isDefault != arm.labels.empty())
+            diagnose(
+                location,
+                "switch arm labels do not match case/default syntax");
+        if (arm.isDefault) {
+            if (hasDefault)
+                diagnose(location, "switch has multiple default arms");
+            hasDefault = true;
+        } else {
+            hasCase = true;
+        }
+        for (auto*&label : arm.labels) {
+            if (!label) {
+                diagnose(location, "missing switch case label");
+                continue;
+            }
+            if (!checkSwitchLabel(label, selector)) continue;
+            auto value = constantEvaluator.evaluateInteger(*label);
+            if (!value) continue;
+            auto key = value->sextOrTrunc(
+                static_cast<unsigned>(selector->getScalarWidth()));
+            if (!labels.insert(std::move(key)).second)
+                diagnose(label->source.Start, "duplicate switch case value");
+        }
+        if (!arm.body
+            || !std::holds_alternative<ast::Stmt::Block>(arm.body->payload))
+            diagnose(location, "switch arm requires a block body");
+        // Every arm is checked independently, with no fallthrough or pruning
+        // based on a constant selector, including an invalid selector.
+        llvm::SaveAndRestore guard(inSwitchArm, true);
+        visitStatement(arm.body);
+    }
+    if (!hasCase)
+        diagnose(
+            statement.source.Start,
+            "switch requires at least one case arm");
+}
+
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
     ast::Stmt::Control &control)
@@ -328,13 +420,7 @@ void SemanticTypeChecker::visit(
             checkFor(statement, control);
             return;
         }
-        // Switch validation remains a separate work item.
-        ast::walkChildren(
-            control,
-            [&](ast::Expr*&child) {
-                if (child) typeExpression(child);
-            },
-            [&](ast::Stmt*&child) { visitStatement(child); });
+        checkSwitch(statement, control);
         return;
     }
     if (control.kind != ast::Stmt::Control::Kind::If || control.elseBody

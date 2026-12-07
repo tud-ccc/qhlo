@@ -20,6 +20,7 @@ class SemanticTypeChecker {
     bool hadError = false;
     bool sizeExpression = false;
     bool inLoopBody = false;
+    bool inSwitchArm = false;
     unsigned errorCount = 0;
     ConstantEvaluator constantEvaluator;
 
@@ -224,6 +225,10 @@ class SemanticTypeChecker {
     bool checkForIterable(ast::Expr &iterable, ast::Type &target);
 
     void checkFor(ast::Stmt &statement, ast::Stmt::Control &control);
+
+    void checkSwitch(ast::Stmt &statement, ast::Stmt::Control &control);
+
+    bool checkSwitchLabel(ast::Expr*&label, ast::Type* selector);
 
     void checkQASM2Condition(ast::Expr* condition);
 
