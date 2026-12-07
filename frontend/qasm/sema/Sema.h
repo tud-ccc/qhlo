@@ -19,7 +19,7 @@ class SemanticTypeChecker {
     ast::Symbol* callable = nullptr;
     bool hadError = false;
     bool sizeExpression = false;
-    bool inWhileBody = false;
+    bool inLoopBody = false;
     unsigned errorCount = 0;
     ConstantEvaluator constantEvaluator;
 
@@ -215,6 +215,15 @@ class SemanticTypeChecker {
     void checkGateOperands(ast::Stmt &statement, ast::Stmt::Gate &call);
 
     void visit(ast::Stmt &statement, ast::Stmt::Gate &call);
+
+    bool checkForRange(
+        ast::Expr &iterable,
+        ast::Expr::Range &range,
+        ast::Type &target);
+
+    bool checkForIterable(ast::Expr &iterable, ast::Type &target);
+
+    void checkFor(ast::Stmt &statement, ast::Stmt::Control &control);
 
     void checkQASM2Condition(ast::Expr* condition);
 

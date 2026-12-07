@@ -179,10 +179,11 @@ bool SemanticTypeChecker::validateSubroutineBody(
     }
     if (auto* control = std::get_if<ast::Stmt::Control>(&statement->payload)) {
         if (control->kind != ast::Stmt::Control::Kind::If
-            && control->kind != ast::Stmt::Control::Kind::While) {
+            && control->kind != ast::Stmt::Control::Kind::While
+            && control->kind != ast::Stmt::Control::Kind::For) {
             diagnose(
                 statement->source.Start,
-                "subroutine for/switch validation is not implemented yet");
+                "subroutine switch validation is not implemented yet");
             return false;
         }
         // A return here would exit an enclosing structured operation.
@@ -301,7 +302,7 @@ void SemanticTypeChecker::typeVariableDeclaration(
     ast::Stmt &statement,
     ast::Stmt::Declaration &declaration)
 {
-    if ((inWhileBody
+    if ((inLoopBody
          || (callable && callable->kind == ast::SymbolKind::Subroutine))
         && declaration.type.direction == ast::Direction::None
         && (declaration.type.kind == Kind::Qubit

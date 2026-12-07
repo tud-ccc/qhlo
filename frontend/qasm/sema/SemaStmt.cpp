@@ -1,5 +1,6 @@
 #include "qasm/sema/Sema.h"
 
+#include <algorithm>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/SaveAndRestore.h>
@@ -102,6 +103,191 @@ void SemanticTypeChecker::checkQASM3Condition(ast::Expr*&condition)
     convert(condition, *scalar(Kind::Bool), Conversion::Promotion);
 }
 
+bool SemanticTypeChecker::checkForRange(
+    ast::Expr &iterable,
+    ast::Expr::Range &range,
+    ast::Type &target)
+{
+    if (!range.start || !range.stop) {
+        diagnose(
+            iterable.source.Start,
+            "for range requires start and stop bounds");
+        return false;
+    }
+    auto* element = commonNumeric(*range.start->type, *range.stop->type);
+    if (!element || !integer(*element)) return false;
+    // Endpoint promotion defines the range's element type. The step retains
+    // its signed type, including a negative step for unsigned endpoints.
+    for (auto** endpoint : {&range.start, &range.stop})
+        if (!convert(
+                *endpoint,
+                *element,
+                (*endpoint)->isConstant ? Conversion::ConstantInitializer
+                                        : Conversion::Promotion))
+            return false;
+    iterable.type->element = element;
+    if (!integer(target) && target.kind != Kind::Bit) {
+        ast::Expr value{ast::Expr::Name{}, iterable.source};
+        value.type = element;
+        if (!checkConversion(&value, target, Conversion::Promotion))
+            return false;
+    }
+    for (auto* bound : {range.start, range.step, range.stop}) {
+        if (bound
+            && (!bound->isConstant
+                || !ConstantEvaluator::canEvaluateInteger(*bound))) {
+            diagnose(
+                bound->source.Start,
+                "runtime for range bounds or steps are not supported yet");
+            return false;
+        }
+    }
+    auto first = constantEvaluator.evaluateInteger(*range.start);
+    auto stop = constantEvaluator.evaluateInteger(*range.stop);
+    auto step = range.step ? constantEvaluator.evaluateInteger(*range.step)
+                           : std::optional<llvm::APInt>(llvm::APInt(2, 1));
+    if (!first || !stop || !step) return false;
+    if (step->isZero()) {
+        diagnose(range.step->source.Start, "for range step must not be zero");
+        return false;
+    }
+    unsigned width =
+        std::max(
+            {first->getBitWidth(), stop->getBitWidth(), step->getBitWidth()})
+        + 2;
+    auto startValue = first->sext(width);
+    auto stopValue = stop->sext(width);
+    auto stepValue = step->sext(width);
+    bool descending = stepValue.isNegative();
+    bool empty =
+        descending ? startValue.slt(stopValue) : startValue.sgt(stopValue);
+    if (empty) return true;
+    auto distance =
+        descending ? startValue - stopValue : stopValue - startValue;
+    auto magnitude = descending ? -stepValue : stepValue;
+    auto last = startValue + stepValue * distance.udiv(magnitude);
+    if (integer(target) || target.kind == Kind::Bit) {
+        uint64_t targetWidth =
+            target.kind == Kind::Bit ? 1 : target.getScalarWidth();
+        auto fits = [&](const llvm::APInt &value) {
+            return target.kind != Kind::Int
+                       ? !value.isNegative()
+                             && value.getActiveBits() <= targetWidth
+                       : value.isSignedIntN(static_cast<unsigned>(targetWidth));
+        };
+        if (!fits(startValue) || !fits(last)) {
+            diagnose(
+                iterable.source.Start,
+                "for range value is outside the loop variable's range");
+            return false;
+        }
+        return true;
+    }
+    return true;
+}
+
+bool SemanticTypeChecker::checkForIterable(
+    ast::Expr &iterable,
+    ast::Type &target)
+{
+    if (auto* range = std::get_if<ast::Expr::Range>(&iterable.payload))
+        return checkForRange(iterable, *range, target);
+    if (auto* set = std::get_if<ast::Expr::Aggregate>(&iterable.payload);
+        set && set->kind == ast::Expr::Aggregate::Kind::Set) {
+        bool valid = true;
+        iterable.isConstant = true;
+        for (auto*&element : set->elements) {
+            valid &= convert(
+                element,
+                target,
+                element->isConstant ? Conversion::ConstantInitializer
+                                    : Conversion::Promotion);
+            iterable.isConstant &= element->isConstant;
+        }
+        iterable.type = context.addType(
+            ast::Type{
+                .kind = Kind::Array,
+                .element = &target,
+                .shape = {set->elements.size()}});
+        iterable.category = ast::Expr::ValueCategory::Value;
+        return valid;
+    }
+    auto* type = iterable.type;
+    if ((type->kind != Kind::Bit && type->kind != Kind::Array)
+        || type->shape.size() != 1 || !type->shape[0]
+        || (type->kind == Kind::Array && !type->element)) {
+        diagnose(
+            iterable.source.Start,
+            "for iterable requires a statically sized one-dimensional "
+            "classical bit register or array");
+        return false;
+    }
+    ast::Expr value{ast::Expr::Name{}, iterable.source};
+    value.type = type->kind == Kind::Bit ? scalar(Kind::Bit) : type->element;
+    return checkConversion(&value, target, Conversion::Promotion);
+}
+
+void SemanticTypeChecker::checkFor(
+    ast::Stmt &statement,
+    ast::Stmt::Control &control)
+{
+    auto* variable =
+        control.variable
+            ? std::get_if<ast::Stmt::Declaration>(&control.variable->payload)
+            : nullptr;
+    if (!control.iterable || !control.body || !variable || !control.scope
+        || control.condition || control.elseBody || !control.cases.empty()
+        || variable->kind != ast::SymbolKind::Variable || !variable->symbol
+        || variable->initializer || variable->body || variable->scope
+        || !variable->parameters.empty() || variable->primitive
+        || variable->type.isConst
+        || variable->type.direction != ast::Direction::None
+        || !variable->type.dimensions.empty() || variable->type.rank
+        || variable->type.kind == Kind::Qubit
+        || variable->type.kind == Kind::Array) {
+        diagnose(
+            statement.source.Start,
+            "invalid OpenQASM 3 for structure or loop variable");
+        return;
+    }
+    // Sets here contain scalar iteration values, rather than index selectors.
+    // Type the iterable before resolving or introducing the loop variable.
+    auto* set = std::get_if<ast::Expr::Aggregate>(&control.iterable->payload);
+    bool valid = true;
+    if (set && set->kind == ast::Expr::Aggregate::Kind::Set) {
+        if (set->elements.empty()) {
+            diagnose(
+                control.iterable->source.Start,
+                "for set must not be empty");
+            valid = false;
+        }
+        for (auto*&element : set->elements)
+            if (!element) {
+                diagnose(
+                    control.iterable->source.Start,
+                    "missing for set element");
+                valid = false;
+            } else if (!typeExpression(element))
+                valid = false;
+    } else {
+        valid = typeExpression(control.iterable) != nullptr;
+    }
+    visitStatement(control.variable);
+    auto* target = variable->symbol->type;
+    if (!target) return;
+    if ((!numeric(*target) && target->kind != Kind::Bit)
+        || !target->shape.empty()) {
+        diagnose(
+            control.variable->source.Start,
+            "for variable requires a classical scalar type");
+        return;
+    }
+    if (valid) checkForIterable(*control.iterable, *target);
+    // Assignments to the copy do not alter the iterable or its next element.
+    llvm::SaveAndRestore guard(inLoopBody, true);
+    visitStatement(control.body);
+}
+
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
     ast::Stmt::Control &control)
@@ -134,11 +320,15 @@ void SemanticTypeChecker::visit(
                     statement.source.Start,
                     "OpenQASM 3 while requires a body");
             // Retain the runtime condition and check even an unreachable body.
-            llvm::SaveAndRestore guard(inWhileBody, true);
+            llvm::SaveAndRestore guard(inLoopBody, true);
             visitStatement(control.body);
             return;
         }
-        // For-loop and switch validation remain separate work items.
+        if (control.kind == ast::Stmt::Control::Kind::For) {
+            checkFor(statement, control);
+            return;
+        }
+        // Switch validation remains a separate work item.
         ast::walkChildren(
             control,
             [&](ast::Expr*&child) {
