@@ -201,6 +201,8 @@ class SemanticTypeChecker {
 
     void visit(ast::Stmt &statement, ast::Stmt::Action &action);
 
+    bool checkGateModifiers(ast::Stmt::Gate &call, size_t &quantum);
+
     ast::Type* checkGateSignature(ast::Stmt &statement, ast::Stmt::Gate &call);
 
     bool checkGateParameters(

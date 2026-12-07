@@ -247,6 +247,95 @@ void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
     diagnose(statement.source.Start, "unsupported expression action");
 }
 
+bool SemanticTypeChecker::checkGateModifiers(
+    ast::Stmt::Gate &call,
+    size_t &quantum)
+{
+    using Modifier = ast::Stmt::Gate::Modifier;
+    if (!call.modifiers.empty() && unit->language != ast::Language::QASM3) {
+        diagnose(
+            call.modifiers.front().source.Start,
+            "gate modifiers require OpenQASM 3");
+        return false;
+    }
+    // The list remains in outer-to-inner source order. Only controls change
+    // arity; every resulting operand uses the ordinary broadcast contract.
+    for (auto &modifier : call.modifiers) {
+        switch (modifier.kind) {
+        case Modifier::Kind::Inverse:
+            if (modifier.argument) {
+                diagnose(
+                    modifier.source.Start,
+                    "inv does not accept an argument");
+                return false;
+            }
+            break;
+        case Modifier::Kind::Power:
+            if (!modifier.argument) {
+                diagnose(modifier.source.Start, "pow requires an exponent");
+                return false;
+            }
+            if (!typeExpression(modifier.argument)) return false;
+            if (!integer(*modifier.argument->type)
+                && (modifier.argument->type->kind != Kind::Float
+                    || !modifier.argument->type->shape.empty())) {
+                diagnose(
+                    modifier.argument->source.Start,
+                    "pow exponent must be a scalar integer or float");
+                return false;
+            }
+            if (!convert(
+                    modifier.argument,
+                    *scalar(Kind::Float, 64),
+                    Conversion::Promotion))
+                return false;
+            break;
+        case Modifier::Kind::Control:
+        case Modifier::Kind::NegativeControl:
+        {
+            uint64_t count = 1;
+            if (modifier.argument) {
+                auto* type = typeExpression(modifier.argument);
+                if (!type) return false;
+                if (!integer(*type) || !modifier.argument->isConstant) {
+                    diagnose(
+                        modifier.argument->source.Start,
+                        "control count must be a positive compile-time "
+                        "integer");
+                    return false;
+                }
+                auto value =
+                    constantEvaluator.evaluateInteger(*modifier.argument);
+                if (!value) return false;
+                if (value->isNegative() || value->isZero()) {
+                    diagnose(
+                        modifier.argument->source.Start,
+                        "control count must be a positive compile-time "
+                        "integer");
+                    return false;
+                }
+                if (value->getActiveBits() > 64) {
+                    diagnose(
+                        modifier.source.Start,
+                        "controlled gate arity exceeds the supported range");
+                    return false;
+                }
+                count = value->getZExtValue();
+            }
+            if (count > SIZE_MAX - quantum) {
+                diagnose(
+                    modifier.source.Start,
+                    "controlled gate arity exceeds the supported range");
+                return false;
+            }
+            quantum += count;
+            break;
+        }
+        }
+    }
+    return true;
+}
+
 ast::Type* SemanticTypeChecker::checkGateSignature(
     ast::Stmt &statement,
     ast::Stmt::Gate &call)
@@ -281,12 +370,7 @@ ast::Type* SemanticTypeChecker::checkGateSignature(
         else
             ++classical;
     }
-    if (!call.modifiers.empty()) {
-        diagnose(
-            statement.source.Start,
-            "gate modifier validation is not implemented yet");
-        return nullptr;
-    }
+    if (!checkGateModifiers(call, quantum)) return nullptr;
     if (call.parameters.size() != classical
         || call.operands.size() != quantum) {
         diagnose(
