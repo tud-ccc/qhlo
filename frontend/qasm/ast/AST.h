@@ -78,6 +78,8 @@ struct TypeSyntax {
     TypeSyntax* element = nullptr;
     Expr* width = nullptr;
     std::vector<Expr*> dimensions;
+    /// Array references may specify a rank instead of explicit extents.
+    Expr* rank = nullptr;
     Direction direction = Direction::None;
     bool isConst = false;
 };

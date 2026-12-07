@@ -169,6 +169,15 @@ class SemanticTypeChecker {
         ast::Stmt &statement,
         ast::Stmt::Declaration &declaration);
 
+    bool validateSubroutine(
+        ast::Stmt &statement,
+        ast::Stmt::Declaration &declaration);
+
+    bool validateSubroutineBody(ast::Stmt* statement);
+
+    bool
+    checkSubroutineReferences(ast::Expr &expression, ast::Expr::Call &call);
+
     void typeCallableDeclaration(
         ast::Stmt &statement,
         ast::Stmt::Declaration &declaration);
@@ -208,6 +217,8 @@ class SemanticTypeChecker {
     void visit(ast::Stmt &statement, ast::Stmt::Declaration &node);
 
     void visit(ast::Stmt &statement, ast::Stmt::Include &node);
+
+    void visit(ast::Stmt &statement, ast::Stmt::Exit &node);
 
     template<typename Node>
     void visit(ast::Stmt &, Node &node)

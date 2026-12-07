@@ -332,6 +332,68 @@ ast::Type* SemanticTypeChecker::typeBuiltinCall(
     return typeUnaryMathFunction(expression, call, name);
 }
 
+static const ast::Symbol* storageRoot(const ast::Expr &expression)
+{
+    if (std::holds_alternative<ast::Expr::Name>(expression.payload))
+        return expression.symbol;
+    if (auto* index = std::get_if<ast::Expr::Index>(&expression.payload))
+        return index->base ? storageRoot(*index->base) : nullptr;
+    return nullptr;
+}
+
+bool SemanticTypeChecker::checkSubroutineReferences(
+    ast::Expr &expression,
+    ast::Expr::Call &call)
+{
+    auto &signature = *call.callee->type;
+    for (size_t i = 0; i < call.arguments.size(); ++i) {
+        auto* argument = call.arguments[i];
+        auto* formal = signature.parameters[i];
+        if (formal->kind != Kind::Qubit && formal->kind != Kind::Array)
+            continue;
+        if (formal->kind == Kind::Qubit && !argument->reference) {
+            diagnose(
+                argument->source.Start,
+                "quantum argument has no storage identity");
+            return false;
+        }
+        for (size_t j = 0; j < i; ++j) {
+            auto* previous = call.arguments[j];
+            if (signature.parameters[j]->kind != formal->kind) continue;
+            if (formal->kind == Kind::Qubit) {
+                auto relation = previous->reference
+                                    ? compareOverlap(
+                                          *previous->reference,
+                                          *argument->reference)
+                                    : ReferenceRelation::Unknown;
+                if (relation == ReferenceRelation::Disjoint) continue;
+                diagnose(
+                    argument->source.Start,
+                    relation == ReferenceRelation::Overlapping
+                        ? "subroutine quantum arguments must refer to distinct "
+                          "qubits"
+                        : "subroutine quantum argument overlap cannot be "
+                          "determined");
+                return false;
+            }
+            if (signature.directions[i] == ast::Direction::Input
+                && signature.directions[j] == ast::Direction::Input)
+                continue;
+            auto* root = storageRoot(*argument);
+            auto* previousRoot = storageRoot(*previous);
+            // Array parameters may alias, unlike checked quantum parameters.
+            if (root && previousRoot && root != previousRoot
+                && !root->parameterOf && !previousRoot->parameterOf)
+                continue;
+            diagnose(
+                expression.source.Start,
+                "mutable array argument overlap cannot be excluded");
+            return false;
+        }
+    }
+    return true;
+}
+
 ast::Type*
 SemanticTypeChecker::typeCall(ast::Expr &expression, ast::Expr::Call &call)
 {
@@ -392,6 +454,13 @@ SemanticTypeChecker::typeCall(ast::Expr &expression, ast::Expr::Call &call)
             "gate applications do not produce expression values");
         return nullptr;
     }
+    if (callee && callee->kind == ast::SymbolKind::Subroutine
+        && (unit->language != ast::Language::QASM3 || !call.operands.empty())) {
+        diagnose(
+            expression.source.Start,
+            "subroutine calls require OpenQASM 3 parenthesized arguments");
+        return nullptr;
+    }
     if (signature->directions.size() != signature->parameters.size()
         || llvm::is_contained(signature->parameters, nullptr)) {
         diagnose(expression.source.Start, "invalid callable signature");
@@ -442,6 +511,9 @@ SemanticTypeChecker::typeCall(ast::Expr &expression, ast::Expr::Call &call)
         } else if (!convert(arg, *formal, Conversion::Promotion))
             return nullptr;
     }
+    if (callee && callee->kind == ast::SymbolKind::Subroutine
+        && !checkSubroutineReferences(expression, call))
+        return nullptr;
     expression.isConstant = false;
     return signature->result;
 }

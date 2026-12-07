@@ -75,6 +75,14 @@ public:
     std::any
     visitResetStatement(qasm3Parser::ResetStatementContext* ctx) override;
 
+    std::any visitExpressionStatement(
+        qasm3Parser::ExpressionStatementContext* ctx) override;
+
+    std::any visitDefStatement(qasm3Parser::DefStatementContext* ctx) override;
+
+    std::any
+    visitReturnStatement(qasm3Parser::ReturnStatementContext* ctx) override;
+
     std::any
     visitGateStatement(qasm3Parser::GateStatementContext* ctx) override;
 
@@ -151,8 +159,14 @@ private:
     buildArguments(qasm3Parser::ExpressionListContext* arguments);
     ast::Expr*
     buildIndex(ast::Expr* base, qasm3Parser::IndexOperatorContext* index);
+    std::optional<ast::TypeSyntax> buildArrayType(
+        qasm3Parser::ScalarTypeContext* element,
+        qasm3Parser::ExpressionListContext* dimensions);
+
     std::optional<ast::TypeSyntax>
-    buildArrayType(qasm3Parser::ArrayTypeContext* array);
+    buildQubitType(qasm3Parser::QubitTypeContext* qubit);
+
+    ast::Stmt* buildParameter(qasm3Parser::ArgumentDefinitionContext* argument);
 
     std::optional<ast::TypeSyntax>
     buildScalarType(qasm3Parser::ScalarTypeContext* scalar);

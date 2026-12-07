@@ -19,6 +19,7 @@ inline void walkChildren(TypeSyntax &type, ExprVisitor visit)
 {
     if (type.element) walkChildren(*type.element, visit);
     visit(type.width);
+    visit(type.rank);
     for (auto*&dimension : type.dimensions) visit(dimension);
 }
 

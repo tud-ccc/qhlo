@@ -6,6 +6,37 @@ namespace quantum::frontend::detail {
 
 using Kind = ast::Type::Kind;
 
+void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Exit &node)
+{
+    if (node.kind != ast::Stmt::Exit::Kind::Return) {
+        diagnose(
+            statement.source.Start,
+            "early-exit statements are not supported");
+        return;
+    }
+    if (!callable || callable->kind != ast::SymbolKind::Subroutine
+        || !callable->type || !callable->type->result) {
+        diagnose(statement.source.Start, "return requires a subroutine body");
+        return;
+    }
+    auto* result = callable->type->result;
+    if (result->kind == Kind::Void) {
+        if (node.value)
+            diagnose(
+                statement.source.Start,
+                "void subroutine cannot return a value");
+        return;
+    }
+    if (!node.value) {
+        diagnose(
+            statement.source.Start,
+            "non-void subroutine must return a value");
+        return;
+    }
+    if (typeExpression(node.value, result))
+        convert(node.value, *result, Conversion::Assignment);
+}
+
 static bool containsMeasurement(ast::Expr &expression)
 {
     if (std::holds_alternative<ast::Expr::Measure>(expression.payload))
@@ -205,9 +236,12 @@ void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Action &action)
     }
     if (std::holds_alternative<ast::Expr::Call>(expression->payload)) {
         if (!typeExpression(expression)) return;
-        diagnose(
-            statement.source.Start,
-            "quantum-call expression actions are not supported");
+        auto &call = std::get<ast::Expr::Call>(expression->payload);
+        if (!call.callee->symbol
+            || call.callee->symbol->kind != ast::SymbolKind::Subroutine)
+            diagnose(
+                statement.source.Start,
+                "only subroutine calls may be used as call statements");
         return;
     }
     diagnose(statement.source.Start, "unsupported expression action");

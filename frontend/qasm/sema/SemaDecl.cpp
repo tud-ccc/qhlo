@@ -1,5 +1,6 @@
 #include "qasm/sema/Sema.h"
 
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/Support/SaveAndRestore.h>
 
 namespace quantum::frontend::detail {
@@ -126,6 +127,114 @@ bool SemanticTypeChecker::validateGate(
     return gate.primitive || validateGateBody(gate.body, gate.symbol);
 }
 
+// Control flow is rejected before checking return coverage.
+static bool alwaysReturns(const ast::Stmt* statement)
+{
+    if (!statement) return false;
+    if (auto* exit = std::get_if<ast::Stmt::Exit>(&statement->payload))
+        return exit->kind == ast::Stmt::Exit::Kind::Return;
+    if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload))
+        return llvm::any_of(block->statements, alwaysReturns);
+    if (auto* include = std::get_if<ast::Stmt::Include>(&statement->payload))
+        return include->unit
+               && llvm::any_of(include->unit->statements, alwaysReturns);
+    return false;
+}
+
+bool SemanticTypeChecker::validateSubroutineBody(ast::Stmt* statement)
+{
+    if (!statement) {
+        diagnose({}, "missing statement in subroutine body");
+        return false;
+    }
+    if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload)) {
+        bool valid = true;
+        for (auto* child : block->statements)
+            valid &= validateSubroutineBody(child);
+        return valid;
+    }
+    if (std::holds_alternative<ast::Stmt::Control>(statement->payload)) {
+        diagnose(
+            statement->source.Start,
+            "subroutine control flow validation is not implemented yet");
+        return false;
+    }
+    if (auto* include = std::get_if<ast::Stmt::Include>(&statement->payload)) {
+        if (!include->unit) {
+            diagnose(statement->source.Start, "include has no source unit");
+            return false;
+        }
+        bool valid = true;
+        for (auto* child : include->unit->statements)
+            valid &= validateSubroutineBody(child);
+        return valid;
+    }
+    return true;
+}
+
+bool SemanticTypeChecker::validateSubroutine(
+    ast::Stmt &statement,
+    ast::Stmt::Declaration &declaration)
+{
+    if (unit->language != ast::Language::QASM3) {
+        diagnose(statement.source.Start, "subroutines require OpenQASM 3");
+        return false;
+    }
+    if (!declaration.scope || !declaration.scope->parent
+        || declaration.scope->parent->kind != ast::Scope::Kind::Global) {
+        diagnose(
+            statement.source.Start,
+            "subroutine declarations require global scope");
+        return false;
+    }
+    if (declaration.initializer || declaration.primitive || !declaration.body
+        || !std::holds_alternative<ast::Stmt::Block>(
+            declaration.body->payload)) {
+        diagnose(
+            statement.source.Start,
+            "subroutine definition requires a block body and no initializer");
+        return false;
+    }
+    auto &result = declaration.type;
+    if (result.kind == Kind::Qubit || result.kind == Kind::Array
+        || result.kind == Kind::Callable || result.isConst
+        || result.direction != ast::Direction::None || result.rank) {
+        diagnose(
+            statement.source.Start,
+            "subroutine result must be a classical value or void");
+        return false;
+    }
+    for (auto* parameter : declaration.parameters) {
+        auto* formal =
+            parameter ? std::get_if<ast::Stmt::Declaration>(&parameter->payload)
+                      : nullptr;
+        if (!formal || formal->kind != ast::SymbolKind::Variable
+            || formal->initializer || formal->body || formal->scope
+            || !formal->parameters.empty() || formal->primitive
+            || formal->type.isConst) {
+            diagnose(
+                statement.source.Start,
+                "invalid subroutine parameter declaration");
+            return false;
+        }
+        auto &type = formal->type;
+        bool valid =
+            type.kind == Kind::Qubit ? type.direction == ast::Direction::InOut
+            : type.kind == Kind::Array
+                ? type.direction == ast::Direction::Input
+                      || type.direction == ast::Direction::InOut
+                : type.kind != Kind::Void && type.kind != Kind::Callable
+                      && type.direction == ast::Direction::None;
+        if (!valid) {
+            diagnose(
+                parameter->source.Start,
+                "invalid subroutine parameter type or direction");
+            return false;
+        }
+    }
+    return validateSubroutineBody(declaration.body);
+}
+
 void SemanticTypeChecker::typeAliasDeclaration(
     ast::Stmt &statement,
     ast::Stmt::Declaration &declaration)
@@ -170,6 +279,15 @@ void SemanticTypeChecker::typeVariableDeclaration(
     ast::Stmt &statement,
     ast::Stmt::Declaration &declaration)
 {
+    if (callable && callable->kind == ast::SymbolKind::Subroutine
+        && declaration.type.direction == ast::Direction::None
+        && (declaration.type.kind == Kind::Qubit
+            || declaration.type.kind == Kind::Array)) {
+        diagnose(
+            statement.source.Start,
+            "qubit and array allocations require global scope");
+        return;
+    }
     auto* symbol = declaration.symbol;
     symbol->type = resolveType(declaration.type, statement.source.Start);
     if (!symbol->type) return;
@@ -222,16 +340,28 @@ void SemanticTypeChecker::typeCallableDeclaration(
     ast::Type type;
     type.kind = ast::Type::Kind::Callable;
     for (auto* parameter : declaration.parameters) {
+        if (!parameter) {
+            diagnose(statement.source.Start, "missing callable parameter");
+            return;
+        }
         visitStatement(parameter);
         auto* formal = std::get_if<ast::Stmt::Declaration>(&parameter->payload);
         if (!formal || !formal->symbol || !formal->symbol->type) return;
+        formal->symbol->parameterOf = symbol;
         type.parameters.push_back(formal->symbol->type);
         type.directions.push_back(formal->type.direction);
     }
     type.result = resolveType(declaration.type, statement.source.Start, true);
     if (!type.result) return;
+    typeSyntaxExpressions(declaration.type);
     symbol->type = context.addType(std::move(type));
     visitStatement(declaration.body);
+    if (declaration.kind == ast::SymbolKind::Subroutine
+        && symbol->type->result->kind != Kind::Void
+        && !alwaysReturns(declaration.body))
+        diagnose(
+            statement.source.Start,
+            "non-void subroutine may reach the end without returning a value");
 }
 
 void SemanticTypeChecker::visitDeclaration(
@@ -245,6 +375,9 @@ void SemanticTypeChecker::visitDeclaration(
     symbol->parameterOf = nullptr;
     if (declaration.kind == ast::SymbolKind::Gate
         && !validateGate(statement, declaration))
+        return;
+    if (declaration.kind == ast::SymbolKind::Subroutine
+        && !validateSubroutine(statement, declaration))
         return;
     if (declaration.kind == ast::SymbolKind::Alias) {
         typeAliasDeclaration(statement, declaration);

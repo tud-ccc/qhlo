@@ -62,6 +62,12 @@ ast::Type* SemanticTypeChecker::resolveType(
     llvm::SMLoc location,
     bool allowVoid)
 {
+    if (syntax.rank) {
+        diagnose(
+            location,
+            "rank-based array reference types are not supported yet");
+        return nullptr;
+    }
     ast::Type type;
     type.kind = syntax.kind;
     if (type.kind == Kind::Angle) {

@@ -36,9 +36,10 @@ ReferenceRelation compareRoots(const ast::Symbol* lhs, const ast::Symbol* rhs)
     if (lhs == rhs) return ReferenceRelation::Overlapping;
     if (ownsStorage(*lhs) && ownsStorage(*rhs))
         return ReferenceRelation::Disjoint;
-    // Checked gate calls bind distinct locations to their quantum formals.
+    // Checked callable arguments bind distinct locations to quantum formals.
     if (lhs->parameterOf && lhs->parameterOf == rhs->parameterOf
-        && lhs->parameterOf->kind == ast::SymbolKind::Gate)
+        && (lhs->parameterOf->kind == ast::SymbolKind::Gate
+            || lhs->parameterOf->kind == ast::SymbolKind::Subroutine))
         return ReferenceRelation::Disjoint;
     return ReferenceRelation::Unknown;
 }

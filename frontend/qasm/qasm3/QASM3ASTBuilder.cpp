@@ -207,20 +207,68 @@ QASM3ASTBuilder::buildScalarType(qasm3Parser::ScalarTypeContext* scalar)
     return type;
 }
 
-std::optional<ast::TypeSyntax>
-QASM3ASTBuilder::buildArrayType(qasm3Parser::ArrayTypeContext* array)
+std::optional<ast::TypeSyntax> QASM3ASTBuilder::buildArrayType(
+    qasm3Parser::ScalarTypeContext* scalar,
+    qasm3Parser::ExpressionListContext* dimensions)
 {
-    auto element = buildScalarType(array->scalarType());
+    auto element = buildScalarType(scalar);
     if (!element) return std::nullopt;
     ast::TypeSyntax type;
     type.kind = ast::Type::Kind::Array;
     type.element = context.addTypeSyntax(std::move(*element));
-    for (auto* dimension : array->expressionList()->expression()) {
+    if (!dimensions) return type;
+    for (auto* dimension : dimensions->expression()) {
         auto* size = visitExpression(dimension);
         if (!size) return std::nullopt;
         type.dimensions.push_back(size);
     }
     return type;
+}
+
+std::optional<ast::TypeSyntax>
+QASM3ASTBuilder::buildQubitType(qasm3Parser::QubitTypeContext* qubit)
+{
+    ast::TypeSyntax type{.kind = ast::Type::Kind::Qubit};
+    if (auto* designator = qubit->designator()) {
+        auto* size = visitExpression(designator->expression());
+        if (!size) return std::nullopt;
+        type.dimensions.push_back(size);
+    }
+    return type;
+}
+
+ast::Stmt* QASM3ASTBuilder::buildParameter(
+    qasm3Parser::ArgumentDefinitionContext* argument)
+{
+    std::optional<ast::TypeSyntax> type;
+    if (auto* scalar = argument->scalarType()) {
+        // Classical parameters are mutable local copies.
+        type = buildScalarType(scalar);
+    } else if (auto* qubit = argument->qubitType()) {
+        type = buildQubitType(qubit);
+        if (type) type->direction = ast::Direction::InOut;
+    } else if (auto* array = argument->arrayReferenceType()) {
+        type = buildArrayType(array->scalarType(), array->expressionList());
+        if (!type) return nullptr;
+        type->direction =
+            array->READONLY() ? ast::Direction::Input : ast::Direction::InOut;
+        if (auto* rank = array->expression()) {
+            type->rank = visitExpression(rank);
+            if (!type->rank) return nullptr;
+        }
+    } else {
+        visitChildren(argument);
+        return nullptr;
+    }
+    if (!type) return nullptr;
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Declaration{
+                                   .kind = ast::SymbolKind::Variable,
+                                   .name = argument->Identifier()->getText(),
+                                   .type = std::move(*type)},
+            getSourceRange(context.sources, unit.sourceBuffer, argument)
+    });
 }
 
 ast::Expr* QASM3ASTBuilder::buildIndex(
@@ -415,17 +463,12 @@ std::any QASM3ASTBuilder::visitVersion(qasm3Parser::VersionContext* ctx)
 std::any QASM3ASTBuilder::visitQuantumDeclarationStatement(
     qasm3Parser::QuantumDeclarationStatementContext* ctx)
 {
-    ast::TypeSyntax type;
-    type.kind = ast::Type::Kind::Qubit;
-    if (auto* designator = ctx->qubitType()->designator()) {
-        auto* size = visitExpression(designator->expression());
-        if (!size) return {};
-        type.dimensions.push_back(size);
-    }
+    auto type = buildQubitType(ctx->qubitType());
+    if (!type) return {};
     ast::Stmt::Declaration declaration{
         .kind = ast::SymbolKind::Variable,
         .name = ctx->Identifier()->getText(),
-        .type = std::move(type)};
+        .type = std::move(*type)};
     return context.addStmt(
         ast::Stmt{
             std::move(declaration),
@@ -437,7 +480,8 @@ std::any QASM3ASTBuilder::visitClassicalDeclarationStatement(
 {
     ast::TypeSyntax type;
     if (auto* array = ctx->arrayType()) {
-        auto arrayType = buildArrayType(array);
+        auto arrayType =
+            buildArrayType(array->scalarType(), array->expressionList());
         if (!arrayType) return {};
         type = std::move(*arrayType);
     } else {
@@ -588,6 +632,62 @@ QASM3ASTBuilder::visitResetStatement(qasm3Parser::ResetStatementContext* ctx)
         ast::Stmt{
             std::move(reset),
             getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any QASM3ASTBuilder::visitExpressionStatement(
+    qasm3Parser::ExpressionStatementContext* ctx)
+{
+    auto* expression = visitExpression(ctx->expression());
+    if (!expression) return {};
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Action{
+                              ast::Stmt::Action::Kind::Expression,
+                              {expression}},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
+}
+
+std::any
+QASM3ASTBuilder::visitDefStatement(qasm3Parser::DefStatementContext* ctx)
+{
+    ast::Stmt::Declaration declaration{
+        .kind = ast::SymbolKind::Subroutine,
+        .name = ctx->Identifier()->getText(),
+        .type = {}};
+    if (auto* signature = ctx->returnSignature()) {
+        auto type = buildScalarType(signature->scalarType());
+        if (!type) return {};
+        declaration.type = std::move(*type);
+    }
+    if (auto* arguments = ctx->argumentDefinitionList()) {
+        for (auto* argument : arguments->argumentDefinition()) {
+            auto* parameter = buildParameter(argument);
+            if (!parameter) return {};
+            declaration.parameters.push_back(parameter);
+        }
+    }
+    declaration.body = buildStatement(ctx->scope());
+    if (!declaration.body) return {};
+    return context.addStmt(
+        ast::Stmt{
+            std::move(declaration),
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
+}
+
+std::any
+QASM3ASTBuilder::visitReturnStatement(qasm3Parser::ReturnStatementContext* ctx)
+{
+    antlr4::ParserRuleContext* expression = ctx->expression();
+    if (ctx->measureExpression()) expression = ctx->measureExpression();
+    if (ctx->quantumCallExpression()) expression = ctx->quantumCallExpression();
+    ast::Expr* value = expression ? visitExpression(expression) : nullptr;
+    if (expression && !value) return {};
+    return context.addStmt(
+        ast::Stmt{
+            ast::Stmt::Exit{ast::Stmt::Exit::Kind::Return, value},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)
+    });
 }
 
 std::any
@@ -873,7 +973,9 @@ std::any
 QASM3ASTBuilder::visitCastExpression(qasm3Parser::CastExpressionContext* ctx)
 {
     auto type = ctx->scalarType() ? buildScalarType(ctx->scalarType())
-                                  : buildArrayType(ctx->arrayType());
+                                  : buildArrayType(
+                                        ctx->arrayType()->scalarType(),
+                                        ctx->arrayType()->expressionList());
     if (!type) return {};
     auto* operand = visitExpression(ctx->expression());
     if (!operand) return {};

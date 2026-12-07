@@ -232,11 +232,14 @@ class SymbolTableBuilder {
             declare(statement, declaration);
             return;
         }
-        if (declaration.kind == ast::SymbolKind::Gate
+        if ((declaration.kind == ast::SymbolKind::Gate
+             || declaration.kind == ast::SymbolKind::Subroutine)
             && scope->kind != ast::Scope::Kind::Global) {
             diagnose(
                 statement.source.Start,
-                "gate declarations require global scope");
+                declaration.kind == ast::SymbolKind::Gate
+                    ? "gate declarations require global scope"
+                    : "subroutine declarations require global scope");
             return;
         }
         if (!declare(statement, declaration)) return;
