@@ -21,10 +21,10 @@ std::optional<int64_t> narrow(const DynamicAPInt &value)
 
 bool ownsStorage(const ast::Symbol &symbol)
 {
-    auto* declaration =
-        symbol.declaration
-            ? std::get_if<ast::Stmt::Declaration>(&symbol.declaration->payload)
-            : nullptr;
+    auto* declaration = symbol.declaration
+                            ? std::get_if<ast::Stmt::VariableDeclaration>(
+                                  &symbol.declaration->payload)
+                            : nullptr;
     return declaration && declaration->kind == ast::SymbolKind::Variable
            && declaration->type.kind == ast::Type::Kind::Qubit
            && declaration->type.direction == ast::Direction::None;

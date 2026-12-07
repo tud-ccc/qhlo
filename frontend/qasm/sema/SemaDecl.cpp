@@ -29,8 +29,8 @@ bool SemanticTypeChecker::validateGateBody(
         return true;
     }
     if (auto* declaration =
-            std::get_if<ast::Stmt::Declaration>(&statement->payload);
-        declaration && declaration->kind == ast::SymbolKind::Alias)
+            std::get_if<ast::Stmt::AliasDeclaration>(&statement->payload);
+        declaration)
         return true;
     if (auto* call = std::get_if<ast::Stmt::Gate>(&statement->payload)) {
         if (call->callee && call->callee->symbol == gate) {
@@ -41,14 +41,16 @@ bool SemanticTypeChecker::validateGateBody(
         }
         return true;
     }
-    if (std::holds_alternative<ast::Stmt::Control>(statement->payload)) {
+    if ((std::holds_alternative<ast::Stmt::If>(statement->payload)
+         || std::holds_alternative<ast::Stmt::While>(statement->payload)
+         || std::holds_alternative<ast::Stmt::For>(statement->payload)
+         || std::holds_alternative<ast::Stmt::Switch>(statement->payload))) {
         diagnose(
             statement->source.Start,
             "gate-body control flow validation is not implemented yet");
         return false;
     }
-    if (auto* action = std::get_if<ast::Stmt::Action>(&statement->payload);
-        action && action->kind == ast::Stmt::Action::Kind::Barrier)
+    if (std::holds_alternative<ast::Stmt::Barrier>(statement->payload))
         return true;
     diagnose(
         statement->source.Start,
@@ -56,13 +58,67 @@ bool SemanticTypeChecker::validateGateBody(
     return false;
 }
 
+bool SemanticTypeChecker::validatePrimitiveGate(
+    ast::Stmt &statement,
+    ast::Stmt::CallableDeclaration &gate)
+{
+    using Primitive = ast::Stmt::CallableDeclaration::Primitive;
+    llvm::StringRef name;
+    ast::Language language = unit->language;
+    unsigned classical = 0, quantum = 0;
+    switch (*gate.primitive) {
+    case Primitive::QASM2U:
+        name = "U";
+        language = ast::Language::QASM2;
+        classical = 3;
+        quantum = 1;
+        break;
+    case Primitive::QASM2CX:
+        name = "CX";
+        language = ast::Language::QASM2;
+        quantum = 2;
+        break;
+    case Primitive::QASM3U:
+        name = "U";
+        language = ast::Language::QASM3;
+        classical = 3;
+        quantum = 1;
+        break;
+    case Primitive::QASM3GPhase:
+        name = "gphase";
+        language = ast::Language::QASM3;
+        classical = 1;
+        break;
+    }
+    if (name.empty() || gate.name != name || unit->language != language
+        || gate.parameters.size() != classical + quantum) {
+        diagnose(
+            statement.source.Start,
+            "invalid language primitive gate signature");
+        return false;
+    }
+    for (auto [index, parameter] : llvm::enumerate(gate.parameters)) {
+        auto &formal =
+            std::get<ast::Stmt::VariableDeclaration>(parameter->payload);
+        if (formal.type.kind
+            != (index < classical ? Kind::Float : Kind::Qubit)) {
+            diagnose(
+                parameter->source.Start,
+                "invalid language primitive gate signature");
+            return false;
+        }
+    }
+    return true;
+}
+
 bool SemanticTypeChecker::validateGate(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &gate,
+    ast::Stmt::CallableDeclaration &gate,
     const ast::Scope &scope)
 {
     if (scope.kind != ast::Scope::Kind::Global || !gate.scope
-        || gate.scope->parent != &scope) {
+        || gate.scope->parent != &scope
+        || gate.scope->kind != ast::Scope::Kind::Gate) {
         diagnose(
             statement.source.Start,
             "gate declarations require global scope");
@@ -70,7 +126,7 @@ bool SemanticTypeChecker::validateGate(
     }
     if (gate.type.kind != Kind::Void || gate.type.width || gate.type.element
         || !gate.type.dimensions.empty() || gate.type.isConst
-        || gate.type.direction != ast::Direction::None || gate.initializer) {
+        || gate.type.direction != ast::Direction::None) {
         diagnose(
             statement.source.Start,
             "gate requires a void result and no initializer");
@@ -93,14 +149,13 @@ bool SemanticTypeChecker::validateGate(
     }
     bool quantum = false;
     for (auto* parameter : gate.parameters) {
-        auto* formal =
-            parameter ? std::get_if<ast::Stmt::Declaration>(&parameter->payload)
-                      : nullptr;
+        auto* formal = parameter ? std::get_if<ast::Stmt::VariableDeclaration>(
+                                       &parameter->payload)
+                                 : nullptr;
         if (!formal || formal->kind != ast::SymbolKind::Variable
-            || formal->initializer || formal->body
-            || !formal->parameters.empty() || formal->primitive
-            || formal->type.width || formal->type.element
-            || !formal->type.dimensions.empty() || formal->type.isConst) {
+            || formal->initializer || formal->type.width || formal->type.element
+            || !formal->type.dimensions.empty() || formal->type.rank
+            || formal->type.isConst) {
             diagnose(
                 statement.source.Start,
                 "invalid gate parameter declaration");
@@ -125,7 +180,8 @@ bool SemanticTypeChecker::validateGate(
             "gate declaration requires quantum parameters");
         return false;
     }
-    return gate.primitive || validateGateBody(gate.body, gate.symbol);
+    return gate.primitive ? validatePrimitiveGate(statement, gate)
+                          : validateGateBody(gate.body, gate.symbol);
 }
 
 // Returns in branches/loops and before following statements are rejected by
@@ -133,8 +189,8 @@ bool SemanticTypeChecker::validateGate(
 static bool hasTerminalReturn(const ast::Stmt* statement)
 {
     if (!statement) return false;
-    if (auto* exit = std::get_if<ast::Stmt::Exit>(&statement->payload))
-        return exit->kind == ast::Stmt::Exit::Kind::Return;
+    if (std::holds_alternative<ast::Stmt::Return>(statement->payload))
+        return true;
     if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload))
         return !block->statements.empty()
                && hasTerminalReturn(block->statements.back());
@@ -170,33 +226,37 @@ bool SemanticTypeChecker::validateSubroutineBody(
                 returnAllowed && index + 1 == children->size());
         return valid;
     }
-    if (auto* exit = std::get_if<ast::Stmt::Exit>(&statement->payload);
-        exit && exit->kind == ast::Stmt::Exit::Kind::Return && !returnAllowed) {
+    if (std::holds_alternative<ast::Stmt::Return>(statement->payload)
+        && !returnAllowed) {
         diagnose(
             statement->source.Start,
             "early returns are not supported; return must terminate the "
             "subroutine body");
         return false;
     }
-    if (auto* control = std::get_if<ast::Stmt::Control>(&statement->payload)) {
-        if (control->kind == ast::Stmt::Control::Kind::Switch) {
-            bool valid = true;
-            for (auto &arm : control->cases)
-                valid &= validateSubroutineBody(arm.body, false);
-            return valid;
-        }
+    if (auto* control = std::get_if<ast::Stmt::Switch>(&statement->payload)) {
+        bool valid = true;
+        for (auto &arm : control->cases)
+            valid &= validateSubroutineBody(arm.body, false);
+        return valid;
+    }
+    if (auto* control = std::get_if<ast::Stmt::If>(&statement->payload)) {
         // A return here would exit an enclosing structured operation.
         bool valid = validateSubroutineBody(control->body, false);
         if (control->elseBody)
             valid &= validateSubroutineBody(control->elseBody, false);
         return valid;
     }
+    if (auto* control = std::get_if<ast::Stmt::While>(&statement->payload))
+        return validateSubroutineBody(control->body, false);
+    if (auto* control = std::get_if<ast::Stmt::For>(&statement->payload))
+        return validateSubroutineBody(control->body, false);
     return true;
 }
 
 bool SemanticTypeChecker::validateSubroutine(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration,
+    ast::Stmt::CallableDeclaration &declaration,
     const ast::Scope &scope)
 {
     if (unit->language != ast::Language::QASM3) {
@@ -204,13 +264,14 @@ bool SemanticTypeChecker::validateSubroutine(
         return false;
     }
     if (scope.kind != ast::Scope::Kind::Global || !declaration.scope
-        || declaration.scope->parent != &scope) {
+        || declaration.scope->parent != &scope
+        || declaration.scope->kind != ast::Scope::Kind::Subroutine) {
         diagnose(
             statement.source.Start,
             "subroutine declarations require global scope");
         return false;
     }
-    if (declaration.initializer || declaration.primitive || !declaration.body
+    if (declaration.primitive || !declaration.body
         || !std::holds_alternative<ast::Stmt::Block>(
             declaration.body->payload)) {
         diagnose(
@@ -228,13 +289,11 @@ bool SemanticTypeChecker::validateSubroutine(
         return false;
     }
     for (auto* parameter : declaration.parameters) {
-        auto* formal =
-            parameter ? std::get_if<ast::Stmt::Declaration>(&parameter->payload)
-                      : nullptr;
+        auto* formal = parameter ? std::get_if<ast::Stmt::VariableDeclaration>(
+                                       &parameter->payload)
+                                 : nullptr;
         if (!formal || formal->kind != ast::SymbolKind::Variable
-            || formal->initializer || formal->body || formal->scope
-            || !formal->parameters.empty() || formal->primitive
-            || formal->type.isConst) {
+            || formal->initializer || formal->type.isConst) {
             diagnose(
                 statement.source.Start,
                 "invalid subroutine parameter declaration");
@@ -260,7 +319,7 @@ bool SemanticTypeChecker::validateSubroutine(
 
 void SemanticTypeChecker::typeAliasDeclaration(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration)
+    ast::Stmt::AliasDeclaration &declaration)
 {
     if (unit->language != ast::Language::QASM3) {
         diagnose(
@@ -268,12 +327,7 @@ void SemanticTypeChecker::typeAliasDeclaration(
             "alias declarations require OpenQASM 3");
         return;
     }
-    if (!declaration.initializer || declaration.body || declaration.scope
-        || !declaration.parameters.empty() || declaration.primitive
-        || declaration.type.kind != Kind::Void || declaration.type.width
-        || declaration.type.element || !declaration.type.dimensions.empty()
-        || declaration.type.isConst
-        || declaration.type.direction != ast::Direction::None) {
+    if (!declaration.initializer) {
         diagnose(statement.source.Start, "invalid alias declaration");
         return;
     }
@@ -298,9 +352,52 @@ void SemanticTypeChecker::typeAliasDeclaration(
     declaration.symbol->isMutable = false;
 }
 
+bool SemanticTypeChecker::validateVariableDeclaration(
+    ast::Stmt &statement,
+    ast::Stmt::VariableDeclaration &declaration,
+    const ast::Scope &scope)
+{
+    auto* owner = callable && callable->declaration
+                      ? std::get_if<ast::Stmt::CallableDeclaration>(
+                            &callable->declaration->payload)
+                      : nullptr;
+    bool parameter = owner && owner->scope == &scope
+                     && llvm::is_contained(owner->parameters, &statement);
+    if (!parameter && declaration.type.direction != ast::Direction::None) {
+        diagnose(
+            statement.source.Start,
+            "invalid variable declaration fields or parameter direction");
+        return false;
+    }
+    if (unit->language == ast::Language::QASM2 && !parameter
+        && (declaration.kind != ast::SymbolKind::Variable
+            || (declaration.type.kind != Kind::Qubit
+                && declaration.type.kind != Kind::Bit)
+            || declaration.type.dimensions.size() != 1 || declaration.type.width
+            || declaration.type.element || declaration.type.rank
+            || declaration.type.isConst || declaration.initializer)) {
+        diagnose(
+            statement.source.Start,
+            "OpenQASM 2 declarations require uninitialized qreg or creg "
+            "registers");
+        return false;
+    }
+    bool constant = declaration.kind == ast::SymbolKind::Constant
+                    || declaration.type.isConst;
+    if (constant
+        && (declaration.type.kind == Kind::Qubit
+            || declaration.type.kind == Kind::Array)) {
+        diagnose(
+            statement.source.Start,
+            "constant declaration requires a classical scalar or bit register");
+        return false;
+    }
+    return true;
+}
+
 void SemanticTypeChecker::typeVariableDeclaration(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration,
+    ast::Stmt::VariableDeclaration &declaration,
     const ast::Scope &scope)
 {
     // Quantum and array parameters are references, rather than allocations.
@@ -358,7 +455,7 @@ void SemanticTypeChecker::typeVariableDeclaration(
 
 void SemanticTypeChecker::typeCallableDeclaration(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration)
+    ast::Stmt::CallableDeclaration &declaration)
 {
     auto* symbol = declaration.symbol;
     llvm::SaveAndRestore guard(callable, symbol);
@@ -370,7 +467,8 @@ void SemanticTypeChecker::typeCallableDeclaration(
             return;
         }
         visitStatement(parameter, *declaration.scope);
-        auto* formal = std::get_if<ast::Stmt::Declaration>(&parameter->payload);
+        auto* formal =
+            std::get_if<ast::Stmt::VariableDeclaration>(&parameter->payload);
         if (!formal || !formal->symbol || !formal->symbol->type) return;
         formal->symbol->parameterOf = symbol;
         type.parameters.push_back(formal->symbol->type);
@@ -380,7 +478,7 @@ void SemanticTypeChecker::typeCallableDeclaration(
     if (!type.result) return;
     typeSyntaxExpressions(declaration.type);
     symbol->type = context.addType(std::move(type));
-    visitStatement(declaration.body, *declaration.scope);
+    if (declaration.body) visitStatement(declaration.body, *declaration.scope);
     if (declaration.kind == ast::SymbolKind::Subroutine
         && symbol->type->result->kind != Kind::Void
         && !hasTerminalReturn(declaration.body))
@@ -389,36 +487,83 @@ void SemanticTypeChecker::typeCallableDeclaration(
             "non-void subroutine may reach the end without returning a value");
 }
 
-void SemanticTypeChecker::visitDeclaration(
+bool SemanticTypeChecker::prepareDeclaration(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &declaration,
-    const ast::Scope &scope)
+    ast::Symbol* symbol,
+    ast::SymbolKind kind,
+    llvm::StringRef name)
 {
-    auto* symbol = declaration.symbol;
-    if (!symbol) return;
+    if (!symbol || symbol->declaration != &statement || symbol->kind != kind) {
+        diagnose(
+            statement.source.Start,
+            "declaration requires matching name binding");
+        return false;
+    }
+    if (name.starts_with("$")) {
+        diagnose(
+            statement.source.Start,
+            "hardware qubit declarations are not supported");
+        return false;
+    }
     symbol->type = nullptr;
     symbol->reference = nullptr;
     symbol->parameterOf = nullptr;
-    if (declaration.kind == ast::SymbolKind::Gate
-        && !validateGate(statement, declaration, scope))
+    return true;
+}
+
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::VariableDeclaration &declaration,
+    const ast::Scope &scope)
+{
+    if (!prepareDeclaration(
+            statement,
+            declaration.symbol,
+            declaration.kind,
+            declaration.name))
         return;
-    if (declaration.kind == ast::SymbolKind::Subroutine
-        && !validateSubroutine(statement, declaration, scope))
-        return;
-    if (declaration.kind == ast::SymbolKind::Alias) {
-        typeAliasDeclaration(statement, declaration);
+    if (declaration.kind != ast::SymbolKind::Variable
+        && declaration.kind != ast::SymbolKind::Constant) {
+        diagnose(statement.source.Start, "unsupported declaration kind");
         return;
     }
-    if (declaration.scope)
-        typeCallableDeclaration(statement, declaration);
-    else
+    if (validateVariableDeclaration(statement, declaration, scope))
         typeVariableDeclaration(statement, declaration, scope);
 }
 
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Declaration &node,
+    ast::Stmt::AliasDeclaration &declaration,
+    const ast::Scope &)
+{
+    if (prepareDeclaration(
+            statement,
+            declaration.symbol,
+            declaration.kind,
+            declaration.name))
+        typeAliasDeclaration(statement, declaration);
+}
+
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::CallableDeclaration &declaration,
     const ast::Scope &scope)
-{ visitDeclaration(statement, node, scope); }
+{
+    if (!prepareDeclaration(
+            statement,
+            declaration.symbol,
+            declaration.kind,
+            declaration.name))
+        return;
+    if (declaration.kind == ast::SymbolKind::Gate) {
+        if (!validateGate(statement, declaration, scope)) return;
+    } else if (declaration.kind == ast::SymbolKind::Subroutine) {
+        if (!validateSubroutine(statement, declaration, scope)) return;
+    } else {
+        diagnose(statement.source.Start, "unsupported declaration kind");
+        return;
+    }
+    typeCallableDeclaration(statement, declaration);
+}
 
 } // namespace quantum::frontend::detail

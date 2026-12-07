@@ -997,19 +997,35 @@ ast::Type* SemanticTypeChecker::visit(
     ast::Expr::Name &node,
     ast::Type*)
 {
+    if (llvm::StringRef(node.spelling).starts_with("$")) {
+        diagnose(
+            expression.source.Start,
+            "hardware qubit operands are not supported");
+        return nullptr;
+    }
     auto* symbol = expression.symbol;
     if (!symbol) return nullptr;
+    if (symbol->name != node.spelling) {
+        diagnose(
+            expression.source.Start,
+            "identifier does not match its name binding");
+        return nullptr;
+    }
     if (symbol->kind == ast::SymbolKind::Gate && !symbol->declaration) {
         diagnose(expression.source.Start, "gate has no declaration");
         return nullptr;
     }
-    if (!symbol->type && !symbol->declaration) {
+    if (!symbol->declaration && symbol->kind != ast::SymbolKind::Constant
+        && symbol->kind != ast::SymbolKind::Extern) {
+        diagnose(
+            expression.source.Start,
+            "identifier has no supported declaration");
+        return nullptr;
+    }
+    if (!symbol->type && !symbol->declaration)
         symbol->type = symbol->kind == ast::SymbolKind::Constant
                            ? scalar(Kind::Float, 64)
-                       : symbol->kind == ast::SymbolKind::Variable
-                           ? scalar(Kind::Qubit)
                            : scalar(Kind::Callable);
-    }
     if (!symbol->type) {
         diagnose(expression.source.Start, "identifier has no resolved type");
         return nullptr;
@@ -1025,7 +1041,7 @@ ast::Type* SemanticTypeChecker::visit(
     }
     expression.isConstant = symbol->kind == ast::SymbolKind::Constant;
     if (auto* declaration = symbol->declaration
-                                ? std::get_if<ast::Stmt::Declaration>(
+                                ? std::get_if<ast::Stmt::VariableDeclaration>(
                                       &symbol->declaration->payload)
                                 : nullptr)
         expression.isConstant |= declaration->type.isConst;
@@ -1157,15 +1173,23 @@ ast::Type* SemanticTypeChecker::visit(
 ast::Type*
 SemanticTypeChecker::typeExpression(ast::Expr*&expression, ast::Type* expected)
 {
-    if (!expression) return nullptr;
+    if (!expression) {
+        diagnose({}, "missing expression");
+        return nullptr;
+    }
     if (expression->type
         && expression->category != ast::Expr::ValueCategory::Unresolved)
         return expression->type;
     expression->category = ast::Expr::ValueCategory::Value;
     expression->isConstant = false;
+    auto before = errorCount;
     expression->type = std::visit(
         [&](auto &node) { return visit(*expression, node, expected); },
         expression->payload);
+    if (!expression->type && errorCount == before)
+        diagnose(
+            expression->source.Start,
+            "expression has no supported resolved type");
     return expression->type;
 }
 

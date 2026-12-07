@@ -11,6 +11,7 @@
 
 #include <llvm/ADT/Twine.h>
 #include <llvm/Support/SaveAndRestore.h>
+#include <type_traits>
 
 namespace quantum::frontend {
 namespace {
@@ -55,11 +56,11 @@ class SymbolTableBuilder {
 
     void addPrimitiveGate(
         llvm::StringRef name,
-        ast::Stmt::Declaration::Primitive primitive,
+        ast::Stmt::CallableDeclaration::Primitive primitive,
         unsigned classical,
         unsigned quantum)
     {
-        ast::Stmt::Declaration gate{
+        ast::Stmt::CallableDeclaration gate{
             .kind = ast::SymbolKind::Gate,
             .name = name.str(),
             .type = {},
@@ -67,7 +68,7 @@ class SymbolTableBuilder {
         auto addParameter = [&](ast::Type::Kind kind,
                                 ast::Direction direction,
                                 std::string name) {
-            ast::Stmt::Declaration parameter{
+            ast::Stmt::VariableDeclaration parameter{
                 .kind = ast::SymbolKind::Variable,
                 .name = std::move(name),
                 .type = {.kind = kind, .direction = direction}
@@ -92,7 +93,7 @@ class SymbolTableBuilder {
     void addBuiltins(ast::Language language)
     {
         addBuiltin("pi", ast::SymbolKind::Constant);
-        using Primitive = ast::Stmt::Declaration::Primitive;
+        using Primitive = ast::Stmt::CallableDeclaration::Primitive;
         if (language == ast::Language::QASM2) {
             addPrimitiveGate("U", Primitive::QASM2U, 3, 1);
             addPrimitiveGate("CX", Primitive::QASM2CX, 0, 2);
@@ -185,8 +186,8 @@ class SymbolTableBuilder {
         if (expression) visitExpression(*expression);
     }
 
-    ast::Symbol*
-    declare(ast::Stmt &statement, ast::Stmt::Declaration &declaration)
+    template<typename Declaration>
+    ast::Symbol* declare(ast::Stmt &statement, Declaration &declaration)
     {
         if (auto* previous = scope->lookupLocal(declaration.name)) {
             diagnose(
@@ -200,16 +201,22 @@ class SymbolTableBuilder {
                     "previous declaration is here");
             return nullptr;
         }
+        bool isMutable = false;
+        auto direction = ast::Direction::None;
+        if constexpr (
+            std::is_same_v<Declaration, ast::Stmt::VariableDeclaration>) {
+            direction = declaration.type.direction;
+            isMutable = declaration.kind == ast::SymbolKind::Variable
+                        && !declaration.type.isConst
+                        && direction != ast::Direction::Input;
+        }
         auto* symbol = context.addSymbol(
             ast::Symbol{
                 .name = declaration.name,
                 .kind = declaration.kind,
                 .declaration = &statement,
-                .isMutable =
-                    declaration.kind == ast::SymbolKind::Variable
-                    && !declaration.type.isConst
-                    && declaration.type.direction != ast::Direction::Input,
-                .direction = declaration.type.direction});
+                .isMutable = isMutable,
+                .direction = direction});
         scope->symbols.try_emplace(symbol->name, symbol);
         scope->declarations.push_back(symbol);
         declaration.symbol = symbol;
@@ -217,21 +224,27 @@ class SymbolTableBuilder {
     }
 
     void
-    visitDeclaration(ast::Stmt &statement, ast::Stmt::Declaration &declaration)
+    visit(ast::Stmt &statement, ast::Stmt::VariableDeclaration &declaration)
+    {
+        declaration.symbol = nullptr;
+        // A declaration is not visible within its own type or initializer.
+        visitType(declaration.type);
+        visitExpression(declaration.initializer);
+        declare(statement, declaration);
+    }
+
+    void visit(ast::Stmt &statement, ast::Stmt::AliasDeclaration &declaration)
+    {
+        declaration.symbol = nullptr;
+        visitExpression(declaration.initializer);
+        declare(statement, declaration);
+    }
+
+    void
+    visit(ast::Stmt &statement, ast::Stmt::CallableDeclaration &declaration)
     {
         declaration.symbol = nullptr;
         declaration.scope = nullptr;
-        bool callable = declaration.kind == ast::SymbolKind::Gate
-                        || declaration.kind == ast::SymbolKind::Opaque
-                        || declaration.kind == ast::SymbolKind::Subroutine
-                        || declaration.kind == ast::SymbolKind::Extern;
-        if (!callable) {
-            // A declaration is not visible within its own type or initializer.
-            visitType(declaration.type);
-            visitExpression(declaration.initializer);
-            declare(statement, declaration);
-            return;
-        }
         if ((declaration.kind == ast::SymbolKind::Gate
              || declaration.kind == ast::SymbolKind::Subroutine)
             && scope->kind != ast::Scope::Kind::Global) {
@@ -252,7 +265,6 @@ class SymbolTableBuilder {
         for (auto* parameter : declaration.parameters)
             visitStatement(parameter);
         visitType(declaration.type);
-        visitExpression(declaration.initializer);
         if (!declaration.body) return;
         // Parameters and the outermost body block share the callable scope.
         if (auto* body =
@@ -276,21 +288,32 @@ class SymbolTableBuilder {
         visitStatement(statement);
     }
 
-    void visitControl(ast::Stmt::Control &control)
+    void visit(ast::Stmt &, ast::Stmt::If &node)
     {
-        visitExpression(control.condition);
-        visitExpression(control.iterable);
-        control.scope = nullptr;
-        if (control.kind == ast::Stmt::Control::Kind::For) {
-            control.scope = makeScope(ast::Scope::Kind::Block);
-            llvm::SaveAndRestore guard(scope, control.scope);
-            visitStatement(control.variable);
-            visitScopedStatement(control.body);
-            return;
-        }
-        visitScopedStatement(control.body);
-        visitScopedStatement(control.elseBody);
-        for (auto &arm : control.cases) {
+        visitExpression(node.condition);
+        visitScopedStatement(node.body);
+        visitScopedStatement(node.elseBody);
+    }
+
+    void visit(ast::Stmt &, ast::Stmt::While &node)
+    {
+        visitExpression(node.condition);
+        visitScopedStatement(node.body);
+    }
+
+    void visit(ast::Stmt &, ast::Stmt::For &node)
+    {
+        visitExpression(node.iterable);
+        node.scope = makeScope(ast::Scope::Kind::Block);
+        llvm::SaveAndRestore guard(scope, node.scope);
+        visitStatement(node.variable);
+        visitScopedStatement(node.body);
+    }
+
+    void visit(ast::Stmt &, ast::Stmt::Switch &node)
+    {
+        visitExpression(node.selector);
+        for (auto &arm : node.cases) {
             for (auto* label : arm.labels) visitExpression(label);
             visitScopedStatement(arm.body);
         }
@@ -303,9 +326,6 @@ class SymbolTableBuilder {
         for (auto* statement : included.statements) visitStatement(statement);
     }
 
-    void visit(ast::Stmt &statement, ast::Stmt::Declaration &node)
-    { visitDeclaration(statement, node); }
-
     void visit(ast::Stmt &, ast::Stmt::Block &node)
     {
         node.scope = makeScope(ast::Scope::Kind::Block);
@@ -315,8 +335,6 @@ class SymbolTableBuilder {
             [&](ast::Expr*&child) { visitExpression(child); },
             [&](ast::Stmt*&child) { visitStatement(child); });
     }
-
-    void visit(ast::Stmt &, ast::Stmt::Control &node) { visitControl(node); }
 
     void visit(ast::Stmt &statement, ast::Stmt::Include &node)
     {

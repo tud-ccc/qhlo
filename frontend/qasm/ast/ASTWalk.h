@@ -85,23 +85,47 @@ inline void walkChildren(Stmt::Gate &node, ExprVisitor visit, StmtVisitor)
     for (auto*&operand : node.operands) visit(operand);
     for (auto &modifier : node.modifiers) visit(modifier.argument);
 }
-inline void walkChildren(Stmt::Action &node, ExprVisitor visit, StmtVisitor)
+inline void walkChildren(Stmt::Expression &node, ExprVisitor visit, StmtVisitor)
+{ visit(node.expression); }
+inline void walkChildren(Stmt::Reset &node, ExprVisitor visit, StmtVisitor)
+{ visit(node.operand); }
+inline void walkChildren(Stmt::Barrier &node, ExprVisitor visit, StmtVisitor)
 {
     for (auto*&operand : node.operands) visit(operand);
 }
-inline void walkChildren(Stmt::Exit &node, ExprVisitor visit, StmtVisitor)
+inline void walkChildren(Stmt::Return &node, ExprVisitor visit, StmtVisitor)
 { visit(node.value); }
+inline void walkChildren(Stmt::Break &, ExprVisitor, StmtVisitor) {}
+inline void walkChildren(Stmt::Continue &, ExprVisitor, StmtVisitor) {}
+inline void walkChildren(Stmt::End &, ExprVisitor, StmtVisitor) {}
 inline void
-walkChildren(Stmt::Control &node, ExprVisitor expression, StmtVisitor statement)
+walkChildren(Stmt::If &node, ExprVisitor expression, StmtVisitor statement)
 {
     expression(node.condition);
-    expression(node.iterable);
-    for (auto &arm : node.cases)
-        for (auto*&label : arm.labels) expression(label);
-    statement(node.variable);
     statement(node.body);
     statement(node.elseBody);
-    for (auto &arm : node.cases) statement(arm.body);
+}
+inline void
+walkChildren(Stmt::While &node, ExprVisitor expression, StmtVisitor statement)
+{
+    expression(node.condition);
+    statement(node.body);
+}
+inline void
+walkChildren(Stmt::For &node, ExprVisitor expression, StmtVisitor statement)
+{
+    expression(node.iterable);
+    statement(node.variable);
+    statement(node.body);
+}
+inline void
+walkChildren(Stmt::Switch &node, ExprVisitor expression, StmtVisitor statement)
+{
+    expression(node.selector);
+    for (auto &arm : node.cases) {
+        for (auto*&label : arm.labels) expression(label);
+        statement(arm.body);
+    }
 }
 
 } // namespace quantum::frontend::ast

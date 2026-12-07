@@ -33,7 +33,15 @@ void SemanticTypeChecker::visit(
     ast::Stmt::Include &node,
     const ast::Scope &scope)
 {
-    if (node.unit) visitUnit(*node.unit, scope);
+    if (!node.unit) {
+        diagnose(statement.source.Start, "include has no source unit");
+        return;
+    }
+    if (node.unit->scope != &scope) {
+        diagnose(statement.source.Start, "include has no matching bound scope");
+        return;
+    }
+    visitUnit(*node.unit, scope);
 }
 
 void SemanticTypeChecker::visit(
@@ -41,9 +49,24 @@ void SemanticTypeChecker::visit(
     ast::Stmt::Block &node,
     const ast::Scope &scope)
 {
+    if (unit->language == ast::Language::QASM2
+        && (scope.kind != ast::Scope::Kind::Gate || node.scope != &scope)) {
+        diagnose(
+            statement.source.Start,
+            "OpenQASM 2 blocks require a gate body");
+        return;
+    }
     // A callable's outer body shares its parameter scope. Other explicit
     // blocks own a child scope established by name binding.
-    if (!node.scope || (node.scope != &scope && node.scope->parent != &scope)) {
+    auto* owner = callable && callable->declaration
+                      ? std::get_if<ast::Stmt::CallableDeclaration>(
+                            &callable->declaration->payload)
+                      : nullptr;
+    bool shared = owner && owner->body == &statement && owner->scope == &scope;
+    if (!node.scope
+        || (shared ? node.scope != &scope
+                   : node.scope->parent != &scope
+                         || node.scope->kind != ast::Scope::Kind::Block)) {
         diagnose(statement.source.Start, "block has no matching bound scope");
         return;
     }
@@ -79,10 +102,13 @@ void SemanticTypeChecker::visitStatement(
     ast::Stmt* statement,
     const ast::Scope &scope)
 {
-    if (statement)
-        std::visit(
-            [&](auto &node) { visit(*statement, node, scope); },
-            statement->payload);
+    if (!statement) {
+        diagnose({}, "missing statement");
+        return;
+    }
+    std::visit(
+        [&](auto &node) { visit(*statement, node, scope); },
+        statement->payload);
 }
 
 SemanticTypeChecker::SemanticTypeChecker(ast::ASTContext &context)
@@ -104,12 +130,16 @@ bool SemanticTypeChecker::run(ast::CompilationUnit &root)
         return false;
     }
     unit = &root;
+    if (root.scope->kind != ast::Scope::Kind::Global || root.scope->parent) {
+        diagnose({}, "frontend root requires a global scope");
+        return false;
+    }
     // Primitive declarations precede source statements but are not source
     // statements themselves. Calls and lowering reach them through symbols.
     for (auto* symbol : root.scope->declarations) {
         if (symbol->kind != ast::SymbolKind::Gate) continue;
         auto* declaration = symbol->declaration
-                                ? std::get_if<ast::Stmt::Declaration>(
+                                ? std::get_if<ast::Stmt::CallableDeclaration>(
                                       &symbol->declaration->payload)
                                 : nullptr;
         if (!declaration || declaration->kind != ast::SymbolKind::Gate) {

@@ -197,10 +197,10 @@ ConstantEvaluator::evaluate(ast::Expr &expression, ast::Expr::Name &)
     if (!symbol) return std::nullopt;
     if (auto entry = constants.find(symbol); entry != constants.end())
         return entry->second;
-    auto* declaration =
-        symbol->declaration
-            ? std::get_if<ast::Stmt::Declaration>(&symbol->declaration->payload)
-            : nullptr;
+    auto* declaration = symbol->declaration
+                            ? std::get_if<ast::Stmt::VariableDeclaration>(
+                                  &symbol->declaration->payload)
+                            : nullptr;
     if (!declaration || !declaration->initializer
         || (symbol->kind != ast::SymbolKind::Constant
             && !declaration->type.isConst)) {
@@ -434,10 +434,10 @@ bool ConstantEvaluator::supports(
     const ast::Expr::Name &)
 {
     auto* symbol = expression.symbol;
-    auto* declaration =
-        symbol && symbol->declaration
-            ? std::get_if<ast::Stmt::Declaration>(&symbol->declaration->payload)
-            : nullptr;
+    auto* declaration = symbol && symbol->declaration
+                            ? std::get_if<ast::Stmt::VariableDeclaration>(
+                                  &symbol->declaration->payload)
+                            : nullptr;
     return declaration && declaration->initializer && expression.isConstant
            && canEvaluateInteger(*declaration->initializer);
 }

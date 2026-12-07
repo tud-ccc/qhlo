@@ -232,7 +232,7 @@ std::any QASM2ASTBuilder::visitOldStyleDeclarationStatement(
             std::move(value),
             getSourceRange(context.sources, unit.sourceBuffer, literal)});
     type.dimensions.push_back(size);
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::VariableDeclaration declaration{
         .kind = ast::SymbolKind::Variable,
         .name = ctx->Identifier()->getText(),
         .type = std::move(type)};
@@ -297,7 +297,7 @@ QASM2ASTBuilder::visitResetStatement(qasm2Parser::ResetStatementContext* ctx)
 {
     auto* operand = visitExpression(ctx->gateOperand());
     if (!operand) return {};
-    ast::Stmt::Action reset{ast::Stmt::Action::Kind::Reset, {operand}};
+    ast::Stmt::Reset reset{operand};
     return context.addStmt(
         ast::Stmt{
             std::move(reset),
@@ -307,7 +307,7 @@ QASM2ASTBuilder::visitResetStatement(qasm2Parser::ResetStatementContext* ctx)
 std::any QASM2ASTBuilder::visitBarrierStatement(
     qasm2Parser::BarrierStatementContext* ctx)
 {
-    ast::Stmt::Action barrier{ast::Stmt::Action::Kind::Barrier, {}};
+    ast::Stmt::Barrier barrier{};
     if (auto* operands = ctx->gateOperandList()) {
         for (auto* operand : operands->gateOperand()) {
             auto* value = visitExpression(operand);
@@ -324,7 +324,7 @@ std::any QASM2ASTBuilder::visitBarrierStatement(
 std::any
 QASM2ASTBuilder::visitGateStatement(qasm2Parser::GateStatementContext* ctx)
 {
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::CallableDeclaration declaration{
         .kind = ast::SymbolKind::Gate,
         .name = ctx->Identifier()->getText(),
         .type = {}};
@@ -333,7 +333,7 @@ QASM2ASTBuilder::visitGateStatement(qasm2Parser::GateStatementContext* ctx)
                              ast::Direction direction) {
         if (!identifiers) return;
         for (auto* identifier : identifiers->Identifier()) {
-            ast::Stmt::Declaration parameter{
+            ast::Stmt::VariableDeclaration parameter{
                 .kind = ast::SymbolKind::Variable,
                 .name = identifier->getText(),
                 .type = {.kind = kind, .direction = direction}
@@ -391,10 +391,7 @@ std::any QASM2ASTBuilder::visitIfStatement(qasm2Parser::IfStatementContext* ctx)
     });
     auto* body = buildStatement(ctx->quantumOperation());
     if (!body) return {};
-    ast::Stmt::Control control{
-        .kind = ast::Stmt::Control::Kind::If,
-        .condition = condition,
-        .body = body};
+    ast::Stmt::If control{.condition = condition, .body = body};
     return context.addStmt(
         ast::Stmt{
             std::move(control),

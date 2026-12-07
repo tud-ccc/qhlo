@@ -263,10 +263,10 @@ ast::Stmt* QASM3ASTBuilder::buildParameter(
     if (!type) return nullptr;
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Declaration{
-                                   .kind = ast::SymbolKind::Variable,
-                                   .name = argument->Identifier()->getText(),
-                                   .type = std::move(*type)},
+            ast::Stmt::VariableDeclaration{
+                                           .kind = ast::SymbolKind::Variable,
+                                           .name = argument->Identifier()->getText(),
+                                           .type = std::move(*type)},
             getSourceRange(context.sources, unit.sourceBuffer, argument)
     });
 }
@@ -339,14 +339,13 @@ QASM3ASTBuilder::visitForStatement(qasm3Parser::ForStatementContext* ctx)
                             unit.sourceBuffer,
                             ctx->Identifier()->getSymbol())
                             .End;
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::VariableDeclaration declaration{
         .kind = ast::SymbolKind::Variable,
         .name = ctx->Identifier()->getText(),
         .type = std::move(*type)};
     auto* variable =
         context.addStmt(ast::Stmt{std::move(declaration), variableRange});
-    ast::Stmt::Control control{
-        .kind = ast::Stmt::Control::Kind::For,
+    ast::Stmt::For control{
         .variable = variable,
         .iterable = iterable,
         .body = body};
@@ -367,8 +366,7 @@ std::any QASM3ASTBuilder::visitIfStatement(qasm3Parser::IfStatementContext* ctx)
         elseBody = buildStatement(ctx->else_body);
         if (!elseBody) return {};
     }
-    ast::Stmt::Control control{
-        .kind = ast::Stmt::Control::Kind::If,
+    ast::Stmt::If control{
         .condition = condition,
         .body = body,
         .elseBody = elseBody};
@@ -383,11 +381,9 @@ QASM3ASTBuilder::visitSwitchStatement(qasm3Parser::SwitchStatementContext* ctx)
 {
     auto* selector = visitExpression(ctx->expression());
     if (!selector) return {};
-    ast::Stmt::Control control{
-        .kind = ast::Stmt::Control::Kind::Switch,
-        .condition = selector};
+    ast::Stmt::Switch control{.selector = selector};
     for (auto* item : ctx->switchCaseItem()) {
-        ast::Stmt::Control::Case arm;
+        ast::Stmt::Switch::Case arm;
         arm.isDefault = item->DEFAULT() != nullptr;
         if (!arm.isDefault) {
             arm.labels = buildArguments(item->expressionList());
@@ -410,10 +406,7 @@ QASM3ASTBuilder::visitWhileStatement(qasm3Parser::WhileStatementContext* ctx)
     if (!condition) return {};
     auto* body = buildStatement(ctx->body);
     if (!body) return {};
-    ast::Stmt::Control control{
-        .kind = ast::Stmt::Control::Kind::While,
-        .condition = condition,
-        .body = body};
+    ast::Stmt::While control{.condition = condition, .body = body};
     return context.addStmt(
         ast::Stmt{
             std::move(control),
@@ -490,7 +483,7 @@ std::any QASM3ASTBuilder::visitQuantumDeclarationStatement(
 {
     auto type = buildQubitType(ctx->qubitType());
     if (!type) return {};
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::VariableDeclaration declaration{
         .kind = ast::SymbolKind::Variable,
         .name = ctx->Identifier()->getText(),
         .type = std::move(*type)};
@@ -519,7 +512,7 @@ std::any QASM3ASTBuilder::visitClassicalDeclarationStatement(
         initializer = visitExpression(expression);
         if (!initializer) return {};
     }
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::VariableDeclaration declaration{
         .kind = ast::SymbolKind::Variable,
         .name = ctx->Identifier()->getText(),
         .type = std::move(type),
@@ -585,7 +578,7 @@ std::any QASM3ASTBuilder::visitMeasureArrowAssignmentStatement(
         ast::Stmt::Assignment assignment{.target = target, .value = value};
         return context.addStmt(ast::Stmt{std::move(assignment), range});
     }
-    ast::Stmt::Action action{ast::Stmt::Action::Kind::Expression, {value}};
+    ast::Stmt::Expression action{value};
     return context.addStmt(ast::Stmt{std::move(action), range});
 }
 
@@ -620,7 +613,7 @@ std::any QASM3ASTBuilder::visitConstDeclarationStatement(
     type->isConst = true;
     auto* initializer = visitExpression(ctx->declarationExpression());
     if (!initializer) return {};
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::VariableDeclaration declaration{
         .kind = ast::SymbolKind::Constant,
         .name = ctx->Identifier()->getText(),
         .type = std::move(*type),
@@ -636,10 +629,8 @@ std::any QASM3ASTBuilder::visitAliasDeclarationStatement(
 {
     auto* initializer = visitExpression(ctx->aliasExpression());
     if (!initializer) return {};
-    ast::Stmt::Declaration declaration{
-        .kind = ast::SymbolKind::Alias,
+    ast::Stmt::AliasDeclaration declaration{
         .name = ctx->Identifier()->getText(),
-        .type = {},
         .initializer = initializer};
     return context.addStmt(
         ast::Stmt{
@@ -652,7 +643,7 @@ QASM3ASTBuilder::visitResetStatement(qasm3Parser::ResetStatementContext* ctx)
 {
     auto* operand = visitExpression(ctx->gateOperand());
     if (!operand) return {};
-    ast::Stmt::Action reset{ast::Stmt::Action::Kind::Reset, {operand}};
+    ast::Stmt::Reset reset{operand};
     return context.addStmt(
         ast::Stmt{
             std::move(reset),
@@ -666,17 +657,14 @@ std::any QASM3ASTBuilder::visitExpressionStatement(
     if (!expression) return {};
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Action{
-                              ast::Stmt::Action::Kind::Expression,
-                              {expression}},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)
-    });
+            ast::Stmt::Expression{expression},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any
 QASM3ASTBuilder::visitDefStatement(qasm3Parser::DefStatementContext* ctx)
 {
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::CallableDeclaration declaration{
         .kind = ast::SymbolKind::Subroutine,
         .name = ctx->Identifier()->getText(),
         .type = {}};
@@ -710,15 +698,14 @@ QASM3ASTBuilder::visitReturnStatement(qasm3Parser::ReturnStatementContext* ctx)
     if (expression && !value) return {};
     return context.addStmt(
         ast::Stmt{
-            ast::Stmt::Exit{ast::Stmt::Exit::Kind::Return, value},
-            getSourceRange(context.sources, unit.sourceBuffer, ctx)
-    });
+            ast::Stmt::Return{value},
+            getSourceRange(context.sources, unit.sourceBuffer, ctx)});
 }
 
 std::any
 QASM3ASTBuilder::visitGateStatement(qasm3Parser::GateStatementContext* ctx)
 {
-    ast::Stmt::Declaration declaration{
+    ast::Stmt::CallableDeclaration declaration{
         .kind = ast::SymbolKind::Gate,
         .name = ctx->Identifier()->getText(),
         .type = {}};
@@ -727,7 +714,7 @@ QASM3ASTBuilder::visitGateStatement(qasm3Parser::GateStatementContext* ctx)
                              ast::Direction direction) {
         if (!identifiers) return;
         for (auto* identifier : identifiers->Identifier()) {
-            ast::Stmt::Declaration parameter{
+            ast::Stmt::VariableDeclaration parameter{
                 .kind = ast::SymbolKind::Variable,
                 .name = identifier->getText(),
                 .type = {.kind = kind, .direction = direction}
@@ -806,7 +793,7 @@ std::any QASM3ASTBuilder::visitGateCallStatement(
 std::any QASM3ASTBuilder::visitBarrierStatement(
     qasm3Parser::BarrierStatementContext* ctx)
 {
-    ast::Stmt::Action barrier{ast::Stmt::Action::Kind::Barrier, {}};
+    ast::Stmt::Barrier barrier{};
     if (auto* operands = ctx->gateOperandList()) {
         for (auto* operand : operands->gateOperand()) {
             auto* value = visitExpression(operand);

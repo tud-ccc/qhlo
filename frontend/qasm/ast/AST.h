@@ -182,14 +182,26 @@ struct Expr {
 };
 
 struct Stmt {
-    struct Declaration {
-        // Language primitives have a semantic definition instead of a source
-        // body.
-        enum class Primitive { QASM2U, QASM2CX, QASM3U, QASM3GPhase };
-        SymbolKind kind;
+    struct VariableDeclaration {
+        SymbolKind kind = SymbolKind::Variable;
         std::string name;
         TypeSyntax type;
         Expr* initializer = nullptr;
+        Symbol* symbol = nullptr;
+    };
+    struct AliasDeclaration {
+        static constexpr SymbolKind kind = SymbolKind::Alias;
+        std::string name;
+        Expr* initializer = nullptr;
+        Symbol* symbol = nullptr;
+    };
+    struct CallableDeclaration {
+        // Language primitives have a semantic definition instead of a source
+        // body.
+        enum class Primitive { QASM2U, QASM2CX, QASM3U, QASM3GPhase };
+        SymbolKind kind = SymbolKind::Gate;
+        std::string name;
+        TypeSyntax type;
         std::vector<Stmt*> parameters;
         Stmt* body = nullptr;
         Symbol* symbol = nullptr;
@@ -223,48 +235,69 @@ struct Stmt {
         // Absent for scalar calls; a length-one register retains extent one.
         std::optional<uint64_t> broadcastExtent;
     };
-    struct Action {
-        enum class Kind { Expression, Reset, Barrier };
-        Kind kind;
-        // For Barrier, an empty operand list denotes all qubits visible at
-        // this statement (QASM3).
+    struct Expression {
+        Expr* expression = nullptr;
+    };
+    struct Reset {
+        Expr* operand = nullptr;
+    };
+    struct Barrier {
+        // An empty list denotes all qubits visible here (QASM3).
         std::vector<Expr*> operands;
     };
-    struct Control {
-        enum class Kind { If, For, While, Switch };
+    struct If {
+        Expr* condition = nullptr;
+        Stmt* body = nullptr;
+        Stmt* elseBody = nullptr;
+    };
+    struct While {
+        Expr* condition = nullptr;
+        Stmt* body = nullptr;
+    };
+    struct For {
+        Stmt* variable = nullptr;
+        Expr* iterable = nullptr;
+        Stmt* body = nullptr;
+        Scope* scope = nullptr;
+    };
+    struct Switch {
         struct Case {
             std::vector<Expr*> labels;
             Stmt* body = nullptr;
             // Preserve syntax so a missing case label cannot become default.
             bool isDefault = false;
         };
-        Kind kind;
-        Expr* condition = nullptr;
-        Stmt* variable = nullptr;
-        Expr* iterable = nullptr;
-        Stmt* body = nullptr;
-        Stmt* elseBody = nullptr;
-        // An empty label list denotes a default arm.
+        Expr* selector = nullptr;
         std::vector<Case> cases;
-        Scope* scope = nullptr;
     };
-    struct Exit {
-        enum class Kind { Return, Break, Continue, End };
-        Kind kind;
+    struct Return {
         Expr* value = nullptr;
     };
+    struct Break {};
+    struct Continue {};
+    struct End {};
     struct Include {
         std::string spelling;
         CompilationUnit* unit = nullptr;
     };
     using Payload = std::variant<
-        Declaration,
+        VariableDeclaration,
+        AliasDeclaration,
+        CallableDeclaration,
         Block,
         Assignment,
         Gate,
-        Action,
-        Control,
-        Exit,
+        Expression,
+        Reset,
+        Barrier,
+        If,
+        While,
+        For,
+        Switch,
+        Return,
+        Break,
+        Continue,
+        End,
         Include>;
     Stmt(Payload value, llvm::SMRange source = {})
             : payload(std::move(value)),

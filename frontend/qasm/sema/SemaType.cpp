@@ -74,8 +74,12 @@ ast::Type* SemanticTypeChecker::resolveType(
         diagnose(location, "angle types are not supported yet");
         return nullptr;
     }
-    if (type.kind == Kind::Callable
-        || (type.kind == Kind::Void && !allowVoid)) {
+    bool supported = type.kind == Kind::Void || type.kind == Kind::Qubit
+                     || type.kind == Kind::Bit || type.kind == Kind::Bool
+                     || type.kind == Kind::Int || type.kind == Kind::UInt
+                     || type.kind == Kind::Float || type.kind == Kind::Complex
+                     || type.kind == Kind::Array;
+    if (!supported || (type.kind == Kind::Void && !allowVoid)) {
         diagnose(location, "unsupported declaration type");
         return nullptr;
     }
@@ -112,7 +116,15 @@ ast::Type* SemanticTypeChecker::resolveType(
         diagnose(location, "invalid dimensions for this type");
         return nullptr;
     }
+    if (type.kind == Kind::Array && syntax.dimensions.size() > 7) {
+        diagnose(location, "arrays support at most seven dimensions");
+        return nullptr;
+    }
     for (auto* dimension : syntax.dimensions) {
+        if (!dimension) {
+            diagnose(location, "missing type dimension expression");
+            return nullptr;
+        }
         auto size = constantEvaluator.evaluateSize(*dimension);
         if (!size) return nullptr;
         type.shape.push_back(*size);

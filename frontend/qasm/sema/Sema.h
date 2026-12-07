@@ -157,25 +157,34 @@ class SemanticTypeChecker {
 
     bool validateGateBody(ast::Stmt* statement, ast::Symbol* gate);
 
+    bool validatePrimitiveGate(
+        ast::Stmt &statement,
+        ast::Stmt::CallableDeclaration &gate);
+
+    bool validateVariableDeclaration(
+        ast::Stmt &statement,
+        ast::Stmt::VariableDeclaration &declaration,
+        const ast::Scope &scope);
+
     bool validateGate(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &gate,
+        ast::Stmt::CallableDeclaration &gate,
         const ast::Scope &scope);
 
     bool recordReference(ast::Expr &expression, ast::ReferenceView view);
 
     void typeAliasDeclaration(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &declaration);
+        ast::Stmt::AliasDeclaration &declaration);
 
     void typeVariableDeclaration(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &declaration,
+        ast::Stmt::VariableDeclaration &declaration,
         const ast::Scope &scope);
 
     bool validateSubroutine(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &declaration,
+        ast::Stmt::CallableDeclaration &declaration,
         const ast::Scope &scope);
 
     bool
@@ -186,12 +195,13 @@ class SemanticTypeChecker {
 
     void typeCallableDeclaration(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &declaration);
+        ast::Stmt::CallableDeclaration &declaration);
 
-    void visitDeclaration(
+    bool prepareDeclaration(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &declaration,
-        const ast::Scope &scope);
+        ast::Symbol* symbol,
+        ast::SymbolKind kind,
+        llvm::StringRef name);
 
     bool isWritable(const ast::Expr &expression) const;
 
@@ -206,13 +216,19 @@ class SemanticTypeChecker {
 
     bool checkQuantumReference(ast::Expr*&operand, llvm::StringRef operation);
 
-    void checkReset(ast::Stmt &statement, ast::Stmt::Action &action);
-
-    void checkBarrier(ast::Stmt &statement, ast::Stmt::Action &action);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Expression &node,
+        const ast::Scope &scope);
 
     void visit(
         ast::Stmt &statement,
-        ast::Stmt::Action &action,
+        ast::Stmt::Reset &node,
+        const ast::Scope &scope);
+
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Barrier &node,
         const ast::Scope &scope);
 
     bool checkGateModifiers(ast::Stmt::Gate &call, size_t &quantum);
@@ -236,14 +252,14 @@ class SemanticTypeChecker {
 
     bool checkForIterable(ast::Expr &iterable, ast::Type &target);
 
-    void checkFor(
+    void visit(
         ast::Stmt &statement,
-        ast::Stmt::Control &control,
+        ast::Stmt::For &control,
         const ast::Scope &scope);
 
-    void checkSwitch(
+    void visit(
         ast::Stmt &statement,
-        ast::Stmt::Control &control,
+        ast::Stmt::Switch &control,
         const ast::Scope &scope);
 
     bool checkSwitchLabel(ast::Expr*&label, ast::Type* selector);
@@ -252,16 +268,29 @@ class SemanticTypeChecker {
 
     void checkQASM3Condition(ast::Expr*&condition);
 
+    void
+    visit(ast::Stmt &statement, ast::Stmt::If &node, const ast::Scope &scope);
+
     void visit(
         ast::Stmt &statement,
-        ast::Stmt::Control &control,
+        ast::Stmt::While &node,
         const ast::Scope &scope);
 
     void visitUnit(ast::CompilationUnit &included, const ast::Scope &scope);
 
     void visit(
         ast::Stmt &statement,
-        ast::Stmt::Declaration &node,
+        ast::Stmt::VariableDeclaration &node,
+        const ast::Scope &scope);
+
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::AliasDeclaration &node,
+        const ast::Scope &scope);
+
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::CallableDeclaration &node,
         const ast::Scope &scope);
 
     void visit(
@@ -269,19 +298,23 @@ class SemanticTypeChecker {
         ast::Stmt::Include &node,
         const ast::Scope &scope);
 
-    void
-    visit(ast::Stmt &statement, ast::Stmt::Exit &node, const ast::Scope &scope);
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Return &node,
+        const ast::Scope &scope);
 
-    template<typename Node>
-    void visit(ast::Stmt &, Node &node, const ast::Scope &scope)
-    {
-        ast::walkChildren(
-            node,
-            [&](ast::Expr*&child) {
-                if (child) typeExpression(child);
-            },
-            [&](ast::Stmt*&child) { visitStatement(child, scope); });
-    }
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Break &node,
+        const ast::Scope &scope);
+
+    void visit(
+        ast::Stmt &statement,
+        ast::Stmt::Continue &node,
+        const ast::Scope &scope);
+
+    void
+    visit(ast::Stmt &statement, ast::Stmt::End &node, const ast::Scope &scope);
 
     void visit(
         ast::Stmt &statement,

@@ -15,8 +15,8 @@ static bool isQASM2QuantumOperation(const ast::Stmt* statement)
     if (!statement) return false;
     if (std::holds_alternative<ast::Stmt::Gate>(statement->payload))
         return true;
-    if (auto* action = std::get_if<ast::Stmt::Action>(&statement->payload))
-        return action->kind == ast::Stmt::Action::Kind::Reset;
+    if (std::holds_alternative<ast::Stmt::Reset>(statement->payload))
+        return true;
     auto* assignment = std::get_if<ast::Stmt::Assignment>(&statement->payload);
     return assignment && !assignment->compound && assignment->value
            && std::holds_alternative<ast::Expr::Measure>(
@@ -228,22 +228,25 @@ bool SemanticTypeChecker::checkForIterable(
     return checkConversion(&value, target, Conversion::Promotion);
 }
 
-void SemanticTypeChecker::checkFor(
+void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Control &control,
+    ast::Stmt::For &control,
     const ast::Scope &scope)
 {
-    auto* variable =
-        control.variable
-            ? std::get_if<ast::Stmt::Declaration>(&control.variable->payload)
-            : nullptr;
+    if (unit->language == ast::Language::QASM2) {
+        diagnose(
+            statement.source.Start,
+            "OpenQASM 2 only supports if without else or loop fields");
+        return;
+    }
+    auto* variable = control.variable
+                         ? std::get_if<ast::Stmt::VariableDeclaration>(
+                               &control.variable->payload)
+                         : nullptr;
     if (!control.iterable || !control.body || !variable || !control.scope
-        || control.scope->parent != &scope || control.condition
-        || control.elseBody || !control.cases.empty()
+        || control.scope->parent != &scope
         || variable->kind != ast::SymbolKind::Variable || !variable->symbol
-        || variable->initializer || variable->body || variable->scope
-        || !variable->parameters.empty() || variable->primitive
-        || variable->type.isConst
+        || variable->initializer || variable->type.isConst
         || variable->type.direction != ast::Direction::None
         || !variable->type.dimensions.empty() || variable->type.rank
         || variable->type.kind == Kind::Qubit
@@ -313,27 +316,30 @@ bool SemanticTypeChecker::checkSwitchLabel(
            && convert(label, *selector, Conversion::ConstantInitializer);
 }
 
-void SemanticTypeChecker::checkSwitch(
+void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Control &control,
+    ast::Stmt::Switch &control,
     const ast::Scope &scope)
 {
-    if (control.body || control.elseBody || control.variable
-        || control.iterable)
-        diagnose(statement.source.Start, "invalid fields in OpenQASM 3 switch");
+    if (unit->language == ast::Language::QASM2) {
+        diagnose(
+            statement.source.Start,
+            "OpenQASM 2 only supports if without else or loop fields");
+        return;
+    }
     ast::Type* selector = nullptr;
-    if (!control.condition)
+    if (!control.selector)
         diagnose(statement.source.Start, "switch requires a selector");
     else {
         auto before = errorCount;
-        selector = typeExpression(control.condition);
+        selector = typeExpression(control.selector);
         if (!selector && errorCount == before)
             diagnose(
-                control.condition->source.Start,
+                control.selector->source.Start,
                 "switch selector has no resolved type");
         if (selector && !integer(*selector)) {
             diagnose(
-                control.condition->source.Start,
+                control.selector->source.Start,
                 "switch selector requires a scalar int or uint without "
                 "implicit conversion");
             selector = nullptr;
@@ -383,49 +389,19 @@ void SemanticTypeChecker::checkSwitch(
 
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Control &control,
+    ast::Stmt::If &control,
     const ast::Scope &scope)
 {
-    if (unit->language != ast::Language::QASM2) {
-        if (control.kind == ast::Stmt::Control::Kind::If) {
-            if (control.variable || control.iterable || !control.cases.empty())
-                diagnose(
-                    statement.source.Start,
-                    "invalid fields in OpenQASM 3 if");
-            checkQASM3Condition(control.condition);
-            if (!control.body)
-                diagnose(
-                    statement.source.Start,
-                    "OpenQASM 3 if requires a body");
-            // Both branches must be valid even for a constant condition.
-            visitScopedStatement(control.body, scope);
-            visitScopedStatement(control.elseBody, scope);
-            return;
-        }
-        if (control.kind == ast::Stmt::Control::Kind::While) {
-            if (control.elseBody || control.variable || control.iterable
-                || !control.cases.empty())
-                diagnose(
-                    statement.source.Start,
-                    "invalid fields in OpenQASM 3 while");
-            checkQASM3Condition(control.condition);
-            if (!control.body)
-                diagnose(
-                    statement.source.Start,
-                    "OpenQASM 3 while requires a body");
-            // Retain the runtime condition and check even an unreachable body.
-            visitScopedStatement(control.body, scope);
-            return;
-        }
-        if (control.kind == ast::Stmt::Control::Kind::For) {
-            checkFor(statement, control, scope);
-            return;
-        }
-        checkSwitch(statement, control, scope);
+    if (unit->language == ast::Language::QASM3) {
+        checkQASM3Condition(control.condition);
+        if (!control.body)
+            diagnose(statement.source.Start, "OpenQASM 3 if requires a body");
+        // Both branches must be valid even for a constant condition.
+        visitScopedStatement(control.body, scope);
+        visitScopedStatement(control.elseBody, scope);
         return;
     }
-    if (control.kind != ast::Stmt::Control::Kind::If || control.elseBody
-        || control.variable || control.iterable || !control.cases.empty()) {
+    if (control.elseBody) {
         diagnose(
             statement.source.Start,
             "OpenQASM 2 only supports if without else or loop fields");
@@ -438,21 +414,32 @@ void SemanticTypeChecker::visit(
             "OpenQASM 2 if body requires a gate, measurement or reset");
         return;
     }
-    // Checking never depends on the register's initial or measured value.
     visitScopedStatement(control.body, scope);
 }
 
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Exit &node,
-    const ast::Scope &)
+    ast::Stmt::While &control,
+    const ast::Scope &scope)
 {
-    if (node.kind != ast::Stmt::Exit::Kind::Return) {
+    if (unit->language == ast::Language::QASM2) {
         diagnose(
             statement.source.Start,
-            "early-exit statements are not supported");
+            "OpenQASM 2 only supports if without else or loop fields");
         return;
     }
+    checkQASM3Condition(control.condition);
+    if (!control.body)
+        diagnose(statement.source.Start, "OpenQASM 3 while requires a body");
+    // Retain the runtime condition and check even an unreachable body.
+    visitScopedStatement(control.body, scope);
+}
+
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Return &node,
+    const ast::Scope &)
+{
     if (!callable || callable->kind != ast::SymbolKind::Subroutine
         || !callable->type || !callable->type->result) {
         diagnose(statement.source.Start, "return requires a subroutine body");
@@ -559,6 +546,15 @@ void SemanticTypeChecker::visit(
     ast::Stmt::Assignment &assignment,
     const ast::Scope &)
 {
+    if (unit->language == ast::Language::QASM2
+        && (assignment.compound || !assignment.value
+            || !std::holds_alternative<ast::Expr::Measure>(
+                assignment.value->payload))) {
+        diagnose(
+            statement.source.Start,
+            "OpenQASM 2 assignment requires arrow measurement");
+        return;
+    }
     if (!assignment.target || !assignment.value) {
         diagnose(
             statement.source.Start,
@@ -612,20 +608,22 @@ bool SemanticTypeChecker::checkQuantumReference(
     return true;
 }
 
-void SemanticTypeChecker::checkReset(
+void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Action &action)
+    ast::Stmt::Reset &action,
+    const ast::Scope &)
 {
-    if (action.operands.size() != 1 || !action.operands[0]) {
+    if (!action.operand) {
         diagnose(statement.source.Start, "reset requires exactly one operand");
         return;
     }
-    checkQuantumReference(action.operands[0], "reset");
+    checkQuantumReference(action.operand, "reset");
 }
 
-void SemanticTypeChecker::checkBarrier(
+void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Action &action)
+    ast::Stmt::Barrier &action,
+    const ast::Scope &)
 {
     if (action.operands.empty() && unit->language != ast::Language::QASM3) {
         diagnose(
@@ -645,34 +643,22 @@ void SemanticTypeChecker::checkBarrier(
 
 void SemanticTypeChecker::visit(
     ast::Stmt &statement,
-    ast::Stmt::Action &action,
+    ast::Stmt::Expression &action,
     const ast::Scope &)
 {
-    if (action.kind == ast::Stmt::Action::Kind::Reset) {
-        checkReset(statement, action);
-        return;
-    }
-    if (action.kind == ast::Stmt::Action::Kind::Barrier) {
-        checkBarrier(statement, action);
-        return;
-    }
-    if (action.kind != ast::Stmt::Action::Kind::Expression) {
-        diagnose(statement.source.Start, "unsupported action");
-        return;
-    }
     if (unit->language != ast::Language::QASM3) {
         diagnose(
             statement.source.Start,
             "expression actions require OpenQASM 3");
         return;
     }
-    if (action.operands.size() != 1 || !action.operands[0]) {
+    if (!action.expression) {
         diagnose(
             statement.source.Start,
             "expression action requires exactly one operand");
         return;
     }
-    auto*&expression = action.operands[0];
+    auto*&expression = action.expression;
     if (std::holds_alternative<ast::Expr::Measure>(expression->payload)) {
         typeExpression(expression);
         return;
@@ -690,6 +676,24 @@ void SemanticTypeChecker::visit(
     diagnose(statement.source.Start, "unsupported expression action");
 }
 
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Break &,
+    const ast::Scope &)
+{ diagnose(statement.source.Start, "early-exit statements are not supported"); }
+
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Continue &,
+    const ast::Scope &)
+{ diagnose(statement.source.Start, "early-exit statements are not supported"); }
+
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::End &,
+    const ast::Scope &)
+{ diagnose(statement.source.Start, "early-exit statements are not supported"); }
+
 bool SemanticTypeChecker::checkGateModifiers(
     ast::Stmt::Gate &call,
     size_t &quantum)
@@ -704,6 +708,13 @@ bool SemanticTypeChecker::checkGateModifiers(
     // The list remains in outer-to-inner source order. Only controls change
     // arity; every resulting operand uses the ordinary broadcast contract.
     for (auto &modifier : call.modifiers) {
+        if (modifier.kind != Modifier::Kind::Inverse
+            && modifier.kind != Modifier::Kind::Power
+            && modifier.kind != Modifier::Kind::Control
+            && modifier.kind != Modifier::Kind::NegativeControl) {
+            diagnose(modifier.source.Start, "unsupported gate modifier kind");
+            return false;
+        }
         switch (modifier.kind) {
         case Modifier::Kind::Inverse:
             if (modifier.argument) {
