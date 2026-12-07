@@ -122,7 +122,23 @@ void SemanticTypeChecker::visit(
             visitStatement(control.elseBody);
             return;
         }
-        // Loop validation remains a separate work item.
+        if (control.kind == ast::Stmt::Control::Kind::While) {
+            if (control.elseBody || control.variable || control.iterable
+                || !control.cases.empty())
+                diagnose(
+                    statement.source.Start,
+                    "invalid fields in OpenQASM 3 while");
+            checkQASM3Condition(control.condition);
+            if (!control.body)
+                diagnose(
+                    statement.source.Start,
+                    "OpenQASM 3 while requires a body");
+            // Retain the runtime condition and check even an unreachable body.
+            llvm::SaveAndRestore guard(inWhileBody, true);
+            visitStatement(control.body);
+            return;
+        }
+        // For-loop and switch validation remain separate work items.
         ast::walkChildren(
             control,
             [&](ast::Expr*&child) {

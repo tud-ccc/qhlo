@@ -19,6 +19,7 @@ class SemanticTypeChecker {
     ast::Symbol* callable = nullptr;
     bool hadError = false;
     bool sizeExpression = false;
+    bool inWhileBody = false;
     unsigned errorCount = 0;
     ConstantEvaluator constantEvaluator;
 
@@ -173,7 +174,8 @@ class SemanticTypeChecker {
         ast::Stmt &statement,
         ast::Stmt::Declaration &declaration);
 
-    bool validateSubroutineBody(ast::Stmt* statement);
+    bool
+    validateSubroutineBody(ast::Stmt* statement, bool returnAllowed = true);
 
     bool
     checkSubroutineReferences(ast::Expr &expression, ast::Expr::Call &call);

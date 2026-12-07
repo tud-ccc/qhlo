@@ -127,46 +127,68 @@ bool SemanticTypeChecker::validateGate(
     return gate.primitive || validateGateBody(gate.body, gate.symbol);
 }
 
-// Control flow is rejected before checking return coverage.
-static bool alwaysReturns(const ast::Stmt* statement)
+// Returns in branches/loops and before following statements are rejected by
+// validateSubroutineBody. Only a terminal return supplies the result value.
+static bool hasTerminalReturn(const ast::Stmt* statement)
 {
     if (!statement) return false;
     if (auto* exit = std::get_if<ast::Stmt::Exit>(&statement->payload))
         return exit->kind == ast::Stmt::Exit::Kind::Return;
     if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload))
-        return llvm::any_of(block->statements, alwaysReturns);
+        return !block->statements.empty()
+               && hasTerminalReturn(block->statements.back());
     if (auto* include = std::get_if<ast::Stmt::Include>(&statement->payload))
-        return include->unit
-               && llvm::any_of(include->unit->statements, alwaysReturns);
+        return include->unit && !include->unit->statements.empty()
+               && hasTerminalReturn(include->unit->statements.back());
     return false;
 }
 
-bool SemanticTypeChecker::validateSubroutineBody(ast::Stmt* statement)
+bool SemanticTypeChecker::validateSubroutineBody(
+    ast::Stmt* statement,
+    bool returnAllowed)
 {
     if (!statement) {
         diagnose({}, "missing statement in subroutine body");
         return false;
     }
-    if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload)) {
-        bool valid = true;
-        for (auto* child : block->statements)
-            valid &= validateSubroutineBody(child);
-        return valid;
-    }
-    if (std::holds_alternative<ast::Stmt::Control>(statement->payload)) {
-        diagnose(
-            statement->source.Start,
-            "subroutine control flow validation is not implemented yet");
-        return false;
-    }
+    const std::vector<ast::Stmt*>* children = nullptr;
+    if (auto* block = std::get_if<ast::Stmt::Block>(&statement->payload))
+        children = &block->statements;
     if (auto* include = std::get_if<ast::Stmt::Include>(&statement->payload)) {
         if (!include->unit) {
             diagnose(statement->source.Start, "include has no source unit");
             return false;
         }
+        children = &include->unit->statements;
+    }
+    if (children) {
         bool valid = true;
-        for (auto* child : include->unit->statements)
-            valid &= validateSubroutineBody(child);
+        for (auto [index, child] : llvm::enumerate(*children))
+            valid &= validateSubroutineBody(
+                child,
+                returnAllowed && index + 1 == children->size());
+        return valid;
+    }
+    if (auto* exit = std::get_if<ast::Stmt::Exit>(&statement->payload);
+        exit && exit->kind == ast::Stmt::Exit::Kind::Return && !returnAllowed) {
+        diagnose(
+            statement->source.Start,
+            "early returns are not supported; return must terminate the "
+            "subroutine body");
+        return false;
+    }
+    if (auto* control = std::get_if<ast::Stmt::Control>(&statement->payload)) {
+        if (control->kind != ast::Stmt::Control::Kind::If
+            && control->kind != ast::Stmt::Control::Kind::While) {
+            diagnose(
+                statement->source.Start,
+                "subroutine for/switch validation is not implemented yet");
+            return false;
+        }
+        // A return here would exit an enclosing structured operation.
+        bool valid = validateSubroutineBody(control->body, false);
+        if (control->elseBody)
+            valid &= validateSubroutineBody(control->elseBody, false);
         return valid;
     }
     return true;
@@ -279,7 +301,8 @@ void SemanticTypeChecker::typeVariableDeclaration(
     ast::Stmt &statement,
     ast::Stmt::Declaration &declaration)
 {
-    if (callable && callable->kind == ast::SymbolKind::Subroutine
+    if ((inWhileBody
+         || (callable && callable->kind == ast::SymbolKind::Subroutine))
         && declaration.type.direction == ast::Direction::None
         && (declaration.type.kind == Kind::Qubit
             || declaration.type.kind == Kind::Array)) {
@@ -358,7 +381,7 @@ void SemanticTypeChecker::typeCallableDeclaration(
     visitStatement(declaration.body);
     if (declaration.kind == ast::SymbolKind::Subroutine
         && symbol->type->result->kind != Kind::Void
-        && !alwaysReturns(declaration.body))
+        && !hasTerminalReturn(declaration.body))
         diagnose(
             statement.source.Start,
             "non-void subroutine may reach the end without returning a value");
