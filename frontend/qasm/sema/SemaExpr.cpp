@@ -107,6 +107,42 @@ ast::Type* SemanticTypeChecker::typeBitBinary(
     if (lhs->kind == Kind::Bit && sameType(*lhs, *rhs)
         && (bitwise || comparison))
         return comparison ? scalar(Kind::Bool) : lhs;
+    if (unit->language == ast::Language::QASM3 && isEqualityOperator(node.op)) {
+        auto* bits = lhs->kind == Kind::Bit ? lhs : rhs;
+        auto* other = lhs->kind == Kind::Bit ? node.rhs : node.lhs;
+        if (integer(*other->type) && !bits->width && !bits->element
+            && (bits->shape.empty()
+                || (bits->shape.size() == 1 && bits->shape[0]
+                    && *bits->shape[0]))) {
+            uint64_t width = bits->shape.empty() ? 1 : *bits->shape[0];
+            if (other->isConstant) {
+                if (!ConstantEvaluator::canEvaluateInteger(*other)) {
+                    diagnose(
+                        other->source.Start,
+                        "constant bit-sequence comparison integer is not "
+                        "supported yet");
+                    return nullptr;
+                }
+                auto value = constantEvaluator.evaluateInteger(*other);
+                if (!value) return nullptr;
+                if (value->isNegative() || value->getActiveBits() > width) {
+                    diagnose(
+                        other->source.Start,
+                        "comparison value does not fit in the bit sequence");
+                    return nullptr;
+                }
+            } else if (other->type->getScalarWidth() != width) {
+                diagnose(
+                    other->source.Start,
+                    "comparison integer width must match the bit sequence "
+                    "length");
+                return nullptr;
+            }
+            // This mixed equality compares little-endian bit patterns. Keep
+            // the integer exact rather than truncating it to the bit width.
+            return scalar(Kind::Bool);
+        }
+    }
     diagnose(expression.source.Start, "incompatible bit-register operands");
     return nullptr;
 }

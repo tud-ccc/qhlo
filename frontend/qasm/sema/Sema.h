@@ -214,6 +214,12 @@ class SemanticTypeChecker {
 
     void visit(ast::Stmt &statement, ast::Stmt::Gate &call);
 
+    void checkQASM2Condition(ast::Expr* condition);
+
+    void checkQASM3Condition(ast::Expr*&condition);
+
+    void visit(ast::Stmt &statement, ast::Stmt::Control &control);
+
     void visitUnit(ast::CompilationUnit &included);
 
     void visit(ast::Stmt &statement, ast::Stmt::Declaration &node);

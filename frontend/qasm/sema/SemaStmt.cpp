@@ -1,10 +1,153 @@
 #include "qasm/sema/Sema.h"
 
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/Support/SaveAndRestore.h>
 
 namespace quantum::frontend::detail {
 
 using Kind = ast::Type::Kind;
+
+static bool isQASM2QuantumOperation(const ast::Stmt* statement)
+{
+    if (!statement) return false;
+    if (std::holds_alternative<ast::Stmt::Gate>(statement->payload))
+        return true;
+    if (auto* action = std::get_if<ast::Stmt::Action>(&statement->payload))
+        return action->kind == ast::Stmt::Action::Kind::Reset;
+    auto* assignment = std::get_if<ast::Stmt::Assignment>(&statement->payload);
+    return assignment && !assignment->compound && assignment->value
+           && std::holds_alternative<ast::Expr::Measure>(
+               assignment->value->payload);
+}
+
+void SemanticTypeChecker::checkQASM2Condition(ast::Expr* condition)
+{
+    auto* equality = condition
+                         ? std::get_if<ast::Expr::Binary>(&condition->payload)
+                         : nullptr;
+    auto* literal =
+        equality && equality->rhs
+            ? std::get_if<ast::Expr::Literal>(&equality->rhs->payload)
+            : nullptr;
+    if (!equality || equality->op != ast::Expr::Operator::Equal
+        || !equality->lhs
+        || !std::holds_alternative<ast::Expr::Name>(equality->lhs->payload)
+        || !literal || literal->kind != ast::Expr::LiteralKind::Integer
+        || literal->spelling.empty()
+        || !llvm::all_of(literal->spelling, [](char c) {
+               return c >= '0' && c <= '9';
+           })) {
+        diagnose(
+            condition ? condition->source.Start : llvm::SMLoc{},
+            "OpenQASM 2 condition requires register equality against a "
+            "nonnegative decimal integer literal");
+        return;
+    }
+    auto* type = typeExpression(equality->lhs);
+    if (!type) return;
+    if (type->kind != Kind::Bit || type->width || type->element
+        || type->shape.size() != 1 || !type->shape[0] || !*type->shape[0]
+        || !equality->lhs->symbol
+        || equality->lhs->symbol->kind != ast::SymbolKind::Variable
+        || equality->lhs->category
+               != ast::Expr::ValueCategory::MutableStorage) {
+        diagnose(
+            equality->lhs->source.Start,
+            "OpenQASM 2 condition requires a classical register");
+        return;
+    }
+    // Condition literals are integers, unlike QASM2 gate-parameter arithmetic.
+    // Keep the whole register and exact literal for little-endian comparison:
+    // bit c[0] is the least significant bit. No truthiness or truncating cast.
+    {
+        llvm::SaveAndRestore guard(sizeExpression, true);
+        if (!typeExpression(equality->rhs)) return;
+    }
+    auto value = constantEvaluator.evaluateInteger(*equality->rhs);
+    if (!value) return;
+    if (value->isNegative() || value->getActiveBits() > *type->shape[0]) {
+        diagnose(
+            equality->rhs->source.Start,
+            "OpenQASM 2 comparison integer does not fit the classical "
+            "register");
+        return;
+    }
+    condition->type = scalar(Kind::Bool);
+    condition->category = ast::Expr::ValueCategory::Value;
+    condition->isConstant = false;
+    condition->reference = nullptr;
+}
+
+void SemanticTypeChecker::checkQASM3Condition(ast::Expr*&condition)
+{
+    if (!condition) {
+        diagnose({}, "missing OpenQASM 3 condition");
+        return;
+    }
+    auto before = errorCount;
+    auto* type = typeExpression(condition);
+    if (!type) {
+        if (errorCount == before)
+            diagnose(condition->source.Start, "condition has no resolved type");
+        return;
+    }
+    // Scalar bits are interchangeable with bool; bit[1] remains a register.
+    if (!boolean(*type)) {
+        diagnose(
+            condition->source.Start,
+            "condition requires a bool or a scalar bit");
+        return;
+    }
+    convert(condition, *scalar(Kind::Bool), Conversion::Promotion);
+}
+
+void SemanticTypeChecker::visit(
+    ast::Stmt &statement,
+    ast::Stmt::Control &control)
+{
+    if (unit->language != ast::Language::QASM2) {
+        if (control.kind == ast::Stmt::Control::Kind::If) {
+            if (control.variable || control.iterable || !control.cases.empty())
+                diagnose(
+                    statement.source.Start,
+                    "invalid fields in OpenQASM 3 if");
+            checkQASM3Condition(control.condition);
+            if (!control.body)
+                diagnose(
+                    statement.source.Start,
+                    "OpenQASM 3 if requires a body");
+            // Both branches must be valid even for a constant condition.
+            visitStatement(control.body);
+            visitStatement(control.elseBody);
+            return;
+        }
+        // Loop validation remains a separate work item.
+        ast::walkChildren(
+            control,
+            [&](ast::Expr*&child) {
+                if (child) typeExpression(child);
+            },
+            [&](ast::Stmt*&child) { visitStatement(child); });
+        return;
+    }
+    if (control.kind != ast::Stmt::Control::Kind::If || control.elseBody
+        || control.variable || control.iterable || !control.cases.empty()) {
+        diagnose(
+            statement.source.Start,
+            "OpenQASM 2 only supports if without else or loop fields");
+        return;
+    }
+    checkQASM2Condition(control.condition);
+    if (!isQASM2QuantumOperation(control.body)) {
+        diagnose(
+            statement.source.Start,
+            "OpenQASM 2 if body requires a gate, measurement or reset");
+        return;
+    }
+    // Checking never depends on the register's initial or measured value.
+    visitStatement(control.body);
+}
 
 void SemanticTypeChecker::visit(ast::Stmt &statement, ast::Stmt::Exit &node)
 {
