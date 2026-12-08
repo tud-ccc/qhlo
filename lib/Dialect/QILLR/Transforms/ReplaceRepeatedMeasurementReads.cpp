@@ -39,6 +39,8 @@ namespace mlir::qillr {
 namespace {
 
 // Only reuse a snapshot when no intervening operation can change storage.
+// This intentionally treats writes through any alias (including unknown roots)
+// as blockers, without relying on distinct view SSA values being disjoint.
 static bool canReuseRead(qpu::ToBitsOp previous, qpu::ToBitsOp current)
 {
     Operation* cursor = current;

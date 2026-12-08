@@ -1123,12 +1123,12 @@ struct ResetOpPattern : public ConvertOpToLLVMPattern<ResetOp> {
     }
 };
 
-struct DeallocateOpPattern : public ConvertOpToLLVMPattern<DeallocateOp> {
+struct DeallocOpPattern : public ConvertOpToLLVMPattern<DeallocOp> {
     using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
 
     LogicalResult matchAndRewrite(
-        DeallocateOp op,
-        DeallocateOpAdaptor adaptor,
+        DeallocOp op,
+        DeallocOpAdaptor adaptor,
         ConversionPatternRewriter &rewriter) const override
     {
         MLIRContext* ctx = getContext();
@@ -1240,7 +1240,7 @@ void mlir::qillr::populateConvertQILLRToLLVMPatterns(
         MeasureOpPattern,
         ToBitsOpPattern,
         ResetOpPattern,
-        DeallocateOpPattern>(typeConverter);
+        DeallocOpPattern>(typeConverter);
 
     patterns.add<COpPattern<CNOTOp>>(
         typeConverter,

@@ -169,10 +169,12 @@ def QPU_ToBitsOp : QPU_Op<"to_bits", [
     Materializes measurement bits from a source implementing
     MeasurementSourceInterface. A tensor result is an immutable snapshot.
     A memref result owns newly allocated storage initialized with those bits.
-    Reading a mutable source has a memory read effect on that source.
+    Reading mutable storage has a conservative unqualified memory read effect,
+    since different source references may alias.
   }];
   let arguments = (ins QPU_MeasurementSource:$src);
   let results = (outs QPU_BitSequence:$dst);
+  let hasVerifier = 1;
   let assemblyFormat = [{ $src attr-dict `:` type($src) `to` type($dst) }];
 }
 

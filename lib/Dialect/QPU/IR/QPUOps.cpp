@@ -237,14 +237,25 @@ void BitsEqOp::getEffects(
 // ToBitsOp
 //===----------------------------------------------------------------------===//
 
+LogicalResult ToBitsOp::verify()
+{
+    auto source = llvm::cast<MeasurementSourceInterface>(getSrc().getType());
+    auto destination = llvm::cast<ShapedType>(getDst().getType());
+    if (!destination.isDynamicDim(0)
+        && destination.getDimSize(0) != source.getSize())
+        return emitOpError(
+            "destination extent must match measurement source extent");
+    return success();
+}
+
 void ToBitsOp::getEffects(
     llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &effects)
 {
     auto source = llvm::cast<MeasurementSourceInterface>(getSrc().getType());
+    // A view's SSA identity does not establish storage disjointness. Keep this
+    // independent of QILLR so all mutable measurement-source models are safe.
     if (source.isMutable())
-        effects.emplace_back(
-            mlir::MemoryEffects::Read::get(),
-            &getSrcMutable());
+        effects.emplace_back(mlir::MemoryEffects::Read::get());
 
     auto dst = mlir::cast<mlir::OpResult>(getDst());
     if (!llvm::isa<mlir::MemRefType>(dst.getType())) return;

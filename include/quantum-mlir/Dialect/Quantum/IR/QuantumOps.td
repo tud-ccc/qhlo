@@ -260,8 +260,8 @@ def Quantum_AllocOp : Memory_Op<
   let results = (outs Quantum_QubitType:$result);
 }
 
-def Quantum_DeallocateOp : Memory_Op<
-  "deallocate",
+def Quantum_DeallocOp : Memory_Op<
+  "dealloc",
   [
     DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     MemoryEffects<[
@@ -274,18 +274,12 @@ def Quantum_DeallocateOp : Memory_Op<
     NoClone
   ]> {
     let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
-  let summary = "Deallocate a quantum register.";
-    let description = [{
-    Use this operation on all qubit registers that are not measured.
-    Deallocated qubits no longer can be used.
-
-    Example:
-    
-    ```mlir
-    %q0 = quantum.alloc : !quantum.qubit<5> 
-    %quantum.deallocate (%q0) : !quantum.qubit<5> -> ()
-    ```
-    }];
+  let summary = "Release complete quantum register allocations.";
+  let description = [{
+    The operand must cover complete original allocations, merged if necessary.
+    Releasing fragments or accessing released qubits is invalid. Producers must
+    uphold this lifetime contract; verification does not prove ownership.
+  }];
 
     let arguments = (ins
       Quantum_QubitType:$input

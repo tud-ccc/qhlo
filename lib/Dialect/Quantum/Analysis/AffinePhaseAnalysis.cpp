@@ -136,7 +136,7 @@ LogicalResult AffinePhaseAnalysis::checkOperation(Operation* operation)
     if (isa<AllocOp,
             SplitOp,
             MergeOp,
-            DeallocateOp,
+            DeallocOp,
             XOp,
             CNOTOp,
             SWAPOp,

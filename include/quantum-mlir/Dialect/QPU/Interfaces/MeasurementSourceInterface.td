@@ -13,7 +13,9 @@ def QPU_MeasurementSourceInterface : TypeInterface<"MeasurementSourceInterface">
   }];
   let methods = [
     InterfaceMethod<"Whether reading bits accesses mutable result storage.",
-                    "bool", "isMutable", (ins)>
+                    "bool", "isMutable", (ins)>,
+    InterfaceMethod<"The positive static number of measurement bits.",
+                    "int64_t", "getSize", (ins)>
   ];
 }
 

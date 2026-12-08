@@ -23,17 +23,16 @@ def QILLR_Dialect : Dialect {
         storage; selections and concatenations alias it without copying or
         transferring ownership. Aliased accesses observe the same contents.
 
-        Register extents are fixed and positive. Indices must be in bounds;
-        ranges use inclusive bounds and a nonzero stride. Operand groups
-        concatenate selections in order. Current accesses use constant indices.
+        Register extents are fixed and positive. Consumers take sized SSA
+        references; subviews and concats define selections and logical order.
 
-        Deallocation releases selected qubit locations. Accessing or releasing
-        a freed location through any alias is invalid; other locations remain
-        live. Dropping a reference does not release storage.
+        Deallocation releases an entire owned allocation and invalidates all
+        aliases. Views do not own storage. Producers are responsible for valid
+        lifetimes; ownership is a semantic contract, not a verifier analysis.
     }];
 
     let useDefaultTypePrinterParser = 1;
-    let useDefaultAttributePrinterParser = 1;
+    let useDefaultAttributePrinterParser = 0;
     //let useFoldAPI = kEmitFoldAdaptorFolder;
 
     let dependentDialects = [

@@ -132,7 +132,7 @@ void AllocOp::inferResultMappings(
         RegisterMappingValue::known(std::move(*mapping)));
 }
 
-void DeallocateOp::inferResultMappings(
+void DeallocOp::inferResultMappings(
     ArrayRef<RegisterMappingValue>,
     SetRegisterMappingFn)
 {}
