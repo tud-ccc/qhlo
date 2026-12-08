@@ -12,6 +12,33 @@
 #include "llvm/ADT/STLExtras.h"
 
 namespace mlir::qillr {
+ParseResult
+parseSubviewShape(OpAsmParser &parser, IntegerAttr &size, IntegerAttr &stride)
+{
+    int64_t sizeValue = 1, strideValue = 1;
+    if (succeeded(parser.parseOptionalLSquare())) {
+        if (parser.parseInteger(sizeValue) || parser.parseRSquare())
+            return failure();
+        if (succeeded(parser.parseOptionalLSquare()))
+            if (parser.parseInteger(strideValue) || parser.parseRSquare())
+                return failure();
+    }
+    size = parser.getBuilder().getI64IntegerAttr(sizeValue);
+    stride = parser.getBuilder().getI64IntegerAttr(strideValue);
+    return success();
+}
+
+void printSubviewShape(
+    OpAsmPrinter &printer,
+    Operation* op,
+    IntegerAttr size,
+    IntegerAttr stride)
+{
+    if (size.getInt() != 1 || stride.getInt() != 1)
+        printer << '[' << size.getInt() << ']';
+    if (stride.getInt() != 1) printer << " [" << stride.getInt() << ']';
+}
+
 namespace {
 
 struct ParsedAccessGroup {

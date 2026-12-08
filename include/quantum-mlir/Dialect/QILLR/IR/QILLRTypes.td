@@ -42,5 +42,14 @@ def QILLR_RRegType : QILLR_Type<"RReg", [
   let genVerifyDecl = 1;
 }
 
+// Register kind constraints allow views to change extents.
+def QILLR_RegisterRef : AnyTypeOf<[QILLR_QRegType, QILLR_RRegType]>;
+
+// Unlike AllTypeIDsMatch, this accepts a variadic operand group.
+class AllTypeIDsVariadicMatch<string inputs, string result> :
+    PredOpTrait<inputs # " and " # result # " have the same register kind",
+      CPred<"::llvm::all_of($" # inputs # ", [&](::mlir::Value input) { "
+            "return input.getType().getTypeID() == $" # result #
+            ".getType().getTypeID(); })">>;
 
 #endif

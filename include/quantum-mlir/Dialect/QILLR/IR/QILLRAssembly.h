@@ -14,6 +14,15 @@
 
 namespace mlir::qillr {
 
+/// Subview size and stride default to one when omitted.
+ParseResult
+parseSubviewShape(OpAsmParser &parser, IntegerAttr &size, IntegerAttr &stride);
+void printSubviewShape(
+    OpAsmPrinter &printer,
+    Operation* op,
+    IntegerAttr size,
+    IntegerAttr stride);
+
 /// Parse and print a register or a concatenation with optional selections.
 ParseResult parseRegisterAccess(
     OpAsmParser &parser,

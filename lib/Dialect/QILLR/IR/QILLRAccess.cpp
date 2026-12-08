@@ -12,6 +12,7 @@
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 
 #include "llvm/ADT/TypeSwitch.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <limits>
 
@@ -281,6 +282,110 @@ static bool segmentsProvablyOverlap(
         llvm::DynamicAPInt(lhs.start) - llvm::DynamicAPInt(rhs.start)};
     intersection.addEquality(equation);
     return !intersection.isIntegerEmpty();
+}
+
+namespace {
+int64_t getReferenceSize(Type type)
+{
+    if (auto quantum = llvm::dyn_cast<QRegType>(type)) return quantum.getSize();
+    return llvm::cast<RRegType>(type).getSize();
+}
+
+// Resolve view provenance without enumerating register elements. A subview's
+// progression intersects each source segment in a progression of its own.
+SmallVector<RegisterAccessSegment> resolveReference(Value value)
+{
+    if (auto concat = value.getDefiningOp<ConcatOp>()) {
+        SmallVector<RegisterAccessSegment> segments;
+        for (Value input : concat.getInputs())
+            llvm::append_range(segments, resolveReference(input));
+        return segments;
+    }
+    auto subview = value.getDefiningOp<SubviewOp>();
+    if (!subview)
+        return {
+            {value, 0, 1, uint64_t(getReferenceSize(value.getType()))}
+        };
+    auto source = resolveReference(subview.getSource());
+    SmallVector<RegisterAccessSegment> selected;
+    int64_t offset = subview.getOffsetAttr().getInt();
+    int64_t size = subview.getSizeAttr().getInt();
+    int64_t stride = size == 1 ? 1 : subview.getStrideAttr().getInt();
+    int64_t begin = 0;
+    for (const auto &segment : source) {
+        int64_t end = begin + static_cast<int64_t>(segment.count) - 1;
+        int64_t first, last;
+        if (stride > 0) {
+            first = std::max(
+                int64_t(0),
+                llvm::divideCeilSigned(begin - offset, stride));
+            last = std::min(
+                size - 1,
+                llvm::divideFloorSigned(end - offset, stride));
+        } else {
+            first = std::max(
+                int64_t(0),
+                llvm::divideCeilSigned(offset - end, -stride));
+            last = std::min(
+                size - 1,
+                llvm::divideFloorSigned(offset - begin, -stride));
+        }
+        if (first <= last) {
+            int64_t index = offset + first * stride - begin;
+            selected.push_back(
+                {segment.reg,
+                 segment.start + index * segment.stride,
+                 first == last ? 1 : stride * segment.stride,
+                 uint64_t(last - first + 1)});
+        }
+        begin = end + 1;
+    }
+    if (stride < 0) std::reverse(selected.begin(), selected.end());
+    return selected;
+}
+} // namespace
+
+Value SubviewOp::getViewSource() { return getSource(); }
+
+LogicalResult SubviewOp::verify()
+{
+    int64_t offset = getOffsetAttr().getInt();
+    int64_t size = getSizeAttr().getInt();
+    int64_t stride = getStrideAttr().getInt();
+    if (size <= 0) return emitOpError("size must be positive");
+    if (stride == 0) return emitOpError("stride must be nonzero");
+    if (size != getReferenceSize(getResult().getType()))
+        return emitOpError("result extent must match size");
+    int64_t extent = getReferenceSize(getSource().getType());
+    // Division avoids overflowing the endpoint computation, even for INT64_MIN.
+    if (offset < 0 || offset >= extent
+        || (stride > 0 && size - 1 > (extent - 1 - offset) / stride)
+        || (stride < 0
+            && uint64_t(size - 1)
+                   > uint64_t(offset) / (uint64_t(0) - uint64_t(stride))))
+        return emitOpError("selection is out of bounds");
+    return success();
+}
+
+LogicalResult ConcatOp::verify()
+{
+    if (getInputs().empty()) return emitOpError("requires at least one input");
+    int64_t extent = 0;
+    for (Value input : getInputs()) {
+        int64_t size = getReferenceSize(input.getType());
+        if (size > std::numeric_limits<int64_t>::max() - extent)
+            return emitOpError("concatenated extent overflows int64");
+        extent += size;
+    }
+    if (extent != getReferenceSize(getResult().getType()))
+        return emitOpError("result extent must equal the sum of input extents");
+    auto segments = resolveReference(getResult());
+    for (size_t i = 0; i < segments.size(); ++i)
+        for (size_t j = 0; j < i; ++j)
+            if (segmentsProvablyOverlap(segments[i], segments[j]))
+                return emitOpError(
+                    "concatenation contains duplicate storage locations");
+    return success();
 }
 
 LogicalResult verifyRegisterAccesses(Operation* op)

@@ -16,6 +16,7 @@ include "mlir/Interfaces/FunctionInterfaces.td"
 include "mlir/Interfaces/InferTypeOpInterface.td"
 include "mlir/Interfaces/MemorySlotInterfaces.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
+include "mlir/Interfaces/ViewLikeInterface.td"
 include "quantum-mlir/Dialect/QILLR/IR/QILLRBase.td"
 include "quantum-mlir/Dialect/QILLR/IR/QILLRTypes.td"
 include "mlir/IR/BuiltinTypes.td"
@@ -53,6 +54,51 @@ def QILLR_AllocResultOp : Memory_Op<"ralloc", [MemoryEffects<[MemAlloc<DefaultRe
   let description = [{ Allocates and owns the mutable result locations referenced by the result. }];
 
   let results = (outs QILLR_RRegType:$result);
+}
+
+def QILLR_SubviewOp : QILLR_Op<"subview", [
+    Pure,
+    AllTypeIDsMatch<["source", "result"]>,
+    DeclareOpInterfaceMethods<ViewLikeOpInterface>]
+  > {
+  let summary = "Select a constant strided view of register storage";
+  let description = [{
+    Result element i aliases source element offset + i * stride. The size is
+    positive, stride is nonzero, and all selected indices are in bounds.
+    Source and result have the same register kind; the result extent is size.
+    Construction neither allocates nor transfers ownership of storage.
+    Size and stride default to one; trailing default parameters may be omitted.
+  }];
+  let arguments = (ins QILLR_RegisterRef:$source,
+      I64Attr:$offset, DefaultValuedAttr<I64Attr, "1">:$size,
+      DefaultValuedAttr<I64Attr, "1">:$stride);
+  let results = (outs QILLR_RegisterRef:$result);
+  let assemblyFormat = [{
+    $source `[` $offset `]` custom<SubviewShape>($size, $stride)
+    attr-dict `:` qualified(type($source)) `->` qualified(type($result))
+  }];
+  let hasVerifier = 1;
+}
+
+def QILLR_ConcatOp : QILLR_Op<"concat", [
+    Pure,
+    AllTypeIDsVariadicMatch<"inputs", "result">]
+  > {
+  let summary = "Concatenate ordered register references without copying";
+  let description = [{
+    Operands are a nonempty sequence of references of the result register kind.
+    The result extent is their checked sum. Locations retain operand order and
+    must not contain provable duplicates, including through nested views.
+    Construction neither allocates nor transfers ownership of storage.
+    Distinct block arguments may alias; the verifier does not prove external
+    references disjoint.
+  }];
+  let arguments = (ins Variadic<QILLR_RegisterRef>:$inputs);
+  let results = (outs QILLR_RegisterRef:$result);
+  let assemblyFormat = [{
+    $inputs attr-dict `:` functional-type($inputs, $result)
+  }];
+  let hasVerifier = 1;
 }
 
 def QILLR_ShowStateOp : Memory_Op<"show_state", [MemoryEffects<[MemRead]>]> {

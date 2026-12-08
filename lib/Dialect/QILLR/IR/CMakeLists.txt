@@ -18,6 +18,7 @@ add_mlir_dialect_library(QILLRIR
         MLIRIR
         QuantumIR
         MLIRParser
+        MLIRViewLikeInterface
         MLIRSideEffectInterfaces
         MLIRControlFlowInterfaces
 )
