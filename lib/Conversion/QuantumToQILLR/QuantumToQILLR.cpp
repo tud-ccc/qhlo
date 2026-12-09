@@ -652,10 +652,13 @@ struct CtrlOpLowering : QuantumToQILLRPattern<CtrlOp> {
                 "cannot convert controlled body arguments");
         auto ctrl =
             qillr::CtrlOp::create(rewriter, op.getLoc(), controls, targets);
-        rewriter.inlineRegionBefore(
-            op.getBody(),
-            ctrl.getBody(),
-            ctrl.getBody().end());
+        Block &convertedBody = ctrl.getBody().front();
+        rewriter.eraseOp(convertedBody.getTerminator());
+        rewriter.inlineBlockBefore(
+            &op.getBody().front(),
+            &convertedBody,
+            convertedBody.end(),
+            convertedBody.getArguments());
         rewriter.replaceOpWithMultiple(op, *replacements);
         return success();
     }

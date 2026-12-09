@@ -427,7 +427,8 @@ def QILLR_BarrierOp : Gate_Op<"barrier", [MemoryEffects<[MemRead, MemWrite]>]> {
 }
 
 def QILLR_CtrlOp : Gate_Op<"ctrl", [
-  SingleBlock, AttrSizedOperandSegments, RecursiveMemoryEffects,
+  SingleBlockImplicitTerminator<"YieldOp">,
+  AttrSizedOperandSegments, RecursiveMemoryEffects,
   MemoryEffects<[MemRead, MemWrite]>
 ]> {
   let summary = "Coherently controls a unitary region";
@@ -437,7 +438,7 @@ def QILLR_CtrlOp : Gate_Op<"ctrl", [
     Controls must select distinct qubits disjoint from the targets.
     Each target is one logical reference matching its body argument's type.
     The body may capture classical values; qubits enter through its
-    arguments. It ends with qillr.yield and must preserve target correspondence.
+    arguments. It ends with an implicit qillr.yield and must preserve target correspondence.
     Measurement, reset and storage lifetime changes are not unitary body actions.
   }];
   let arguments = (ins
@@ -449,14 +450,60 @@ def QILLR_CtrlOp : Gate_Op<"ctrl", [
     ` ` `(` $controls `)` `targets` `(` $targets `)` attr-dict
     `:` functional-type(operands, results) $body
   }];
+  let skipDefaultBuilders = 1;
+  let builders = [OpBuilder<(ins "ValueRange":$controls, "ValueRange":$targets)>];
+  let hasVerifier = 1;
+  let hasRegionVerifier = 1;
+}
+
+def QILLR_BroadcastOp : Gate_Op<"broadcast", [
+  SingleBlockImplicitTerminator<"YieldOp">, RecursiveMemoryEffects,
+  MemoryEffects<[MemRead, MemWrite]>
+]> {
+  let summary = "Apply a gate region to affine-selected qubits in lane order";
+  let description = [{
+    Executes the body once for each lane i in ascending order. Inputs selected
+    by the lane dimension must have equal extents and determine the lane count.
+    If all selections are constant, the body executes once.
+    The access_map has one dimension, no symbols, and one result per input.
+    Result j selects the logical element of input j bound to body argument j.
+    Initially each map result must be the lane dimension or a constant index;
+    compose with subviews and concats for other reference layouts.
+
+    Each body argument is a !qillr.qreg<1> reference to existing storage. The
+    body applies ordinary gates or exactly typed calls and ends in an implicit qillr.yield.
+    It may capture classical values; quantum references enter through block
+    arguments. Construction neither allocates nor copies storage. Each lane
+    observes updates from preceding lanes, including through repeated constant
+    indices. No commutativity or simultaneous-execution promise is implied.
+
+    Inputs may be views of the same allocation. Qubits used by one local gate
+    application must be distinct; proving this through the affine mappings and
+    aliases is a circuit-analysis responsibility, not this local verifier.
+  }];
+  let arguments = (ins Variadic<QILLR_QRegType>:$inputs,
+    AffineMapAttr:$access_map);
+  let regions = (region AnyRegion:$body);
+  let assemblyFormat = [{
+    ` ` `(` $inputs `)` `map` $access_map
+    attr-dict `:` `(` qualified(type($inputs)) `)` $body
+  }];
+  let skipDefaultBuilders = 1;
+  let builders = [OpBuilder<(ins "ValueRange":$inputs, "AffineMap":$accessMap)>];
+  let extraClassDeclaration = [{
+    /// The builder creates singleton reference arguments and an implicit yield.
+    ::mlir::Block &getBodyBlock() { return getBody().front(); }
+    /// Return the inferred lane count. Requires structurally valid IR.
+    int64_t getNumLanes();
+  }];
   let hasVerifier = 1;
   let hasRegionVerifier = 1;
 }
 
 def QILLR_YieldOp : QILLR_Op<"yield", [
-  Pure, HasParent<"CtrlOp">, Terminator
+  Pure, HasParent<"CtrlOp, BroadcastOp">, Terminator
 ]> {
-  let summary = "Terminates a controlled region";
+  let summary = "Terminates a controlled or broadcast region";
   let assemblyFormat = "attr-dict";
 }
 

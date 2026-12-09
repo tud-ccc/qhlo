@@ -272,6 +272,27 @@ LogicalResult BarrierOp::verify() { return verifyRegisterOperands(*this); }
 LogicalResult MeasureOp::verify() { return verifyRegisterOperands(*this); }
 LogicalResult ResetOp::verify() { return verifyRegisterOperands(*this); }
 
+void CtrlOp::build(
+    OpBuilder &builder,
+    OperationState &state,
+    ValueRange controls,
+    ValueRange targets)
+{
+    state.addOperands(controls);
+    state.addOperands(targets);
+    state.addAttribute(
+        "operandSegmentSizes",
+        builder.getDenseI32ArrayAttr(
+            {static_cast<int32_t>(controls.size()),
+             static_cast<int32_t>(targets.size())}));
+    Region* region = state.addRegion();
+    Block* block = new Block;
+    region->push_back(block);
+    for (Value target : targets)
+        block->addArgument(target.getType(), target.getLoc());
+    ensureTerminator(*region, builder, state.location);
+}
+
 LogicalResult CtrlOp::verify()
 {
     if (getControls().empty())
@@ -319,8 +340,6 @@ LogicalResult CtrlOp::verify()
 
 LogicalResult CtrlOp::verifyRegions()
 {
-    if (!llvm::isa<YieldOp>(getBody().front().getTerminator()))
-        return emitOpError("body must terminate with qillr.yield");
     auto walk = getBody().walk([&](Operation* op) {
         if (llvm::isa<MeasureOp, ResetOp, AllocOp, AllocResultOp, DeallocOp>(
                 op)) {
@@ -333,6 +352,87 @@ LogicalResult CtrlOp::verifyRegions()
                 && !getBody().isAncestor(operand.getParentRegion())) {
                 op->emitOpError(
                     "qubits must be passed through qillr.ctrl body arguments");
+                return WalkResult::interrupt();
+            }
+        return WalkResult::advance();
+    });
+    return failure(walk.wasInterrupted());
+}
+
+void BroadcastOp::build(
+    OpBuilder &builder,
+    OperationState &state,
+    ValueRange inputs,
+    AffineMap accessMap)
+{
+    state.addOperands(inputs);
+    state.addAttribute("access_map", AffineMapAttr::get(accessMap));
+    Block* block = new Block;
+    state.addRegion()->push_back(block);
+    auto type = QRegType::get(builder.getContext(), 1);
+    for (Value input : inputs) block->addArgument(type, input.getLoc());
+    ensureTerminator(*state.regions.back(), builder, state.location);
+}
+
+int64_t BroadcastOp::getNumLanes()
+{
+    for (auto [input, expr] :
+         llvm::zip_equal(getInputs(), getAccessMap().getResults()))
+        if (llvm::isa<AffineDimExpr>(expr))
+            return llvm::cast<QRegType>(input.getType()).getSize();
+    return 1;
+}
+
+LogicalResult BroadcastOp::verify()
+{
+    if (getInputs().empty()) return emitOpError("requires at least one input");
+    AffineMap map = getAccessMap();
+    if (map.getNumDims() != 1 || map.getNumSymbols() != 0)
+        return emitOpError(
+            "access map requires one lane dimension and no symbols");
+    if (map.getNumResults() != getInputs().size())
+        return emitOpError("requires one access map result per input");
+    std::optional<int64_t> lanes;
+    for (auto [input, expr] : llvm::zip_equal(getInputs(), map.getResults())) {
+        int64_t extent = llvm::cast<QRegType>(input.getType()).getSize();
+        if (llvm::isa<AffineDimExpr>(expr)) {
+            if (lanes && *lanes != extent)
+                return emitOpError("lane-selected input extents must match");
+            lanes = extent;
+        } else if (auto constant = llvm::dyn_cast<AffineConstantExpr>(expr)) {
+            if (constant.getValue() < 0 || constant.getValue() >= extent)
+                return emitOpError("constant access is out of bounds");
+        } else {
+            return emitOpError(
+                "access map results must be the lane dimension or constant "
+                "indices");
+        }
+    }
+    if (getBody().empty()) return emitOpError("requires a non-empty body");
+    Block &block = getBodyBlock();
+    if (block.getNumArguments() != getInputs().size())
+        return emitOpError("requires one body argument per input");
+    for (BlockArgument argument : block.getArguments())
+        if (argument.getType() != QRegType::get(getContext(), 1))
+            return emitOpError("body arguments must have type !qillr.qreg<1>");
+    return success();
+}
+
+LogicalResult BroadcastOp::verifyRegions()
+{
+    auto walk = getBody().walk([&](Operation* op) {
+        if (llvm::isa<MeasureOp, ResetOp, AllocOp, AllocResultOp, DeallocOp>(
+                op)) {
+            op->emitOpError(
+                "nonunitary operation is not allowed in qillr.broadcast");
+            return WalkResult::interrupt();
+        }
+        for (Value operand : op->getOperands())
+            if (llvm::isa<QRegType, RRegType>(operand.getType())
+                && !getBody().isAncestor(operand.getParentRegion())) {
+                op->emitOpError(
+                    "register references must be passed through "
+                    "qillr.broadcast body arguments");
                 return WalkResult::interrupt();
             }
         return WalkResult::advance();
