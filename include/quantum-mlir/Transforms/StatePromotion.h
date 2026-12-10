@@ -1,0 +1,77 @@
+//===- StatePromotion.h - Ordered state promotion driver ---------*- C++
+//-*-===//
+#pragma once
+
+#include "mlir/Transforms/DialectConversion.h"
+#include "quantum-mlir/Transforms/StatePromotionInterfaces.h"
+
+#include "llvm/ADT/DenseMap.h"
+
+namespace mlir {
+namespace state_promotion {
+
+/// Target construction only. Selection and reconstruction coordination belong
+/// to the driver. For consuming state, policies must preserve partition
+/// ownership without copying root state; classical policies may materialize
+/// snapshots.
+class StatePromotionPolicy {
+public:
+    virtual ~StatePromotionPolicy() = default;
+    virtual Type getStateType(Type referenceType, int64_t extent) const = 0;
+    virtual Value createInitialState(
+        StateRoot root,
+        ConversionPatternRewriter &rewriter) const = 0;
+    virtual SmallVector<Value> split(
+        Location loc,
+        Value input,
+        ArrayRef<int64_t> counts,
+        ConversionPatternRewriter &rewriter) const = 0;
+    virtual Value merge(
+        Location loc,
+        Type type,
+        ValueRange inputs,
+        ConversionPatternRewriter &rewriter) const = 0;
+};
+
+struct RootState {
+    Value current;
+    int64_t extent;
+};
+
+/// Owns current states and action wiring for one conversion invocation. The
+/// protocol jointly constructs disjoint logical operands or a union of selected
+/// pieces, possibly spanning several roots, and handles whole-root lifetime
+/// ends. Source references remain alive until strict cleanup.
+/// Analyze before construction, disable pattern rollback and folding, and keep
+/// the driver and policy alive until conversion completes. Pattern invocations
+/// must follow source order; the driver checks this before mutating state.
+class StatePromotionDriver {
+public:
+    explicit StatePromotionDriver(const StatePromotionPolicy &policy)
+            : policy(policy)
+    {}
+
+    /// Check modeled operations and source lifetimes without mutation. Reports
+    /// errors for unsupported models; callers check unmodeled source
+    /// operations.
+    LogicalResult analyze(Operation* scope) const;
+    bool isPromoted(Value root) const { return roots.contains(root); }
+    void populatePatterns(RewritePatternSet &patterns);
+
+    LogicalResult
+    promoteRoot(StateRootOpInterface op, ConversionPatternRewriter &rewriter);
+    LogicalResult promoteAction(
+        StateActionOpInterface op,
+        ValueRange remappedOperands,
+        ConversionPatternRewriter &rewriter);
+
+private:
+    LogicalResult
+    checkOrder(Operation* op, ConversionPatternRewriter &rewriter);
+    void finishOperation(Operation* op);
+    const StatePromotionPolicy &policy;
+    llvm::DenseMap<Value, RootState> roots;
+    llvm::DenseMap<Block*, Operation*> nextOperations;
+};
+} // namespace state_promotion
+} // namespace mlir

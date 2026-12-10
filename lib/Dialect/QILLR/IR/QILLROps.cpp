@@ -202,23 +202,38 @@ static LogicalResult verifyRegisterOperands(Operation* op)
 
 Value SubviewOp::getViewSource() { return getSource(); }
 
+FailureOr<int64_t> SubviewOp::getStaticSize()
+{
+    int64_t start = getStartAttr().getInt(), stop = getStopAttr().getInt(),
+            stride = getStrideAttr().getInt();
+    if (start < 0 || stop < 0 || stride == 0 || (start < stop && stride < 0)
+        || (start > stop && stride > 0))
+        return failure();
+    uint64_t distance = start <= stop ? uint64_t(stop) - uint64_t(start)
+                                      : uint64_t(start) - uint64_t(stop);
+    // Unsigned subtraction represents abs(INT64_MIN) without signed overflow.
+    uint64_t step =
+        stride > 0 ? uint64_t(stride) : uint64_t(0) - uint64_t(stride);
+    uint64_t count = distance / step;
+    if (count >= uint64_t(std::numeric_limits<int64_t>::max()))
+        return failure();
+    return int64_t(count + 1);
+}
+
 LogicalResult SubviewOp::verify()
 {
-    int64_t offset = getOffsetAttr().getInt();
-    int64_t size = getSizeAttr().getInt();
-    int64_t stride = getStrideAttr().getInt();
-    if (size <= 0) return emitOpError("size must be positive");
-    if (stride == 0) return emitOpError("stride must be nonzero");
-    if (size != getRegisterSize(getResult().getType()))
-        return emitOpError("result extent must match size");
+    if (getStrideAttr().getInt() == 0)
+        return emitOpError("stride must be nonzero");
     int64_t extent = getRegisterSize(getSource().getType());
-    // Division avoids overflowing the endpoint computation, even for INT64_MIN.
-    if (offset < 0 || offset >= extent
-        || (stride > 0 && size - 1 > (extent - 1 - offset) / stride)
-        || (stride < 0
-            && uint64_t(size - 1)
-                   > uint64_t(offset) / (uint64_t(0) - uint64_t(stride))))
+    if (getStartAttr().getInt() < 0 || getStopAttr().getInt() < 0
+        || getStartAttr().getInt() >= extent
+        || getStopAttr().getInt() >= extent)
         return emitOpError("selection is out of bounds");
+    auto size = getStaticSize();
+    if (failed(size))
+        return emitOpError("range must be nonempty and fit int64");
+    if (*size != getRegisterSize(getResult().getType()))
+        return emitOpError("result extent must match range size");
     return success();
 }
 

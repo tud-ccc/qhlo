@@ -63,19 +63,24 @@ def QILLR_SubviewOp : QILLR_Op<"subview", [
   > {
   let summary = "Select a constant strided view of register storage";
   let description = [{
-    Result element i aliases source element offset + i * stride. The size is
-    positive, stride is nonzero, and all selected indices are in bounds.
-    Source and result have the same register kind; the result extent is size.
+    Selects start through inclusive stop with a nonzero stride, as in QASM.
+    Endpoints must be in bounds and the stride must point toward stop. The
+    positive extent is floor(abs(stop - start) / abs(stride)) + 1; stop need not
+    be reached exactly. Source and result have the same register kind.
     Construction neither allocates nor transfers ownership of storage.
-    Size and stride default to one; trailing default parameters may be omitted.
+    Stop defaults to start and stride to one in custom assembly.
   }];
   let arguments = (ins QILLR_RegisterRef:$source,
-      I64Attr:$offset, DefaultValuedAttr<I64Attr, "1">:$size,
+      I64Attr:$start, I64Attr:$stop,
       DefaultValuedAttr<I64Attr, "1">:$stride);
   let results = (outs QILLR_RegisterRef:$result);
   let assemblyFormat = [{
-    $source `[` $offset `]` custom<SubviewShape>($size, $stride)
+    $source `[` $start `]` custom<SubviewRange>(ref($start), $stop, $stride)
     attr-dict `:` qualified(type($source)) `->` qualified(type($result))
+  }];
+  let extraClassDeclaration = [{
+    /// Infer the positive extent, rejecting empty or overflowing ranges.
+    ::llvm::FailureOr<int64_t> getStaticSize();
   }];
   let hasVerifier = 1;
 }

@@ -46,7 +46,8 @@ set(COMPILER_TEST_DEPENDS
 )
 
 if(MLIR_ENABLE_BINDINGS_PYTHON)
-    list(APPEND COMPILER_TEST_DEPENDS QuantumPythonModules)
+    list(APPEND COMPILER_TEST_DEPENDS
+        QuantumPythonModules QILLRPythonModules QPUPythonModules)
 endif()
 
 add_lit_testsuite(check-quantum-mlir-compiler

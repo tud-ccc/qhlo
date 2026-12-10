@@ -10,13 +10,17 @@
 
 namespace mlir::qillr {
 
-/// Subview size and stride default to one when omitted.
-ParseResult
-parseSubviewShape(OpAsmParser &parser, IntegerAttr &size, IntegerAttr &stride);
-void printSubviewShape(
+/// Subview stop defaults to start, and stride to one when omitted.
+ParseResult parseSubviewRange(
+    OpAsmParser &parser,
+    IntegerAttr start,
+    IntegerAttr &stop,
+    IntegerAttr &stride);
+void printSubviewRange(
     OpAsmPrinter &printer,
     Operation* op,
-    IntegerAttr size,
+    IntegerAttr start,
+    IntegerAttr stop,
     IntegerAttr stride);
 
 } // namespace mlir::qillr

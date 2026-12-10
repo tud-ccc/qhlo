@@ -170,7 +170,7 @@ static FailureOr<Value> materializeRegisterReference(
                         segment.getSize()),
                     root,
                     rewriter.getI64IntegerAttr(segment.getStart()),
-                    rewriter.getI64IntegerAttr(segment.getSize()),
+                    rewriter.getI64IntegerAttr(segment.getStop()),
                     rewriter.getI64IntegerAttr(segment.getStride())));
         }
     }

@@ -9,6 +9,23 @@
 
 include "mlir/Pass/PassBase.td"
 
+def ConvertQILLRToQuantum : Pass<"convert-qillr-to-quantum", "mlir::ModuleOp"> {
+    let summary = "Lift straight-line QILLR references to Quantum state flow";
+    let description = [{
+        Lift owned allocations, explicit quantum views, primitives with matching
+        operand extents and disjoint selections, reset, barriers, and whole-root
+        deallocation in straight-line classical functions and QPU circuits.
+        Calls, gate definitions, controlled regions, broadcasting, result storage,
+        and quantum control-flow state passing remain unsupported.
+    }];
+    let constructor = "mlir::createConvertQILLRToQuantumPass()";
+    let dependentDialects = [
+        "quantum::QuantumDialect",
+        "qillr::QILLRDialect",
+        "qpu::QPUDialect"
+    ];
+}
+
 def ConvertQuantumToQILLR : Pass<"convert-quantum-to-qillr"> {
     let summary = "Perform a dialect conversion from Quantum to QILLR";
 

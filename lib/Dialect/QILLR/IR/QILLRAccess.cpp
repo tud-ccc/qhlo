@@ -135,15 +135,19 @@ FailureOr<ResolvedRegisterAccess> resolveRegisterReference(Value value)
         return resolved;
     }
     if (auto subview = value.getDefiningOp<SubviewOp>()) {
-        if (subview.getSource().getType().getTypeID()
-                != value.getType().getTypeID()
-            || subview.getSizeAttr().getInt() != *extent)
+        auto size = subview.getStaticSize();
+        if (failed(size)
+            || subview.getSource().getType().getTypeID()
+                   != value.getType().getTypeID()
+            || *size != *extent)
             return failure();
         auto source = resolveRegisterReference(subview.getSource());
-        if (failed(source)) return failure();
+        if (failed(source)
+            || uint64_t(subview.getStopAttr().getInt()) >= source->count)
+            return failure();
         return selectRegisterReference(
             *source,
-            subview.getOffsetAttr().getInt(),
+            subview.getStartAttr().getInt(),
             *extent,
             subview.getStrideAttr().getInt());
     }

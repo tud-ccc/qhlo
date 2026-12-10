@@ -9,30 +9,34 @@
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 
 namespace mlir::qillr {
-ParseResult
-parseSubviewShape(OpAsmParser &parser, IntegerAttr &size, IntegerAttr &stride)
+ParseResult parseSubviewRange(
+    OpAsmParser &parser,
+    IntegerAttr start,
+    IntegerAttr &stop,
+    IntegerAttr &stride)
 {
-    int64_t sizeValue = 1, strideValue = 1;
+    int64_t stopValue = start.getInt(), strideValue = 1;
     if (succeeded(parser.parseOptionalLSquare())) {
-        if (parser.parseInteger(sizeValue) || parser.parseRSquare())
+        if (parser.parseInteger(stopValue) || parser.parseRSquare())
             return failure();
         if (succeeded(parser.parseOptionalLSquare()))
             if (parser.parseInteger(strideValue) || parser.parseRSquare())
                 return failure();
     }
-    size = parser.getBuilder().getI64IntegerAttr(sizeValue);
+    stop = parser.getBuilder().getI64IntegerAttr(stopValue);
     stride = parser.getBuilder().getI64IntegerAttr(strideValue);
     return success();
 }
 
-void printSubviewShape(
+void printSubviewRange(
     OpAsmPrinter &printer,
     Operation* op,
-    IntegerAttr size,
+    IntegerAttr start,
+    IntegerAttr stop,
     IntegerAttr stride)
 {
-    if (size.getInt() != 1 || stride.getInt() != 1)
-        printer << '[' << size.getInt() << ']';
+    if (stop.getInt() != start.getInt() || stride.getInt() != 1)
+        printer << '[' << stop.getInt() << ']';
     if (stride.getInt() != 1) printer << " [" << stride.getInt() << ']';
 }
 
