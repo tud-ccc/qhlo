@@ -3,6 +3,7 @@
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Transforms/DialectConversion.h"
+#include "quantum-mlir/Conversion/QILLRToQuantum/CallableBindingAnalysis.h"
 #include "quantum-mlir/Conversion/QILLRToQuantum/StatePromotionModels.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUOps.h"
@@ -87,13 +88,21 @@ struct ConvertQILLRToQuantumPass
         qillr::QuantumStatePromotionPolicy policy;
         state_promotion::StatePromotionDriver driver(policy);
 
+        if (failed(getAnalysis<qillr::CallableBindingAnalysis>().check())) {
+            signalPassFailure();
+            return;
+        }
+
         // Reject unsupported boundaries and unmodeled source operations before
         // ordered construction starts. This is support analysis, not an IR
         // plan.
         auto supported = getOperation()->walk([&](Operation* op) -> WalkResult {
             if (isa<state_promotion::StateRootOpInterface,
                     state_promotion::StateReferenceOpInterface,
-                    state_promotion::StateAccessOpInterface>(op))
+                    state_promotion::StateAccessOpInterface,
+                    state_promotion::StateRegionOpInterface,
+                    qillr::ReturnOp,
+                    qillr::YieldOp>(op))
                 return WalkResult::advance();
             if (isa_and_nonnull<qillr::QILLRDialect>(op->getDialect())
                 || !hasLegalTypes(op)) {
@@ -122,6 +131,10 @@ struct ConvertQILLRToQuantumPass
                     cast<state_promotion::StateReferenceOpInterface>(op);
                 return model.getPromotionUnsupportedReason().empty();
             });
+        // Nested legalization can inspect an enclosing target region while its
+        // body is still being built. Region models restore its local invariants
+        // before the enclosing promotion pattern returns.
+        target.addLegalOp<quantum::GateOp, quantum::CtrlOp>();
         RewritePatternSet patterns(context);
         driver.populatePatterns(patterns);
         ConversionConfig config;
@@ -136,9 +149,11 @@ struct ConvertQILLRToQuantumPass
             return;
         }
 
-        // Only the original allocation/view DAG remains. Remove it through a
-        // strict conversion target; every emitted state operation is already
-        // legal, and no QILLR producer can survive successful completion.
+        // Region rewrites have already removed their source identities. Only
+        // allocation/view DAGs outside converted regions remain. Remove them
+        // through a strict conversion target; every emitted state operation is
+        // already legal, and no QILLR producer can survive successful
+        // completion.
         ConversionTarget cleanup(*context);
         cleanup.addIllegalDialect<qillr::QILLRDialect>();
         cleanup.markUnknownOpDynamicallyLegal(hasLegalTypes);

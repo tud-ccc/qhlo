@@ -13,8 +13,15 @@ namespace mlir {
 namespace state_promotion {
 namespace {
 
-static FailureOr<StateReference> resolveReference(Value reference)
+static FailureOr<StateReference>
+resolveReference(Value reference, const llvm::DenseMap<Value, RootState> &roots)
 {
+    if (auto binding = roots.find(reference); binding != roots.end())
+        return StateReference{
+            {{reference, 0, 1, uint64_t(binding->second.extent)}},
+            uint64_t(binding->second.extent),
+            false,
+            true};
     Operation* producer = reference.getDefiningOp();
     if (!producer) return failure();
     if (auto model = dyn_cast<StateReferenceOpInterface>(producer))
@@ -116,11 +123,28 @@ struct RootPromotion : ConversionPattern {
     StatePromotionDriver &driver;
 };
 
+struct StateRegionPromotion : ConversionPattern {
+    StateRegionPromotion(MLIRContext* context, StatePromotionDriver &driver)
+            : ConversionPattern(MatchAnyOpTypeTag(), 1, context),
+              driver(driver)
+    {}
+    LogicalResult matchAndRewrite(
+        Operation* op,
+        ArrayRef<Value>,
+        ConversionPatternRewriter &rewriter) const override
+    {
+        auto region = dyn_cast<StateRegionOpInterface>(op);
+        if (!region || isa<StateAccessOpInterface>(op)) return failure();
+        return driver.promoteRegion(region, rewriter);
+    }
+    StatePromotionDriver &driver;
+};
+
 struct StateAccessPromotion : ConversionPattern {
     StateAccessPromotion(MLIRContext* context, StatePromotionDriver &driver)
             : ConversionPattern(MatchAnyOpTypeTag(), 1, context),
               driver(driver)
-    {}
+    { setHasBoundedRewriteRecursion(); }
     LogicalResult matchAndRewrite(
         Operation* op,
         ArrayRef<Value> operands,
@@ -143,8 +167,9 @@ static FailureOr<StatePartitioning> checkStateAccess(
         return failure();
     };
     auto accesses = stateOp.getStateAccesses();
-    if (accesses.empty() || stateOp->getNumResults() != 0)
-        return reject("requires state operands and no ordinary results");
+    if (stateOp->getNumResults() != 0)
+        return reject("requires no ordinary source results");
+    if (accesses.empty()) return StatePartitioning{};
     if (llvm::any_of(accesses, [](StateAccess access) {
             return access.kind == StateAccessKind::LifetimeEnd;
         })) {
@@ -153,13 +178,15 @@ static FailureOr<StatePartitioning> checkStateAccess(
         auto root = roots.find(accesses.front().reference);
         if (root == roots.end() || !root->second.current)
             return reject("requires a live whole owned allocation");
+        if (!root->second.owned)
+            return reject("cannot deallocate borrowed state");
         return StatePartitioning{};
     }
     SmallVector<StateReference> references;
     SmallVector<StateRoot> rootExtents;
     llvm::SmallDenseSet<Value, 8> seen;
     for (auto access : accesses) {
-        auto reference = resolveReference(access.reference);
+        auto reference = resolveReference(access.reference, roots);
         if (failed(reference) || reference->hasUnknownProvenance)
             return reject("requires known reference provenance");
         for (auto segment : reference->segments) {
@@ -170,6 +197,10 @@ static FailureOr<StatePartitioning> checkStateAccess(
             if (seen.insert(segment.root).second)
                 rootExtents.push_back({segment.root, root->second.extent});
         }
+        // Entry contracts establish disjoint roots in this environment. The
+        // partitioner checks actual duplicate positions, including within a
+        // reference spanning several borrowed roots.
+        reference->hasDistinctLocations = true;
         references.push_back(std::move(*reference));
     }
     return computeStatePartitioning(
@@ -206,9 +237,20 @@ LogicalResult StatePromotionDriver::analyze(Operation* scope) const
                     op->emitError(reason);
                     return WalkResult::interrupt();
                 }
-                auto access = stateOp.getStateAccesses().front();
-                if (access.kind == StateAccessKind::LifetimeEnd)
-                    liveRoots.at(access.reference).current = {};
+                auto accesses = stateOp.getStateAccesses();
+                if (!accesses.empty()
+                    && accesses.front().kind == StateAccessKind::LifetimeEnd)
+                    liveRoots.at(accesses.front().reference).current = {};
+            }
+        }
+        if (unsupported.empty()) {
+            if (auto region = dyn_cast<StateRegionOpInterface>(op)) {
+                unsupported = region.getPromotionUnsupportedReason();
+                if (unsupported.empty())
+                    for (auto entry : region.getEntryStateRoots())
+                        liveRoots.try_emplace(
+                            entry.reference,
+                            RootState{entry.reference, entry.extent, false});
             }
         }
         if (unsupported.empty()) return WalkResult::advance();
@@ -271,6 +313,47 @@ LogicalResult StatePromotionDriver::promoteRoot(
     return success();
 }
 
+FailureOr<SmallVector<Value>> StatePromotionDriver::convertRegion(
+    StateRegionOpInterface op,
+    ValueRange states,
+    ValueRange remappedOperands,
+    ConversionPatternRewriter &rewriter)
+{
+    OpBuilder::InsertionGuard insertion(rewriter);
+    auto setup = op.setupStateRegion(states, remappedOperands, rewriter);
+    for (auto binding : setup.bindings)
+        roots.try_emplace(
+            binding.root.reference,
+            RootState{binding.incoming, binding.root.extent, false});
+    Block &body = setup.converted->getRegion(0).front();
+    // The region model replaces the terminator after collecting current states.
+    for (Operation &nested :
+         llvm::make_early_inc_range(body.without_terminator()))
+        if (failed(rewriter.legalize(&nested))) return failure();
+    SmallVector<Value> outgoing;
+    for (auto binding : setup.bindings)
+        outgoing.push_back(roots.at(binding.root.reference).current);
+    auto results = op.finalizeStateRegion(setup.converted, outgoing, rewriter);
+    // Cleanup can erase identity producers and replace the block. Retire their
+    // environment entries before invalidating any stored Values or block keys.
+    roots.remove_if(
+        [&](auto &entry) { return entry.first.getParentBlock() == &body; });
+    nextOperations.erase(&body);
+    op.cleanupStateRegion(setup.converted, rewriter);
+    return results;
+}
+
+LogicalResult StatePromotionDriver::promoteRegion(
+    StateRegionOpInterface op,
+    ConversionPatternRewriter &rewriter)
+{
+    if (auto reason = op.getPromotionUnsupportedReason(); !reason.empty())
+        return rewriter.notifyMatchFailure(op, reason);
+    if (failed(convertRegion(op, {}, {}, rewriter))) return failure();
+    rewriter.eraseOp(op);
+    return success();
+}
+
 LogicalResult StatePromotionDriver::promoteStateAccess(
     StateAccessOpInterface op,
     ValueRange remappedOperands,
@@ -282,9 +365,10 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
     std::string reason;
     auto partitioning = checkStateAccess(op, roots, reason);
     if (failed(partitioning)) return rewriter.notifyMatchFailure(op, reason);
-    auto access = op.getStateAccesses().front();
-    if (access.kind == StateAccessKind::LifetimeEnd) {
-        auto &root = roots.at(access.reference);
+    auto accesses = op.getStateAccesses();
+    if (!accesses.empty()
+        && accesses.front().kind == StateAccessKind::LifetimeEnd) {
+        auto &root = roots.at(accesses.front().reference);
         auto results = op.rewriteWithStates(
             ValueRange{root.current},
             remappedOperands,
@@ -304,7 +388,15 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
             op.getLoc(),
             incoming,
             referenceTypes);
-        auto results = op.rewriteWithStates(inputs, remappedOperands, rewriter);
+        SmallVector<Value> results;
+        if (auto region = dyn_cast<StateRegionOpInterface>(op.getOperation())) {
+            auto converted =
+                convertRegion(region, inputs, remappedOperands, rewriter);
+            if (failed(converted)) return failure();
+            results = std::move(*converted);
+        } else {
+            results = op.rewriteWithStates(inputs, remappedOperands, rewriter);
+        }
         assert(
             results.size() == inputs.size()
             && "transition must return one successor per supplied state");
@@ -320,7 +412,7 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
 
 void StatePromotionDriver::populatePatterns(RewritePatternSet &patterns)
 {
-    patterns.add<RootPromotion, StateAccessPromotion>(
+    patterns.add<RootPromotion, StateAccessPromotion, StateRegionPromotion>(
         patterns.getContext(),
         *this);
 }

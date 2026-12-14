@@ -61,10 +61,57 @@ def StateAccessOpInterface : OpInterface<"StateAccessOpInterface"> {
       for a lifetime end. Disjoint policy supplies logical operands; Union policy
       supplies distinct partition pieces in first-encounter order. Called only
       after support checking; failure is not allowed.
-      All edits must use the rewriter.}],
+      All edits must use the rewriter. Region-bearing operations use
+      StateRegionOpInterface instead of this leaf emission callback.}],
       "::llvm::SmallVector<::mlir::Value>", "rewriteWithStates",
       (ins "::mlir::ValueRange":$states,
            "::mlir::ValueRange":$remappedOperands,
+           "::mlir::ConversionPatternRewriter &":$rewriter), "", [{
+        llvm_unreachable("region promotion must use StateRegionOpInterface");
+      }]>
+  ];
+}
+
+def StateRegionOpInterface : OpInterface<"StateRegionOpInterface"> {
+  let cppNamespace = "::mlir::state_promotion";
+  let description = [{
+    Describes straight-line region entry roots and coordinated state transfer.
+    Setup moves the source body and binds borrowed source references to incoming
+    target arguments. The driver converts non-terminator operations in order;
+    finalization owns source terminator replacement using the latest borrowed
+    states. After retiring region-local
+    bindings, the driver invokes cleanup to remove temporary source identities
+    and restore the target region's signature before the rewrite succeeds.
+    This does not describe CFG or loop semantics. Operations accessing outer
+    roots also implement StateAccessOpInterface; callable definitions have only
+    this region interface.
+  }];
+  let methods = [
+    InterfaceMethod<"Describe borrowed source entry roots without mutation.",
+      "::llvm::SmallVector<::mlir::state_promotion::StateRoot>",
+      "getEntryStateRoots", (ins)>,
+    InterfaceMethod<"Return an empty string if supported, otherwise a reason. No mutation.",
+      "::llvm::StringRef", "getPromotionUnsupportedReason", (ins)>,
+    InterfaceMethod<"Move the body and establish target arguments and reference bindings.",
+      "::mlir::state_promotion::StateRegionSetup", "setupStateRegion",
+      (ins "::mlir::ValueRange":$states,
+           "::mlir::ValueRange":$remappedOperands,
+           "::mlir::ConversionPatternRewriter &":$rewriter)>,
+    InterfaceMethod<[{Replace the source terminator with a target return/yield.
+      Return the enclosing operation's successor states, including forwarded
+      controls. Callable definitions return no enclosing SSA values.}],
+      "::llvm::SmallVector<::mlir::Value>", "finalizeStateRegion",
+      (ins "::mlir::Operation *":$converted,
+           "::mlir::ValueRange":$outgoing,
+           "::mlir::ConversionPatternRewriter &":$rewriter)>,
+    InterfaceMethod<[{Erase remaining source identity producers and temporary
+      arguments through rewriter APIs. Called after nested conversion and
+      finalization, with region-local driver bindings already retired. Restore
+      target argument/signature agreement and leave no source references in the
+      converted region. The converted operation and its result values must
+      remain unchanged. Supported construction must not fail.}],
+      "void", "cleanupStateRegion",
+      (ins "::mlir::Operation *":$converted,
            "::mlir::ConversionPatternRewriter &":$rewriter)>
   ];
 }

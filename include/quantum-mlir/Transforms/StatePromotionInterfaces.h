@@ -20,6 +20,17 @@ struct StateRoot {
     int64_t extent;
 };
 
+/// A borrowed source root and its incoming state in a converted region.
+struct StateBinding {
+    StateRoot root;
+    Value incoming;
+};
+
+struct StateRegionSetup {
+    Operation* converted;
+    SmallVector<StateBinding> bindings;
+};
+
 struct StateSegment {
     Value root;
     int64_t start;

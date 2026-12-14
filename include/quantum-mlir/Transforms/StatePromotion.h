@@ -36,6 +36,7 @@ public:
 struct RootState {
     Value current;
     int64_t extent;
+    bool owned = true;
 };
 
 /// Owns current states and ordered promotion for one conversion invocation.
@@ -55,19 +56,27 @@ public:
 
     /// Check modeled operations and source lifetimes without mutation. Reports
     /// errors for unsupported models; callers check unmodeled source
-    /// operations.
+    /// operations and prove that distinct borrowed entry roots are disjoint.
     LogicalResult analyze(Operation* scope) const;
     bool isPromoted(Value root) const { return roots.contains(root); }
     void populatePatterns(RewritePatternSet &patterns);
 
     LogicalResult
     promoteRoot(StateRootOpInterface op, ConversionPatternRewriter &rewriter);
+    LogicalResult promoteRegion(
+        StateRegionOpInterface op,
+        ConversionPatternRewriter &rewriter);
     LogicalResult promoteStateAccess(
         StateAccessOpInterface op,
         ValueRange remappedOperands,
         ConversionPatternRewriter &rewriter);
 
 private:
+    FailureOr<SmallVector<Value>> convertRegion(
+        StateRegionOpInterface op,
+        ValueRange states,
+        ValueRange remappedOperands,
+        ConversionPatternRewriter &rewriter);
     LogicalResult
     checkOrder(Operation* op, ConversionPatternRewriter &rewriter);
     void finishOperation(Operation* op);

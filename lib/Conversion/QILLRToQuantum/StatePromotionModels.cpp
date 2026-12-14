@@ -23,7 +23,7 @@ static bool hasClassicalSignature(FunctionType type)
            && llvm::none_of(type.getResults(), isReference);
 }
 
-/// Callable signatures and region state flow remain unchanged in this subset.
+/// State accesses remain local to one straight-line construction environment.
 static bool isSupportedScope(Operation* op)
 {
     Operation* parent = op->getParentOp();
@@ -33,6 +33,14 @@ static bool isSupportedScope(Operation* op)
     if (auto circuit = dyn_cast<qpu::CircuitOp>(parent))
         return circuit.getBody().hasOneBlock()
                && hasClassicalSignature(circuit.getFunctionType());
+    if (auto gate = dyn_cast<GateOp>(parent))
+        return gate.getBody().hasOneBlock();
+    if (auto controlled = dyn_cast<CtrlOp>(parent))
+        return controlled.getBody().hasOneBlock();
+    if (auto gate = dyn_cast<quantum::GateOp>(parent))
+        return gate.getBody().hasOneBlock();
+    if (auto controlled = dyn_cast<quantum::CtrlOp>(parent))
+        return controlled.getBody().hasOneBlock();
     return false;
 }
 
@@ -159,6 +167,260 @@ struct BarrierModel : state_promotion::StateAccessOpInterface::
     }
 };
 
+/// Calls retain source argument positions; quantum references need not form a
+/// prefix as they do for primitive operations.
+struct CallModel : state_promotion::StateAccessOpInterface::
+                       ExternalModel<CallModel, GateCallOp> {
+    SmallVector<state_promotion::StateAccess>
+    getStateAccesses(Operation* op) const
+    {
+        SmallVector<state_promotion::StateAccess> accesses;
+        for (Value operand : op->getOperands())
+            if (isa<QRegType>(operand.getType()))
+                accesses.push_back(
+                    {operand, state_promotion::StateAccessKind::Transition});
+        return accesses;
+    }
+    StringRef getPromotionUnsupportedReason(Operation* op) const
+    {
+        if (llvm::any_of(op->getOperandTypes(), [](Type type) {
+                return isa<RRegType>(type);
+            }))
+            return "result reference arguments are unsupported";
+        return getScopeUnsupportedReason(op);
+    }
+    SmallVector<Value> rewriteWithStates(
+        Operation* op,
+        ValueRange states,
+        ValueRange remappedOperands,
+        ConversionPatternRewriter &rewriter) const
+    {
+        SmallVector<Value> operands;
+        unsigned quantumIndex = 0;
+        for (auto [source, remapped] :
+             llvm::zip_equal(op->getOperands(), remappedOperands))
+            operands.push_back(
+                isa<QRegType>(source.getType()) ? states[quantumIndex++]
+                                                : remapped);
+        NamedAttrList attrs(op->getAttrs());
+        attrs.erase("res_attrs");
+        auto call = quantum::GateCallOp::create(
+            rewriter,
+            op->getLoc(),
+            states.getTypes(),
+            operands,
+            attrs.getAttrs());
+        return SmallVector<Value>(call.getResults());
+    }
+};
+
+static SmallVector<state_promotion::StateRoot>
+getQuantumEntryRoots(Block &block)
+{
+    SmallVector<state_promotion::StateRoot> roots;
+    for (BlockArgument argument : block.getArguments())
+        if (auto type = dyn_cast<QRegType>(argument.getType()))
+            roots.push_back({argument, type.getSize()});
+    return roots;
+}
+
+/// Keep source quantum references as temporary trailing arguments. Classical
+/// arguments map directly to their target positions, and new quantum arguments
+/// carry state. Region-local cleanup removes the references before returning.
+static SmallVector<state_promotion::StateBinding>
+bindRegionArguments(Block &source, ConversionPatternRewriter &rewriter)
+{
+    TypeConverter::SignatureConversion signature(source.getNumArguments());
+    SmallVector<std::pair<unsigned, int64_t>> quantumArguments;
+    for (BlockArgument argument : source.getArguments()) {
+        if (auto type = dyn_cast<QRegType>(argument.getType())) {
+            signature.addInputs(
+                ArrayRef<Type>{quantum::QubitType::get(
+                    rewriter.getContext(),
+                    type.getSize())});
+            quantumArguments.emplace_back(
+                argument.getArgNumber(),
+                type.getSize());
+        } else {
+            signature.addInputs(
+                argument.getArgNumber(),
+                ArrayRef<Type>{argument.getType()});
+        }
+    }
+    unsigned originalCount = source.getNumArguments();
+    for (auto [index, extent] : quantumArguments)
+        signature.addInputs(
+            index,
+            ArrayRef<Type>{source.getArgument(index).getType()});
+    Block* body = rewriter.applySignatureConversion(&source, signature);
+    SmallVector<state_promotion::StateBinding> bindings;
+    for (auto [ordinal, entry] : llvm::enumerate(quantumArguments))
+        bindings.push_back({
+            {body->getArgument(originalCount + ordinal), entry.second},
+            body->getArgument(entry.first)
+        });
+    return bindings;
+}
+
+/// All state consumers have been converted. Reverse block order erases the
+/// remaining SSA reference DAG from users to definitions, including owned
+/// roots. Nested region rewrites have already cleaned their own bodies.
+static void cleanupQuantumStateRegion(
+    Operation* converted,
+    ConversionPatternRewriter &rewriter)
+{
+    Block &body = converted->getRegion(0).front();
+    for (Operation &op : llvm::make_early_inc_range(llvm::reverse(body))) {
+        if (!isa<AllocOp, SubviewOp, ConcatOp>(op)) continue;
+        assert(
+            op.use_empty() && "source reference still has unconverted users");
+        rewriter.eraseOp(&op);
+    }
+    TypeConverter::SignatureConversion signature(body.getNumArguments());
+    for (BlockArgument argument : body.getArguments()) {
+        if (isa<QRegType>(argument.getType())) {
+            assert(
+                argument.use_empty() && "borrowed reference still has users");
+            continue;
+        }
+        signature.addInputs(
+            argument.getArgNumber(),
+            ArrayRef<Type>{argument.getType()});
+    }
+    rewriter.applySignatureConversion(&body, signature);
+}
+
+struct GateRegionModel : state_promotion::StateRegionOpInterface::
+                             ExternalModel<GateRegionModel, GateOp> {
+    SmallVector<state_promotion::StateRoot>
+    getEntryStateRoots(Operation* op) const
+    { return getQuantumEntryRoots(cast<GateOp>(op).getBody().front()); }
+    StringRef getPromotionUnsupportedReason(Operation* op) const
+    {
+        auto gate = cast<GateOp>(op);
+        if (!gate.getBody().hasOneBlock())
+            return "requires a single-block gate body";
+        if (llvm::any_of(gate.getFunctionType().getInputs(), [](Type t) {
+                return isa<RRegType>(t);
+            }))
+            return "result reference formals are unsupported";
+        return {};
+    }
+    state_promotion::StateRegionSetup setupStateRegion(
+        Operation* op,
+        ValueRange,
+        ValueRange,
+        ConversionPatternRewriter &rewriter) const
+    {
+        auto gate = cast<GateOp>(op);
+        SmallVector<Type> inputs, results;
+        for (Type type : gate.getFunctionType().getInputs())
+            if (auto reference = dyn_cast<QRegType>(type)) {
+                Type state = quantum::QubitType::get(
+                    rewriter.getContext(),
+                    reference.getSize());
+                inputs.push_back(state);
+                results.push_back(state);
+            } else
+                inputs.push_back(type);
+        NamedAttrList attrs(op->getAttrs());
+        attrs.erase("sym_name");
+        attrs.erase("function_type");
+        attrs.erase("res_attrs");
+        auto converted = quantum::GateOp::create(
+            rewriter,
+            op->getLoc(),
+            gate.getSymName(),
+            rewriter.getFunctionType(inputs, results),
+            attrs.getAttrs());
+        rewriter.inlineRegionBefore(
+            gate.getBody(),
+            converted.getBody(),
+            converted.getBody().end());
+        auto bindings =
+            bindRegionArguments(converted.getBody().front(), rewriter);
+        return {converted.getOperation(), std::move(bindings)};
+    }
+    SmallVector<Value> finalizeStateRegion(
+        Operation*,
+        Operation* converted,
+        ValueRange outgoing,
+        ConversionPatternRewriter &rewriter) const
+    {
+        Operation* terminator = converted->getRegion(0).front().getTerminator();
+        rewriter.setInsertionPoint(terminator);
+        quantum::ReturnOp::create(rewriter, terminator->getLoc(), outgoing);
+        rewriter.eraseOp(terminator);
+        return {};
+    }
+    void cleanupStateRegion(
+        Operation*,
+        Operation* converted,
+        ConversionPatternRewriter &rewriter) const
+    { cleanupQuantumStateRegion(converted, rewriter); }
+};
+
+struct ControlAccessModel : state_promotion::StateAccessOpInterface::
+                                ExternalModel<ControlAccessModel, CtrlOp> {
+    SmallVector<state_promotion::StateAccess>
+    getStateAccesses(Operation* op) const
+    { return getQuantumAccesses(op); }
+    StringRef getPromotionUnsupportedReason(Operation* op) const
+    { return getScopeUnsupportedReason(op); }
+};
+
+struct ControlRegionModel : state_promotion::StateRegionOpInterface::
+                                ExternalModel<ControlRegionModel, CtrlOp> {
+    SmallVector<state_promotion::StateRoot>
+    getEntryStateRoots(Operation* op) const
+    { return getQuantumEntryRoots(cast<CtrlOp>(op).getBody().front()); }
+    StringRef getPromotionUnsupportedReason(Operation* op) const
+    { return getScopeUnsupportedReason(op); }
+    state_promotion::StateRegionSetup setupStateRegion(
+        Operation* op,
+        ValueRange states,
+        ValueRange,
+        ConversionPatternRewriter &rewriter) const
+    {
+        auto controlled = cast<CtrlOp>(op);
+        NamedAttrList attrs(op->getAttrs());
+        attrs.erase("operandSegmentSizes");
+        attrs.set(
+            "nctrls",
+            rewriter.getIndexAttr(controlled.getControls().size()));
+        auto converted = quantum::CtrlOp::create(
+            rewriter,
+            op->getLoc(),
+            states.getTypes(),
+            states,
+            attrs.getAttrs());
+        rewriter.inlineRegionBefore(
+            controlled.getBody(),
+            converted.getBody(),
+            converted.getBody().end());
+        auto bindings =
+            bindRegionArguments(converted.getBody().front(), rewriter);
+        return {converted.getOperation(), std::move(bindings)};
+    }
+    SmallVector<Value> finalizeStateRegion(
+        Operation*,
+        Operation* converted,
+        ValueRange outgoing,
+        ConversionPatternRewriter &rewriter) const
+    {
+        Operation* terminator = converted->getRegion(0).front().getTerminator();
+        rewriter.setInsertionPoint(terminator);
+        quantum::YieldOp::create(rewriter, terminator->getLoc(), outgoing);
+        rewriter.eraseOp(terminator);
+        return SmallVector<Value>(converted->getResults());
+    }
+    void cleanupStateRegion(
+        Operation*,
+        Operation* converted,
+        ConversionPatternRewriter &rewriter) const
+    { cleanupQuantumStateRegion(converted, rewriter); }
+};
+
 struct DeallocModel : state_promotion::StateAccessOpInterface::
                           ExternalModel<DeallocModel, DeallocOp> {
     SmallVector<state_promotion::StateAccess>
@@ -235,6 +497,10 @@ void registerStatePromotionModels(DialectRegistry &registry)
 {
     registry.addExtension(+[](MLIRContext* context, QILLRDialect*) {
         AllocOp::attachInterface<AllocModel>(*context);
+        GateOp::attachInterface<GateRegionModel>(*context);
+        GateCallOp::attachInterface<CallModel>(*context);
+        CtrlOp::attachInterface<ControlAccessModel, ControlRegionModel>(
+            *context);
         SubviewOp::attachInterface<ReferenceModel<SubviewOp>>(*context);
         ConcatOp::attachInterface<ReferenceModel<ConcatOp>>(*context);
         DeallocOp::attachInterface<DeallocModel>(*context);

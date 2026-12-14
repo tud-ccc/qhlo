@@ -15,8 +15,11 @@ def ConvertQILLRToQuantum : Pass<"convert-qillr-to-quantum", "mlir::ModuleOp"> {
         Lift owned allocations, explicit quantum views, primitives with matching
         operand extents and disjoint selections, reset, barriers, and whole-root
         deallocation in straight-line classical functions and QPU circuits.
-        Calls, gate definitions, controlled regions, broadcasting, result storage,
-        and quantum control-flow state passing remain unsupported.
+        Lift direct gate calls, gate definitions with proven-disjoint borrowed
+        formals, and controlled regions with separate target bindings. Preserve
+        classical argument positions and return quantum states in formal order.
+        Broadcasting, result storage, and quantum control-flow state passing
+        remain unsupported.
     }];
     let constructor = "mlir::createConvertQILLRToQuantumPass()";
     let dependentDialects = [
