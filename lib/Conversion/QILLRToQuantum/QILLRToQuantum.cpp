@@ -93,7 +93,7 @@ struct ConvertQILLRToQuantumPass
         auto supported = getOperation()->walk([&](Operation* op) -> WalkResult {
             if (isa<state_promotion::StateRootOpInterface,
                     state_promotion::StateReferenceOpInterface,
-                    state_promotion::StateActionOpInterface>(op))
+                    state_promotion::StateAccessOpInterface>(op))
                 return WalkResult::advance();
             if (isa_and_nonnull<qillr::QILLRDialect>(op->getDialect())
                 || !hasLegalTypes(op)) {

@@ -1,4 +1,5 @@
 add_mlir_library(StatePromotion
+    StatePartitioning.cpp
     StatePromotion.cpp
     StatePromotionInterfaces.cpp
 

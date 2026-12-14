@@ -8,7 +8,7 @@ def StateRootOpInterface : OpInterface<"StateRootOpInterface"> {
   let cppNamespace = "::mlir::state_promotion";
   let description = [{
     Describes an owned state root without materializing its contents. The root
-    reference remains stable until all actions have been promoted and reference
+    reference remains stable until all state accesses have been promoted and reference
     cleanup is complete. Initial-state construction belongs to the target policy.
   }];
   let methods = [
@@ -37,7 +37,7 @@ def StateReferenceOpInterface : OpInterface<"StateReferenceOpInterface"> {
   ];
 }
 
-def StateActionOpInterface : OpInterface<"StateActionOpInterface"> {
+def StateAccessOpInterface : OpInterface<"StateAccessOpInterface"> {
   let cppNamespace = "::mlir::state_promotion";
   let description = [{
     Describes logical state accesses in argument order, independently of current
@@ -56,7 +56,7 @@ def StateActionOpInterface : OpInterface<"StateActionOpInterface"> {
       (ins), "", [{ return ::mlir::state_promotion::StateOverlapPolicy::Disjoint; }]>,
     InterfaceMethod<"Return an empty string if supported, otherwise a reason. No mutation.",
       "::llvm::StringRef", "getPromotionUnsupportedReason", (ins)>,
-    InterfaceMethod<[{Emit the target action without erasing the source operation.
+    InterfaceMethod<[{Emit the target operation without erasing the source operation.
       Return one successor per supplied state in the same order, or no states
       for a lifetime end. Disjoint policy supplies logical operands; Union policy
       supplies distinct partition pieces in first-encounter order. Called only

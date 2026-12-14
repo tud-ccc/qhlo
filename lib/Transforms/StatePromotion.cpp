@@ -2,9 +2,10 @@
 #include "quantum-mlir/Transforms/StatePromotion.h"
 
 #include "mlir/IR/Diagnostics.h"
+#include "quantum-mlir/Transforms/StatePartitioning.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/Support/CheckedArithmetic.h"
 
 #include <string>
 
@@ -30,222 +31,73 @@ static FailureOr<StateReference> resolveReference(Value reference)
     return failure();
 }
 
-struct RootPartition {
-    Value root;
-    SmallVector<int64_t> cuts;
-    SmallVector<int64_t> counts;
-    SmallVector<Value> pieces;
-};
-
-struct SelectedPiece {
-    unsigned root;
-    unsigned piece;
-};
-
-struct LogicalArgument {
-    Type type;
-    SmallVector<SelectedPiece> selected;
-    SmallVector<int64_t> counts;
-};
-
-/// Resolve all selections before partitioning. Every root is split once, and
-/// updated and untouched pieces reconstruct the successor roots together.
-class ActionWiring {
+/// Materialize a checked partitioning. State lookup and environment updates
+/// belong to the driver; the materializer retains only emission-local values.
+class StatePartitionMaterializer {
 public:
-    ActionWiring(
-        llvm::DenseMap<Value, RootState> &roots,
+    StatePartitionMaterializer(
+        const StatePartitioning &partitioning,
         const StatePromotionPolicy &policy)
-            : roots(roots),
+            : partitioning(partitioning),
               policy(policy)
     {}
 
-    LogicalResult prepare(
-        Operation* op,
-        ArrayRef<StateAccess> accesses,
-        StateOverlapPolicy overlapPolicy,
-        std::string &reason);
-    SmallVector<Value>
-    gather(ConversionPatternRewriter &rewriter, Location loc);
-    void scatter(
+    SmallVector<Value> gather(
         ConversionPatternRewriter &rewriter,
         Location loc,
-        ValueRange results);
+        ValueRange incoming,
+        TypeRange referenceTypes)
+    {
+        assert(incoming.size() == partitioning.roots.size());
+        for (auto [index, input] : llvm::enumerate(incoming)) {
+            rootTypes.push_back(input.getType());
+            pieces.push_back(policy.split(
+                loc,
+                input,
+                partitioning.getRootPieceExtents(index),
+                rewriter));
+        }
+        SmallVector<Value> arguments;
+        for (const auto &argument : partitioning.arguments) {
+            SmallVector<Value> selected;
+            for (auto piece : argument.pieces)
+                selected.push_back(pieces[piece.root][piece.piece]);
+            auto type = policy.getStateType(
+                referenceTypes[argument.reference],
+                argument.extent);
+            arguments.push_back(policy.merge(loc, type, selected, rewriter));
+        }
+        return arguments;
+    }
+
+    SmallVector<Value> scatter(
+        ConversionPatternRewriter &rewriter,
+        Location loc,
+        ValueRange results)
+    {
+        for (auto [index, result] : llvm::enumerate(results)) {
+            auto outputs = policy.split(
+                loc,
+                result,
+                partitioning.getArgumentPieceExtents(index),
+                rewriter);
+            for (auto [piece, output] :
+                 llvm::zip_equal(partitioning.arguments[index].pieces, outputs))
+                pieces[piece.root][piece.piece] = output;
+        }
+        SmallVector<Value> successors;
+        for (auto [type, partitionPieces] : llvm::zip_equal(rootTypes, pieces))
+            successors.push_back(
+                policy.merge(loc, type, partitionPieces, rewriter));
+        return successors;
+    }
 
 private:
-    llvm::DenseMap<Value, RootState> &roots;
+    const StatePartitioning &partitioning;
     const StatePromotionPolicy &policy;
-    SmallVector<RootPartition> partitions;
-    SmallVector<LogicalArgument> arguments;
+    SmallVector<Type> rootTypes;
+    SmallVector<SmallVector<Value>> pieces;
 };
-
-LogicalResult ActionWiring::prepare(
-    Operation* op,
-    ArrayRef<StateAccess> accesses,
-    StateOverlapPolicy overlapPolicy,
-    std::string &reason)
-{
-    auto reject = [&](StringRef message) {
-        reason = message.str();
-        return failure();
-    };
-    SmallVector<StateReference> references;
-    for (auto access : accesses) {
-        auto reference = resolveReference(access.reference);
-        if (failed(reference) || reference->hasUnknownProvenance)
-            return reject("requires known reference provenance");
-        if (!reference->hasDistinctLocations
-            && overlapPolicy == StateOverlapPolicy::Disjoint)
-            return reject("requires distinct selected locations");
-        for (auto segment : reference->segments) {
-            auto root = roots.find(segment.root);
-            if (root == roots.end() || !root->second.current
-                || segment.root.getParentBlock() != op->getBlock())
-                return reject("requires a live local allocation");
-            auto partition =
-                llvm::find_if(partitions, [&](const RootPartition &part) {
-                    return part.root == segment.root;
-                });
-            if (partition == partitions.end()) {
-                partitions.push_back({
-                    segment.root,
-                    {0, root->second.extent},
-                    {},
-                    {}
-                });
-                partition = std::prev(partitions.end());
-            }
-            if (segment.stride == 1) {
-                auto end =
-                    llvm::checkedAdd(segment.start, int64_t(segment.count));
-                if (!end) return reject("selection extent overflows");
-                partition->cuts.append({segment.start, *end});
-            } else {
-                // Strided and reversed selections need individually ordered
-                // wires.
-                for (uint64_t i = 0; i < segment.count; ++i) {
-                    auto position = llvm::checkedMulAdd(
-                        int64_t(i),
-                        segment.stride,
-                        segment.start);
-                    auto end = position
-                                   ? llvm::checkedAdd(*position, int64_t(1))
-                                   : std::nullopt;
-                    if (!end) return reject("selection index overflows");
-                    partition->cuts.append({*position, *end});
-                }
-            }
-        }
-        references.push_back(std::move(*reference));
-    }
-    SmallVector<SmallVector<bool>> selectedPieces;
-    for (auto &partition : partitions) {
-        llvm::sort(partition.cuts);
-        partition.cuts.erase(
-            llvm::unique(partition.cuts),
-            partition.cuts.end());
-        for (auto [start, end] : llvm::zip(
-                 llvm::drop_end(partition.cuts),
-                 llvm::drop_begin(partition.cuts)))
-            partition.counts.push_back(end - start);
-        selectedPieces.emplace_back(partition.counts.size(), false);
-    }
-    for (auto [access, reference] : llvm::zip_equal(accesses, references)) {
-        LogicalArgument argument{
-            policy.getStateType(access.reference.getType(), reference.count),
-            {},
-            {}};
-        int64_t total = 0;
-        for (const auto &segment : reference.segments) {
-            unsigned rootIndex = llvm::find_if(
-                                     partitions,
-                                     [&](const RootPartition &part) {
-                                         return part.root == segment.root;
-                                     })
-                                 - partitions.begin();
-            const auto &partition = partitions[rootIndex];
-            uint64_t position = 0;
-            while (position < segment.count) {
-                auto index = llvm::checkedMulAdd(
-                    int64_t(position),
-                    segment.stride,
-                    segment.start);
-                if (!index) return reject("selection index overflows");
-                auto cut = llvm::lower_bound(partition.cuts, *index);
-                assert(cut != partition.cuts.end() && *cut == *index);
-                unsigned pieceIndex = cut - partition.cuts.begin();
-                int64_t count = partition.counts[pieceIndex];
-                auto nextTotal = llvm::checkedAdd(total, count);
-                if (!nextTotal) return reject("argument extent overflows");
-                total = *nextTotal;
-                position += segment.stride == 1 ? count : 1;
-                bool &selected = selectedPieces[rootIndex][pieceIndex];
-                if (selected) {
-                    if (overlapPolicy == StateOverlapPolicy::Disjoint)
-                        return reject(
-                            "requires disjoint simultaneous state operands");
-                    continue;
-                }
-                selected = true;
-                SelectedPiece piece{rootIndex, pieceIndex};
-                if (overlapPolicy == StateOverlapPolicy::Union) {
-                    arguments.push_back(
-                        {policy.getStateType(segment.root.getType(), count),
-                         {piece},
-                         {count}});
-                } else {
-                    argument.selected.push_back(piece);
-                    argument.counts.push_back(count);
-                }
-            }
-        }
-        assert(total == static_cast<int64_t>(reference.count));
-        if (overlapPolicy == StateOverlapPolicy::Disjoint)
-            arguments.push_back(std::move(argument));
-    }
-    return success();
-}
-
-SmallVector<Value>
-ActionWiring::gather(ConversionPatternRewriter &rewriter, Location loc)
-{
-    for (auto &partition : partitions)
-        partition.pieces = policy.split(
-            loc,
-            roots.at(partition.root).current,
-            partition.counts,
-            rewriter);
-    SmallVector<Value> states;
-    for (const auto &argument : arguments) {
-        SmallVector<Value> inputs;
-        for (auto piece : argument.selected)
-            inputs.push_back(partitions[piece.root].pieces[piece.piece]);
-        states.push_back(policy.merge(loc, argument.type, inputs, rewriter));
-    }
-    return states;
-}
-
-void ActionWiring::scatter(
-    ConversionPatternRewriter &rewriter,
-    Location loc,
-    ValueRange results)
-{
-    for (auto [argument, result] : llvm::zip_equal(arguments, results)) {
-        auto outputs = policy.split(loc, result, argument.counts, rewriter);
-        for (auto [piece, output] : llvm::zip_equal(argument.selected, outputs))
-            partitions[piece.root].pieces[piece.piece] = output;
-    }
-    SmallVector<Value> successors;
-    for (const auto &partition : partitions) {
-        auto &root = roots.at(partition.root);
-        successors.push_back(policy.merge(
-            loc,
-            policy.getStateType(partition.root.getType(), root.extent),
-            partition.pieces,
-            rewriter));
-    }
-    for (auto [partition, successor] : llvm::zip_equal(partitions, successors))
-        roots.at(partition.root).current = successor;
-}
 
 struct RootPromotion : ConversionPattern {
     RootPromotion(MLIRContext* context, StatePromotionDriver &driver)
@@ -264,8 +116,8 @@ struct RootPromotion : ConversionPattern {
     StatePromotionDriver &driver;
 };
 
-struct ActionPromotion : ConversionPattern {
-    ActionPromotion(MLIRContext* context, StatePromotionDriver &driver)
+struct StateAccessPromotion : ConversionPattern {
+    StateAccessPromotion(MLIRContext* context, StatePromotionDriver &driver)
             : ConversionPattern(MatchAnyOpTypeTag(), 1, context),
               driver(driver)
     {}
@@ -274,40 +126,57 @@ struct ActionPromotion : ConversionPattern {
         ArrayRef<Value> operands,
         ConversionPatternRewriter &rewriter) const override
     {
-        auto model = dyn_cast<StateActionOpInterface>(op);
+        auto model = dyn_cast<StateAccessOpInterface>(op);
         if (!model) return failure();
-        return driver.promoteAction(model, operands, rewriter);
+        return driver.promoteStateAccess(model, operands, rewriter);
     }
     StatePromotionDriver &driver;
 };
 
-static LogicalResult checkAction(
-    StateActionOpInterface action,
-    llvm::DenseMap<Value, RootState> &roots,
-    ActionWiring &wiring,
+static FailureOr<StatePartitioning> checkStateAccess(
+    StateAccessOpInterface stateOp,
+    const llvm::DenseMap<Value, RootState> &roots,
     std::string &reason)
 {
-    auto accesses = action.getStateAccesses();
-    if (accesses.empty() || action->getNumResults() != 0) {
-        reason = "requires state operands and no ordinary results";
+    auto reject = [&](StringRef message) -> FailureOr<StatePartitioning> {
+        reason = message.str();
         return failure();
-    }
+    };
+    auto accesses = stateOp.getStateAccesses();
+    if (accesses.empty() || stateOp->getNumResults() != 0)
+        return reject("requires state operands and no ordinary results");
     if (llvm::any_of(accesses, [](StateAccess access) {
             return access.kind == StateAccessKind::LifetimeEnd;
         })) {
-        if (accesses.size() != 1) {
-            reason = "requires a single whole-root lifetime end";
-            return failure();
-        }
+        if (accesses.size() != 1)
+            return reject("requires a single whole-root lifetime end");
         auto root = roots.find(accesses.front().reference);
-        if (root == roots.end() || !root->second.current) {
-            reason = "requires a live whole owned allocation";
-            return failure();
-        }
-        return success();
+        if (root == roots.end() || !root->second.current)
+            return reject("requires a live whole owned allocation");
+        return StatePartitioning{};
     }
-    return wiring
-        .prepare(action, accesses, action.getStateOverlapPolicy(), reason);
+    SmallVector<StateReference> references;
+    SmallVector<StateRoot> rootExtents;
+    llvm::SmallDenseSet<Value, 8> seen;
+    for (auto access : accesses) {
+        auto reference = resolveReference(access.reference);
+        if (failed(reference) || reference->hasUnknownProvenance)
+            return reject("requires known reference provenance");
+        for (auto segment : reference->segments) {
+            auto root = roots.find(segment.root);
+            if (root == roots.end() || !root->second.current
+                || segment.root.getParentBlock() != stateOp->getBlock())
+                return reject("requires a live local allocation");
+            if (seen.insert(segment.root).second)
+                rootExtents.push_back({segment.root, root->second.extent});
+        }
+        references.push_back(std::move(*reference));
+    }
+    return computeStatePartitioning(
+        rootExtents,
+        references,
+        stateOp.getStateOverlapPolicy(),
+        reason);
 }
 } // namespace
 
@@ -329,16 +198,15 @@ LogicalResult StatePromotionDriver::analyze(Operation* scope) const
             }
         } else if (auto reference = dyn_cast<StateReferenceOpInterface>(op)) {
             unsupported = reference.getPromotionUnsupportedReason();
-        } else if (auto action = dyn_cast<StateActionOpInterface>(op)) {
-            unsupported = action.getPromotionUnsupportedReason();
+        } else if (auto stateOp = dyn_cast<StateAccessOpInterface>(op)) {
+            unsupported = stateOp.getPromotionUnsupportedReason();
             if (unsupported.empty()) {
-                ActionWiring wiring(liveRoots, policy);
                 std::string reason;
-                if (failed(checkAction(action, liveRoots, wiring, reason))) {
+                if (failed(checkStateAccess(stateOp, liveRoots, reason))) {
                     op->emitError(reason);
                     return WalkResult::interrupt();
                 }
-                auto access = action.getStateAccesses().front();
+                auto access = stateOp.getStateAccesses().front();
                 if (access.kind == StateAccessKind::LifetimeEnd)
                     liveRoots.at(access.reference).current = {};
             }
@@ -355,12 +223,13 @@ LogicalResult StatePromotionDriver::checkOrder(
     ConversionPatternRewriter &rewriter)
 {
     // Track a cursor per block. Scanning disjoint intervals avoids quadratic
-    // rescans as target operations accumulate before source actions.
+    // rescans as target operations accumulate before source state-access
+    // operations.
     auto [entry, inserted] =
         nextOperations.try_emplace(op->getBlock(), nullptr);
     if (inserted) {
         for (Operation &candidate : *op->getBlock()) {
-            if (isa<StateRootOpInterface, StateActionOpInterface>(candidate)) {
+            if (isa<StateRootOpInterface, StateAccessOpInterface>(candidate)) {
                 entry->second = &candidate;
                 break;
             }
@@ -376,7 +245,7 @@ LogicalResult StatePromotionDriver::checkOrder(
 void StatePromotionDriver::finishOperation(Operation* op)
 {
     Operation* next = op->getNextNode();
-    while (next && !isa<StateRootOpInterface, StateActionOpInterface>(next))
+    while (next && !isa<StateRootOpInterface, StateAccessOpInterface>(next))
         next = next->getNextNode();
     nextOperations[op->getBlock()] = next;
 }
@@ -402,18 +271,17 @@ LogicalResult StatePromotionDriver::promoteRoot(
     return success();
 }
 
-LogicalResult StatePromotionDriver::promoteAction(
-    StateActionOpInterface op,
+LogicalResult StatePromotionDriver::promoteStateAccess(
+    StateAccessOpInterface op,
     ValueRange remappedOperands,
     ConversionPatternRewriter &rewriter)
 {
     if (auto reason = op.getPromotionUnsupportedReason(); !reason.empty())
         return rewriter.notifyMatchFailure(op, reason);
     if (failed(checkOrder(op, rewriter))) return failure();
-    ActionWiring wiring(roots, policy);
     std::string reason;
-    if (failed(checkAction(op, roots, wiring, reason)))
-        return rewriter.notifyMatchFailure(op, reason);
+    auto partitioning = checkStateAccess(op, roots, reason);
+    if (failed(partitioning)) return rewriter.notifyMatchFailure(op, reason);
     auto access = op.getStateAccesses().front();
     if (access.kind == StateAccessKind::LifetimeEnd) {
         auto &root = roots.at(access.reference);
@@ -424,12 +292,26 @@ LogicalResult StatePromotionDriver::promoteAction(
         assert(results.empty() && "lifetime end must not return state");
         root.current = {};
     } else {
-        auto inputs = wiring.gather(rewriter, op.getLoc());
+        SmallVector<Value> incoming;
+        for (const auto &partition : partitioning->roots)
+            incoming.push_back(roots.at(partition.root).current);
+        auto referenceTypes = llvm::map_to_vector(
+            op.getStateAccesses(),
+            [](StateAccess access) { return access.reference.getType(); });
+        StatePartitionMaterializer materializer(*partitioning, policy);
+        auto inputs = materializer.gather(
+            rewriter,
+            op.getLoc(),
+            incoming,
+            referenceTypes);
         auto results = op.rewriteWithStates(inputs, remappedOperands, rewriter);
         assert(
             results.size() == inputs.size()
             && "transition must return one successor per supplied state");
-        wiring.scatter(rewriter, op.getLoc(), results);
+        auto successors = materializer.scatter(rewriter, op.getLoc(), results);
+        for (auto [partition, successor] :
+             llvm::zip_equal(partitioning->roots, successors))
+            roots.at(partition.root).current = successor;
     }
     finishOperation(op);
     rewriter.eraseOp(op);
@@ -437,6 +319,10 @@ LogicalResult StatePromotionDriver::promoteAction(
 }
 
 void StatePromotionDriver::populatePatterns(RewritePatternSet &patterns)
-{ patterns.add<RootPromotion, ActionPromotion>(patterns.getContext(), *this); }
+{
+    patterns.add<RootPromotion, StateAccessPromotion>(
+        patterns.getContext(),
+        *this);
+}
 } // namespace state_promotion
 } // namespace mlir

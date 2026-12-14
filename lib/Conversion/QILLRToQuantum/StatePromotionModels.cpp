@@ -95,7 +95,7 @@ getQuantumAccesses(Operation* op)
 
 template<typename SourceOp, typename TargetOp>
 struct PrimitiveModel
-        : state_promotion::StateActionOpInterface::
+        : state_promotion::StateAccessOpInterface::
               ExternalModel<PrimitiveModel<SourceOp, TargetOp>, SourceOp> {
     SmallVector<state_promotion::StateAccess>
     getStateAccesses(Operation* op) const
@@ -124,17 +124,17 @@ struct PrimitiveModel
         llvm::append_range(
             operands,
             remappedOperands.drop_front(states.size()));
-        auto action = TargetOp::create(
+        auto convertedOp = TargetOp::create(
             rewriter,
             op->getLoc(),
             states.getTypes(),
             operands,
             op->getAttrs());
-        return SmallVector<Value>(action->getResults());
+        return SmallVector<Value>(convertedOp->getResults());
     }
 };
 
-struct BarrierModel : state_promotion::StateActionOpInterface::
+struct BarrierModel : state_promotion::StateAccessOpInterface::
                           ExternalModel<BarrierModel, BarrierOp> {
     SmallVector<state_promotion::StateAccess>
     getStateAccesses(Operation* op) const
@@ -149,17 +149,17 @@ struct BarrierModel : state_promotion::StateActionOpInterface::
         ValueRange,
         ConversionPatternRewriter &rewriter) const
     {
-        auto action = quantum::BarrierOp::create(
+        auto convertedOp = quantum::BarrierOp::create(
             rewriter,
             op->getLoc(),
             states.getTypes(),
             states,
             op->getAttrs());
-        return SmallVector<Value>(action.getResults());
+        return SmallVector<Value>(convertedOp.getResults());
     }
 };
 
-struct DeallocModel : state_promotion::StateActionOpInterface::
+struct DeallocModel : state_promotion::StateAccessOpInterface::
                           ExternalModel<DeallocModel, DeallocOp> {
     SmallVector<state_promotion::StateAccess>
     getStateAccesses(Operation* op) const

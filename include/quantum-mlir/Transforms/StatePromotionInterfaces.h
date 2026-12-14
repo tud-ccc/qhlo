@@ -34,7 +34,7 @@ struct StateReference {
     bool hasDistinctLocations = false;
 };
 
-/// Disjoint actions preserve logical operands. Union actions receive each
+/// Disjoint accesses preserve logical operands. Union accesses receive each
 /// selected partition piece once, in first-encounter order, without retaining
 /// duplicate logical operand groupings.
 enum class StateOverlapPolicy { Disjoint, Union };

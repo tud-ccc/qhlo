@@ -10,10 +10,10 @@
 namespace mlir {
 namespace state_promotion {
 
-/// Target construction only. Selection and reconstruction coordination belong
-/// to the driver. For consuming state, policies must preserve partition
-/// ownership without copying root state; classical policies may materialize
-/// snapshots.
+/// Target construction only. StatePartitioning supplies access geometry;
+/// the driver and materializer coordinate state lookup and reconstruction. For
+/// consuming state, policies must preserve partition ownership without copying
+/// root state; classical policies may materialize snapshots.
 class StatePromotionPolicy {
 public:
     virtual ~StatePromotionPolicy() = default;
@@ -38,7 +38,9 @@ struct RootState {
     int64_t extent;
 };
 
-/// Owns current states and action wiring for one conversion invocation. The
+/// Owns current states and ordered promotion for one conversion invocation.
+/// Access partitioning is pure; materialization returns successor states for
+/// this driver to record. The
 /// protocol jointly constructs disjoint logical operands or a union of selected
 /// pieces, possibly spanning several roots, and handles whole-root lifetime
 /// ends. Source references remain alive until strict cleanup.
@@ -60,8 +62,8 @@ public:
 
     LogicalResult
     promoteRoot(StateRootOpInterface op, ConversionPatternRewriter &rewriter);
-    LogicalResult promoteAction(
-        StateActionOpInterface op,
+    LogicalResult promoteStateAccess(
+        StateAccessOpInterface op,
         ValueRange remappedOperands,
         ConversionPatternRewriter &rewriter);
 
