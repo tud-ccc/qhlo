@@ -46,9 +46,8 @@ module {
     // --- Verification ---
     // Measure Bob's qubit.
     %mC, %qC_meas = "quantum.measure_single"(%qC_corrected) : (!quantum.qubit<1>) -> (i1, !quantum.qubit<1>)
-    "quantum.deallocate"(%qA_meas) : (!quantum.qubit<1>) -> ()
-    "quantum.deallocate"(%qB_meas) : (!quantum.qubit<1>) -> ()
-    "quantum.deallocate"(%qC_meas) : (!quantum.qubit<1>) -> ()
+    %whole = quantum.merge %qA_meas, %qB_meas, %qC_meas : (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<3>
+    quantum.dealloc %whole : !quantum.qubit<3>
 
     // Print the measurement of Bob's qubit.
     vector.print %mC : i1

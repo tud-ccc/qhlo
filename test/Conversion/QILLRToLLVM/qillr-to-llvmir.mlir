@@ -62,7 +62,10 @@ func.func @main() -> (i1) {
   // CHECK-DAG: %[[C1:.+]] = llvm.mlir.constant(1 : i64) : i64
   // CHECK-DAG: %[[Q1PTR:.+]] = llvm.inttoptr %[[C1]] : i64 to !llvm.ptr
 
-  %r0 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
+  %q2 = "qillr.alloc"() : () -> (!qillr.qreg<1>)
+  // CHECK-DAG: %[[Q2ID:.+]] = llvm.mlir.constant(2 : i64) : i64
+  // CHECK-DAG: %[[Q2PTR:.+]] = llvm.inttoptr %[[Q2ID]] : i64 to !llvm.ptr
+
   // CHECK-DAG: %[[C2:.+]] = llvm.mlir.constant(0 : i64) : i64
   // CHECK-DAG: %[[RPTR:.+]] = llvm.inttoptr %[[C2]] : i64 to !llvm.ptr
 
@@ -133,8 +136,8 @@ func.func @main() -> (i1) {
   "qillr.CRy"(%q1, %q0, %c2) <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
   // CHECK: llvm.call @__quantum__qis__cry__body(%[[F2]], %[[Q1PTR]], %[[Q0PTR]]) : (f64, !llvm.ptr, !llvm.ptr) -> ()
 
-  "qillr.CCX"(%q0, %q1, %q0) <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<1>) -> ()
-  // CHECK: llvm.call @__quantum__qis__ccx__body(%[[Q0PTR]], %[[Q1PTR]], %[[Q0PTR]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
+  "qillr.CCX"(%q0, %q1, %q2) <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  // CHECK: llvm.call @__quantum__qis__ccx__body(%[[Q0PTR]], %[[Q1PTR]], %[[Q2PTR]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
 
   "qillr.S"(%q1) : (!qillr.qreg<1>) -> ()
   // CHECK: llvm.call @__quantum__qis__s__body(%[[Q1PTR]]) : (!llvm.ptr) -> ()
@@ -149,15 +152,15 @@ func.func @main() -> (i1) {
   "qillr.swap"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
   // CHECK: llvm.call @__quantum__qis__swap__body(%[[Q0PTR]], %[[Q1PTR]]) : (!llvm.ptr, !llvm.ptr) -> ()
 
-  "qillr.measure"(%q0, %r0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+  %r0 = qillr.measure %q0 : (!qillr.qreg<1>) -> !qpu.measurement<1>
   // CHECK: llvm.call @__quantum__qis__mz__body(%[[Q0PTR]], %[[RPTR]]) : (!llvm.ptr, !llvm.ptr) -> ()
-  %mt = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>
+  %mt = "qpu.to_bits"(%r0) : (!qpu.measurement<1>) -> tensor<1xi1>
   // CHECK: %[[BIT:.+]] = llvm.call @__quantum__qis__read_result__body(%[[RPTR]]) : (!llvm.ptr) -> i1
 
   "qillr.reset"(%q0) : (!qillr.qreg<1>) -> ()
   // CHECK: llvm.call @__quantum__qis__reset__body(%[[Q0PTR]]) : (!llvm.ptr) -> ()
 
-  "qillr.deallocate"(%q0) : (!qillr.qreg<1>) -> ()
+  "qillr.dealloc"(%q0) : (!qillr.qreg<1>) -> ()
   // CHECK: llvm.call @__quantum__rt__qubit_release(%[[Q0PTR]]) : (!llvm.ptr) -> ()
 
   %idx = arith.constant 0 : index

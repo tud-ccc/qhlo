@@ -40,7 +40,7 @@ module {
       scf.if %false {
         // expected-error @+1 {{quantum primitive or effect is outside the eligible set}}
         %z = "quantum.Z"(%q) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-        "quantum.deallocate"(%z) : (!quantum.qubit<1>) -> ()
+        "quantum.dealloc"(%z) : (!quantum.qubit<1>) -> ()
       }
       "qpu.return"(%q) : (!quantum.qubit<1>) -> ()
     }) : () -> ()
@@ -55,7 +55,7 @@ module {
     "qpu.circuit"() <{sym_name = "duplicate_yield", function_type = (i1, !quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)}> ({
     ^bb0(%cond: i1, %a: !quantum.qubit<1>, %b: !quantum.qubit<1>):
       %r:2 = scf.if %cond -> (!quantum.qubit<1>, !quantum.qubit<1>) {
-        "quantum.deallocate"(%b) : (!quantum.qubit<1>) -> ()
+        "quantum.dealloc"(%b) : (!quantum.qubit<1>) -> ()
         // expected-error @+1 {{quantum operands must be uniquely consumed on each executable path}}
         scf.yield %a, %a : !quantum.qubit<1>, !quantum.qubit<1>
       } else {
@@ -80,7 +80,7 @@ module {
             "qpu.circuit"() <{sym_name = "nested", function_type = () -> ()}> ({
               %q = "quantum.alloc"() : () -> !quantum.qubit<1>
               %z = "quantum.Z"(%q) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-              "quantum.deallocate"(%z) : (!quantum.qubit<1>) -> ()
+              "quantum.dealloc"(%z) : (!quantum.qubit<1>) -> ()
               "qpu.return"() : () -> ()
             }) : () -> ()
           }

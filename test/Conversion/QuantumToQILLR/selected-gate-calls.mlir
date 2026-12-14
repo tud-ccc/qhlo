@@ -2,25 +2,60 @@
 // RUN: quantum-opt %s --convert-quantum-to-qillr --canonicalize | FileCheck %s
 // RUN: quantum-opt %s --convert-quantum-to-qillr | quantum-opt | FileCheck %s
 
-// One shared definition accepts selected qubits from different backing extents.
 // CHECK-LABEL: qillr.gate @foo(
-// CHECK-SAME: %[[ANGLE:.*]]: f64, %[[FORMAL:.*]]: !qillr.qreg<1>) {
-// CHECK-NEXT: qillr.Rz(%[[ANGLE]]) %[[FORMAL]][0] : !qillr.qreg<1>
-// CHECK-NEXT: qillr.return
+// CHECK-SAME: %[[ANGLE:[^:]+]]: f64, %[[FORMAL:[^:]+]]: !qillr.qreg<1>)
+// CHECK-NEXT: qillr.Rz(%[[ANGLE]]) %[[FORMAL]] : !qillr.qreg<1>
+// CHECK-LABEL: func.func @selected_calls(
+// CHECK-SAME: %[[ANGLE:[^:]+]]: f64)
+// CHECK: %[[A:.*]] = qillr.alloc : !qillr.qreg<5>
+// CHECK: %[[B:.*]] = qillr.alloc : !qillr.qreg<10>
+// CHECK: %[[A1:.*]] = qillr.subview %[[A]][1] : !qillr.qreg<5> -> !qillr.qreg<1>
+// CHECK: qillr.call @foo(%[[ANGLE]], %[[A1]]) : (f64, !qillr.qreg<1>) -> ()
+// CHECK: %[[A1NEXT:.*]] = qillr.subview %[[A]][1] : !qillr.qreg<5> -> !qillr.qreg<1>
+// CHECK: qillr.H %[[A1NEXT]] : !qillr.qreg<1>
+// CHECK: %[[B5:.*]] = qillr.subview %[[B]][5] : !qillr.qreg<10> -> !qillr.qreg<1>
+// CHECK: qillr.call @foo(%[[ANGLE]], %[[B5]]) : (f64, !qillr.qreg<1>) -> ()
+// CHECK: %[[B5NEXT:.*]] = qillr.subview %[[B]][5] : !qillr.qreg<10> -> !qillr.qreg<1>
+// CHECK: qillr.X %[[B5NEXT]] : !qillr.qreg<1>
+// CHECK-LABEL: qillr.gate @outer_selected(
+// CHECK-SAME: %[[ANGLE:[^:]+]]: f64, %[[FORMAL:[^:]+]]: !qillr.qreg<2>)
+// CHECK: %[[HI:.*]] = qillr.subview %[[FORMAL]][1] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK: qillr.call @foo(%[[ANGLE]], %[[HI]]) : (f64, !qillr.qreg<1>) -> ()
+// CHECK-LABEL: func.func @nested_selection(
+// CHECK-SAME: %[[ANGLE:[^:]+]]: f64)
+// CHECK: %[[Q:.*]] = qillr.alloc : !qillr.qreg<8>
+// CHECK: %[[MIDDLE:.*]] = qillr.subview %[[Q]][3] [4] : !qillr.qreg<8> -> !qillr.qreg<2>
+// CHECK: qillr.call @outer_selected(%[[ANGLE]], %[[MIDDLE]]) : (f64, !qillr.qreg<2>) -> ()
+// CHECK: %[[REVERSED:.*]] = qillr.subview %[[Q]][4] [3] [-1] : !qillr.qreg<8> -> !qillr.qreg<2>
+// CHECK: qillr.H %[[REVERSED]] : !qillr.qreg<2>
+// CHECK-LABEL: qillr.gate @two(
+// CHECK-SAME: %[[A:[^:]+]]: !qillr.qreg<1>, %[[B:[^:]+]]: !qillr.qreg<1>)
+// CHECK-NEXT: qillr.CNOT %[[A]], %[[B]] : !qillr.qreg<1>, !qillr.qreg<1>
+// CHECK-LABEL: func.func @shared_backing()
+// CHECK: %[[Q:.*]] = qillr.alloc : !qillr.qreg<4>
+// CHECK: %[[LO:.*]] = qillr.subview %[[Q]][0] : !qillr.qreg<4> -> !qillr.qreg<1>
+// CHECK: %[[HI:.*]] = qillr.subview %[[Q]][3] : !qillr.qreg<4> -> !qillr.qreg<1>
+// CHECK: qillr.call @two(%[[LO]], %[[HI]]) : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+// CHECK: %[[HIRETURN:.*]] = qillr.subview %[[Q]][3] : !qillr.qreg<4> -> !qillr.qreg<1>
+// CHECK: qillr.H %[[HIRETURN]] : !qillr.qreg<1>
+// CHECK: %[[LORETURN:.*]] = qillr.subview %[[Q]][0] : !qillr.qreg<4> -> !qillr.qreg<1>
+// CHECK: qillr.X %[[LORETURN]] : !qillr.qreg<1>
+// CHECK-LABEL: func.func @strided_selection(
+// CHECK-SAME: %[[ANGLE:[^:]+]]: f64)
+// CHECK: %[[Q:.*]] = qillr.alloc : !qillr.qreg<8>
+// CHECK: %[[ODD:.*]] = qillr.subview %[[Q]][1] [5] [4] : !qillr.qreg<8> -> !qillr.qreg<2>
+// CHECK: qillr.call @outer_selected(%[[ANGLE]], %[[ODD]]) : (f64, !qillr.qreg<2>) -> ()
+// CHECK: %[[REVERSED:.*]] = qillr.subview %[[Q]][5] [1] [-4] : !qillr.qreg<8> -> !qillr.qreg<2>
+// CHECK: qillr.H %[[REVERSED]] : !qillr.qreg<2>
+
+
+// One shared definition accepts selected qubits from different backing extents.
 "quantum.gate"() <{sym_name = "foo", function_type = (f64, !quantum.qubit<1>) -> !quantum.qubit<1>}> ({
 ^bb0(%angle: f64, %q: !quantum.qubit<1>):
   %r = "quantum.Rz"(%q, %angle) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
   "quantum.return"(%r) : (!quantum.qubit<1>) -> ()
 }) : () -> ()
 
-// CHECK-LABEL: func.func @selected_calls(
-// CHECK-SAME: %[[ANGLE:.*]]: f64) {
-// CHECK-NEXT: %[[A:.*]] = qillr.alloc : !qillr.qreg<5>
-// CHECK-NEXT: %[[B:.*]] = qillr.alloc : !qillr.qreg<10>
-// CHECK-NEXT: qillr.call @foo(%[[ANGLE]], %[[A]][1]) : (f64, !qillr.qreg<5>) -> ()
-// CHECK-NEXT: qillr.H %[[A]][1] : !qillr.qreg<5>
-// CHECK-NEXT: qillr.call @foo(%[[ANGLE]], %[[B]][5]) : (f64, !qillr.qreg<10>) -> ()
-// CHECK-NEXT: qillr.X %[[B]][5] : !qillr.qreg<10>
 func.func @selected_calls(%angle: f64) {
   %a = "quantum.alloc"() : () -> !quantum.qubit<5>
   %b = "quantum.alloc"() : () -> !quantum.qubit<10>
@@ -34,10 +69,6 @@ func.func @selected_calls(%angle: f64) {
 }
 
 // Formal accesses stay relative to the selected argument at nested calls.
-// CHECK-LABEL: qillr.gate @outer_selected(
-// CHECK-SAME: %[[ANGLE:.*]]: f64, %[[FORMAL:.*]]: !qillr.qreg<2>) {
-// CHECK-NEXT: qillr.call @foo(%[[ANGLE]], %[[FORMAL]][1]) : (f64, !qillr.qreg<2>) -> ()
-// CHECK-NEXT: qillr.return
 "quantum.gate"() <{sym_name = "outer_selected", function_type = (f64, !quantum.qubit<2>) -> !quantum.qubit<2>}> ({
 ^bb0(%angle: f64, %q: !quantum.qubit<2>):
   %lo, %hi = "quantum.split"(%q) : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
@@ -46,11 +77,6 @@ func.func @selected_calls(%angle: f64) {
   "quantum.return"(%joined) : (!quantum.qubit<2>) -> ()
 }) : () -> ()
 
-// CHECK-LABEL: func.func @nested_selection(
-// CHECK-SAME: %[[ANGLE:.*]]: f64) {
-// CHECK-NEXT: %[[Q:.*]] = qillr.alloc : !qillr.qreg<8>
-// CHECK-NEXT: qillr.call @outer_selected(%[[ANGLE]], %[[Q]][3:1:4]) : (f64, !qillr.qreg<8>) -> ()
-// CHECK-NEXT: qillr.H %[[Q]][4:-1:3] : !qillr.qreg<8>
 func.func @nested_selection(%angle: f64) {
   %q = "quantum.alloc"() : () -> !quantum.qubit<8>
   %head, %middle, %tail = "quantum.split"(%q) : (!quantum.qubit<8>) -> (!quantum.qubit<3>, !quantum.qubit<2>, !quantum.qubit<3>)
@@ -60,21 +86,12 @@ func.func @nested_selection(%angle: f64) {
 }
 
 // Two logical arguments can select distinct qubits from the same backing register.
-// CHECK-LABEL: qillr.gate @two(
-// CHECK-SAME: %[[A:.*]]: !qillr.qreg<1>, %[[B:.*]]: !qillr.qreg<1>) {
-// CHECK-NEXT: qillr.CNOT %[[A]][0], %[[B]][0] : !qillr.qreg<1>, !qillr.qreg<1>
-// CHECK-NEXT: qillr.return
 "quantum.gate"() <{sym_name = "two", function_type = (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)}> ({
 ^bb0(%a: !quantum.qubit<1>, %b: !quantum.qubit<1>):
   %ar, %br = "quantum.CNOT"(%a, %b) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
   "quantum.return"(%br, %ar) : (!quantum.qubit<1>, !quantum.qubit<1>) -> ()
 }) : () -> ()
 
-// CHECK-LABEL: func.func @shared_backing() {
-// CHECK-NEXT: %[[Q:.*]] = qillr.alloc : !qillr.qreg<4>
-// CHECK-NEXT: qillr.call @two(%[[Q]][0], %[[Q]][3]) : (!qillr.qreg<4>, !qillr.qreg<4>) -> ()
-// CHECK-NEXT: qillr.H %[[Q]][3] : !qillr.qreg<4>
-// CHECK-NEXT: qillr.X %[[Q]][0] : !qillr.qreg<4>
 func.func @shared_backing() {
   %q = "quantum.alloc"() : () -> !quantum.qubit<4>
   %lo, %middle, %hi = "quantum.split"(%q) : (!quantum.qubit<4>) -> (!quantum.qubit<1>, !quantum.qubit<2>, !quantum.qubit<1>)
@@ -85,11 +102,6 @@ func.func @shared_backing() {
 }
 
 // A regular strided mapping remains compact at the call boundary.
-// CHECK-LABEL: func.func @strided_selection(
-// CHECK-SAME: %[[ANGLE:.*]]: f64) {
-// CHECK-NEXT: %[[Q:.*]] = qillr.alloc : !qillr.qreg<8>
-// CHECK-NEXT: qillr.call @outer_selected(%[[ANGLE]], %[[Q]][1:4:5]) : (f64, !qillr.qreg<8>) -> ()
-// CHECK-NEXT: qillr.H %[[Q]][5:-4:1] : !qillr.qreg<8>
 func.func @strided_selection(%angle: f64) {
   %q = "quantum.alloc"() : () -> !quantum.qubit<8>
   %head, %q1, %middle, %q5, %tail = "quantum.split"(%q) : (!quantum.qubit<8>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<3>, !quantum.qubit<1>, !quantum.qubit<2>)

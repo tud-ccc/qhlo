@@ -37,10 +37,10 @@ U(0, 0, 0) s;
 // CHECK-NEXT:             %[[CONSTANT_7:.*]] = arith.constant 0.000000e+00 : f64
 // CHECK-NEXT:             %[[CONSTANT_8:.*]] = arith.constant 0.000000e+00 : f64
 // CHECK-NEXT:             %[[VAL_9:.*]] = quantum.U3(%[[CONSTANT_6]], %[[CONSTANT_7]], %[[CONSTANT_8]]) %[[VAL_8]] : !quantum.qubit<2>
-// CHECK-DAG:             quantum.deallocate %[[VAL_9]] : !quantum.qubit<2>
-// CHECK-DAG:             quantum.deallocate %[[VAL_5]]#1 : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_6]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_5]]#0 : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_9]] : !quantum.qubit<2>
+// CHECK-DAG:             quantum.dealloc %[[VAL_5]]#1 : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_6]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_5]]#0 : !quantum.qubit<1>
 // CHECK-NEXT:             qpu.return
 // CHECK-NEXT:           }
 // CHECK-NEXT:         }

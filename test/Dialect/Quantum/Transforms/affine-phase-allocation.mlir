@@ -26,12 +26,12 @@ module {
       // CHECK-NEXT: %[[RZ2:.*]] = quantum.Rz(%[[SUM2]]) %[[C]]
       %c1 = "quantum.Rz"(%c, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       %c2 = "quantum.Rz"(%c1, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-      // CHECK-NEXT: quantum.deallocate %[[RZ0]]
-      "quantum.deallocate"(%a2) : (!quantum.qubit<1>) -> ()
-      // CHECK-NEXT: quantum.deallocate %[[RZ1]]
-      "quantum.deallocate"(%b2) : (!quantum.qubit<1>) -> ()
-      // CHECK-NEXT: quantum.deallocate %[[RZ2]]
-      "quantum.deallocate"(%c2) : (!quantum.qubit<1>) -> ()
+      // CHECK-NEXT: quantum.dealloc %[[RZ0]]
+      "quantum.dealloc"(%a2) : (!quantum.qubit<1>) -> ()
+      // CHECK-NEXT: quantum.dealloc %[[RZ1]]
+      "quantum.dealloc"(%b2) : (!quantum.qubit<1>) -> ()
+      // CHECK-NEXT: quantum.dealloc %[[RZ2]]
+      "quantum.dealloc"(%c2) : (!quantum.qubit<1>) -> ()
       // CHECK-NEXT: qpu.return
       "qpu.return"() : () -> ()
     }) : () -> ()
@@ -58,12 +58,12 @@ module {
       // CHECK-NEXT: %[[RZ2:.*]] = quantum.Rz(%[[SUM2]]) %[[C]]
       %c1 = "quantum.Rz"(%c, %alpha) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       %c2 = "quantum.Rz"(%c1, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-      // CHECK-NEXT: quantum.deallocate %[[RZ0]]
-      "quantum.deallocate"(%a2) : (!quantum.qubit<1>) -> ()
-      // CHECK-NEXT: quantum.deallocate %[[RZ1]]
-      "quantum.deallocate"(%b2) : (!quantum.qubit<1>) -> ()
-      // CHECK-NEXT: quantum.deallocate %[[RZ2]]
-      "quantum.deallocate"(%c2) : (!quantum.qubit<1>) -> ()
+      // CHECK-NEXT: quantum.dealloc %[[RZ0]]
+      "quantum.dealloc"(%a2) : (!quantum.qubit<1>) -> ()
+      // CHECK-NEXT: quantum.dealloc %[[RZ1]]
+      "quantum.dealloc"(%b2) : (!quantum.qubit<1>) -> ()
+      // CHECK-NEXT: quantum.dealloc %[[RZ2]]
+      "quantum.dealloc"(%c2) : (!quantum.qubit<1>) -> ()
       // CHECK-NEXT: qpu.return
       "qpu.return"() : () -> ()
     }) : () -> ()

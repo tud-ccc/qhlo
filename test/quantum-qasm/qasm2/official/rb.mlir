@@ -21,14 +21,14 @@
 // CHECK-NEXT:             %[[VAL_13:.*]] = quantum.H %[[VAL_12]] : !quantum.qubit<1>
 // CHECK-NEXT:             %[[VAL_14:.*]]:2 = quantum.barrier (%[[VAL_13]], %[[VAL_10]]#1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
 // CHECK-NEXT:             %[[CONSTANT_0:.*]] = arith.constant dense<false> : tensor<2xi1>
-// CHECK-NEXT:             %[[VAL_15:.*]], %[[VAL_16:.*]] = quantum.measure %[[VAL_14]]#0 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_17:.*]] = qpu.to_bits %[[VAL_15]] : !quantum.measurement<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_15:.*]], %[[VAL_16:.*]] = quantum.measure %[[VAL_14]]#0 : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT:             %[[VAL_17:.*]] = qpu.to_bits %[[VAL_15]] : !qpu.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_0:.*]] = tensor.insert_slice %[[VAL_17]] into %[[CONSTANT_0]][0] [1] [1] : tensor<1xi1> into tensor<2xi1>
-// CHECK-NEXT:             %[[VAL_18:.*]], %[[VAL_19:.*]] = quantum.measure %[[VAL_14]]#1 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_20:.*]] = qpu.to_bits %[[VAL_18]] : !quantum.measurement<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_18:.*]], %[[VAL_19:.*]] = quantum.measure %[[VAL_14]]#1 : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT:             %[[VAL_20:.*]] = qpu.to_bits %[[VAL_18]] : !qpu.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_1:.*]] = tensor.insert_slice %[[VAL_20]] into %[[INSERT_SLICE_0]][1] [1] [1] : tensor<1xi1> into tensor<2xi1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_16]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_19]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_16]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_19]] : !quantum.qubit<1>
 // CHECK-NEXT:             qpu.return %[[INSERT_SLICE_1]] : tensor<2xi1>
 // CHECK-NEXT:           }
 // CHECK-NEXT:         }

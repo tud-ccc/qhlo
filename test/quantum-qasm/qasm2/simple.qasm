@@ -31,8 +31,8 @@ sxdg q[0];
 // CHECK-NEXT:             %[[VAL_6:.*]] = quantum.U3(%[[DIVF_0]], %[[CONSTANT_2]], %[[CONSTANT_3]]) %[[VAL_5]]#0 : !quantum.qubit<1>
 // CHECK-NEXT:             %[[VAL_7:.*]], %[[VAL_8:.*]] = quantum.CNOT %[[VAL_6]], %[[VAL_5]]#1 : !quantum.qubit<1>
 // CHECK-NEXT:             %[[VAL_9:.*]] = quantum.call @sxdg(%[[VAL_7]]) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_9]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_8]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_9]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_8]] : !quantum.qubit<1>
 // CHECK-NEXT:             qpu.return
 // CHECK-NEXT:           }
 // CHECK-NEXT:         }

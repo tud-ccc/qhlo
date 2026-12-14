@@ -22,9 +22,9 @@
 // CHECK-NEXT: %[[H:.*]] = quantum.H %[[BARRIER1]] : !quantum.qubit<1>
 // CHECK-NEXT: %[[BARRIER2:.*]] = quantum.barrier (%[[H]]) : (!quantum.qubit<1>) -> !quantum.qubit<1>
 // CHECK-NEXT: %[[POST:.*]] = quantum.call @post(%[[BARRIER2]]) : (!quantum.qubit<1>) -> !quantum.qubit<1>
-// CHECK: %[[MEAS:.*]], %[[MEASURED_Q:.*]] = quantum.measure %[[POST]] : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT: %[[BITS:.*]] = qpu.to_bits %[[MEAS]] : !quantum.measurement<1> to tensor<1xi1>
-// CHECK-NEXT: quantum.deallocate %[[MEASURED_Q]] : !quantum.qubit<1>
+// CHECK: %[[MEAS:.*]], %[[MEASURED_Q:.*]] = quantum.measure %[[POST]] : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT: %[[BITS:.*]] = qpu.to_bits %[[MEAS]] : !qpu.measurement<1> to tensor<1xi1>
+// CHECK-NEXT: quantum.dealloc %[[MEASURED_Q]] : !quantum.qubit<1>
 // CHECK-NEXT: qpu.return %[[BITS]] : tensor<1xi1>
 // CHECK-NEXT: }
 // CHECK-NEXT: }

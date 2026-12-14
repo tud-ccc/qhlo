@@ -239,7 +239,7 @@ TEST_CASE("Deallocation does not report any result mappings")
 {
     TransferFixture fixture;
     auto q = fixture.input(4);
-    auto* op = fixture.add("free", "quantum.deallocate", {q}, {});
+    auto* op = fixture.add("free", "quantum.dealloc", {q}, {});
     auto interface =
         mlir::cast<mlir::quantum::InferRegisterMappingInterface>(op);
     unsigned callbacks = 0;

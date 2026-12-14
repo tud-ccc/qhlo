@@ -8,7 +8,7 @@ module {
 // CHECK: qreg [[q0:q.+]][3];
 %q0 = "qillr.alloc"() : () -> (!qillr.qreg<3>)
 // CHECK: creg [[c0:c.+]][2];
-%r0 = "qillr.ralloc"() : () -> (!qillr.rreg<2>)
+%initial = tensor.empty() : tensor<2xi1>
 // Basic gates and operations
 // CHECK-NEXT: h [[q0]][0];
 "qillr.H"(%q0) <{index = [0]}> : (!qillr.qreg<3>) -> ()
@@ -59,9 +59,11 @@ module {
 "qillr.swap"(%q0, %q0) <{lhsIndex = [1], operandSegmentSizes = array<i32: 1, 1>, rhsIndex = [2]}> : (!qillr.qreg<3>, !qillr.qreg<3>) -> ()
 // Measurement utilities
 // CHECK-NEXT: measure [[q0]][2] -> [[c0]][1];
-"qillr.measure"(%q0, %r0) <{inputIndex = [2], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [1]}> : (!qillr.qreg<3>, !qillr.rreg<2>) -> ()
+%selected = qillr.subview %q0[2] : !qillr.qreg<3> -> !qillr.qreg<1>
+%outcome = qillr.measure %selected : (!qillr.qreg<1>) -> !qpu.measurement<1>
 // CHECK-NOT: qpu.to_bits
-%mread = "qpu.to_bits"(%r0) : (!qillr.rreg<2>) -> tensor<2xi1>
+%bits = qpu.to_bits %outcome : !qpu.measurement<1> to tensor<1xi1>
+%mread = tensor.insert_slice %bits into %initial[1] [1] [1] : tensor<1xi1> into tensor<2xi1>
 // CHECK-NEXT: reset [[q0]][2];
 "qillr.reset"(%q0) <{index = [2]}> : (!qillr.qreg<3>) -> ()
   "qpu.return"(%mread) : (tensor<2xi1>) -> ()

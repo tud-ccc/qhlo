@@ -11,14 +11,8 @@ func.func @main() {
   %q2 = "qillr.alloc" () : () -> (!qillr.qreg<1>)
 // CHECK: %[[Q2:.+]] = qillr.alloc : !qillr.qreg<1>
 
-  %r0 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-// CHECK: %[[R0:.+]] = qillr.ralloc : !qillr.rreg<1>
 
-  %r1 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-// CHECK: %[[R1:.+]] = qillr.ralloc : !qillr.rreg<1>
 
-  %r2 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-// CHECK: %[[R2:.+]] = qillr.ralloc : !qillr.rreg<1>
 
   // Create constants for rotation angles.
   %c1 = arith.constant 0.34  : f64
@@ -64,16 +58,16 @@ func.func @main() {
 // CHECK: qillr.U3(%[[C1]], %[[C2]], %[[C3]]) %[[Q0]] : !qillr.qreg<1>
 
   // Controlled and multi-qubit gates
-  "qillr.CNOT"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}>            : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  "qillr.CNOT"(%q0, %q1)            : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
 // CHECK: qillr.CNOT %[[Q0]], %[[Q1]] : !qillr.qreg<1>, !qillr.qreg<1>
 
-  "qillr.CRz"(%q0, %q1, %c1) <{operandSegmentSizes = array<i32: 1, 1, 1>}>        : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
+  "qillr.CRz"(%q0, %q1, %c1)        : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
 // CHECK: qillr.CRz(%[[C1]]) %[[Q0]], %[[Q1]] : !qillr.qreg<1>, !qillr.qreg<1>
 
-  "qillr.CRy"(%q0, %q1, %c2) <{operandSegmentSizes = array<i32: 1, 1, 1>}>        : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
+  "qillr.CRy"(%q0, %q1, %c2)        : (!qillr.qreg<1>, !qillr.qreg<1>, f64) -> ()
 // CHECK: qillr.CRy(%[[C2]]) %[[Q0]], %[[Q1]] : !qillr.qreg<1>, !qillr.qreg<1>
 
-  "qillr.CCX"(%q0, %q1, %q2) <{operandSegmentSizes = array<i32: 1, 1, 1>}>        : (!qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  "qillr.CCX"(%q0, %q1, %q2)        : (!qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<1>) -> ()
 // CHECK: qillr.CCX %[[Q0]], %[[Q1]], %[[Q2]] : !qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<1>
 
   // Phase gates
@@ -90,19 +84,19 @@ func.func @main() {
 // CHECK: qillr.Tdg %[[Q0]] : !qillr.qreg<1>
 
   // Swap
-  "qillr.swap"(%q0, %q1) <{operandSegmentSizes = array<i32: 1, 1>}>            : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
+  "qillr.swap"(%q0, %q1)            : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
 // CHECK: qillr.swap %[[Q0]], %[[Q1]] : !qillr.qreg<1>, !qillr.qreg<1>
 
   // Measurements
-  "qillr.measure"(%q0, %r0) <{operandSegmentSizes = array<i32: 1, 1>}>         : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-// CHECK: qillr.measure %[[Q0]], %[[R0]] : !qillr.qreg<1>, !qillr.rreg<1>
-  "qillr.measure"(%q1, %r1) <{operandSegmentSizes = array<i32: 1, 1>}>         : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-// CHECK: qillr.measure %[[Q1]], %[[R1]] : !qillr.qreg<1>, !qillr.rreg<1>
-  "qillr.measure"(%q2, %r2) <{operandSegmentSizes = array<i32: 1, 1>}>         : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-// CHECK: qillr.measure %[[Q2]], %[[R2]] : !qillr.qreg<1>, !qillr.rreg<1>
+  %r0 = qillr.measure %q0 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+// CHECK: %[[R0:.*]] = qillr.measure %[[Q0]] : (!qillr.qreg<1>) -> !qpu.measurement<1>
+  %r1 = qillr.measure %q1 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+// CHECK: %[[R1:.*]] = qillr.measure %[[Q1]] : (!qillr.qreg<1>) -> !qpu.measurement<1>
+  %r2 = qillr.measure %q2 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+// CHECK: %[[R2:.*]] = qillr.measure %[[Q2]] : (!qillr.qreg<1>) -> !qpu.measurement<1>
 
-  %m0 = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK: %[[M0:.+]] = qpu.to_bits %[[R0]] : !qillr.rreg<1> to tensor<1xi1>
+  %m0 = "qpu.to_bits"(%r0) : (!qpu.measurement<1>) -> tensor<1xi1>
+// CHECK: %[[M0:.+]] = qpu.to_bits %[[R0]] : !qpu.measurement<1> to tensor<1xi1>
 
   // Reset
   "qillr.reset"(%q0)                : (!qillr.qreg<1>) -> ()

@@ -38,12 +38,12 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   }
   // CHECK-NOT: quantum.Rz
   %a4 = "quantum.Rz"(%out#0, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK: quantum.deallocate %[[LOOP]]#0
-  "quantum.deallocate"(%a4) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: quantum.deallocate %[[LOOP]]#1
-  "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: quantum.deallocate %[[LOOP]]#2
-  "quantum.deallocate"(%out#2) : (!quantum.qubit<1>) -> ()
+  // CHECK: quantum.dealloc %[[LOOP]]#0
+  "quantum.dealloc"(%a4) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[LOOP]]#1
+  "quantum.dealloc"(%out#1) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[LOOP]]#2
+  "quantum.dealloc"(%out#2) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()
 }
@@ -91,10 +91,10 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   %b5 = "quantum.Rz"(%b4, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
   // CHECK: %[[FINALA:.*]], %[[FINALB:.*]] = quantum.CNOT %[[POSTA]], %[[POSTB]]
   %a6, %b6 = "quantum.CNOT"(%a4, %b5) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-  // CHECK-NEXT: quantum.deallocate %[[FINALA]]
-  "quantum.deallocate"(%a6) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: quantum.deallocate %[[FINALB]]
-  "quantum.deallocate"(%b6) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[FINALA]]
+  "quantum.dealloc"(%a6) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[FINALB]]
+  "quantum.dealloc"(%b6) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()
 }
@@ -133,10 +133,10 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   }
   // CHECK-NEXT: %[[POST:.*]] = quantum.Rz(%[[BETA]]) %[[LOOP]]#0
   %a4 = "quantum.Rz"(%out#0, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK-NEXT: quantum.deallocate %[[POST]]
-  "quantum.deallocate"(%a4) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: quantum.deallocate %[[LOOP]]#1
-  "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[POST]]
+  "quantum.dealloc"(%a4) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[LOOP]]#1
+  "quantum.dealloc"(%out#1) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()
 }

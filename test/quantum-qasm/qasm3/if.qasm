@@ -56,7 +56,7 @@ if (c != 0) reset q;
 // CHECK: arith.xori
 // CHECK: %[[SECOND:.*]]:2 = scf.if
 // CHECK: quantum.reset %[[FIRST]]#0
-// CHECK: quantum.deallocate %[[SECOND]]#0
+// CHECK: quantum.dealloc %[[SECOND]]#0
 // CHECK: qpu.return %[[SECOND]]#1
 
 // -----

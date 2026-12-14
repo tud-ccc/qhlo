@@ -217,11 +217,11 @@ func.func @storage() -> !quantum.qubit<5> {
 
 // CHECK-LABEL: func.func @measurement(
 // CHECK-SAME: %[[Q:[^:]+]]: !quantum.qubit<2>) {
-// CHECK-NEXT: %[[M:.*]], %[[R:.*]] = quantum.measure %[[Q]] : (!quantum.qubit<2>) -> (!quantum.measurement<2>, !quantum.qubit<2>)
-// CHECK-NEXT: quantum.deallocate %[[R]] : !quantum.qubit<2>
+// CHECK-NEXT: %[[M:.*]], %[[R:.*]] = quantum.measure %[[Q]] : (!quantum.qubit<2>) -> (!qpu.measurement<2>, !quantum.qubit<2>)
+// CHECK-NEXT: quantum.dealloc %[[R]] : !quantum.qubit<2>
 func.func @measurement(%q: !quantum.qubit<2>) {
-  %m, %r = quantum.measure %q : (!quantum.qubit<2>) -> (!quantum.measurement<2>, !quantum.qubit<2>)
-  quantum.deallocate %r : !quantum.qubit<2>
+  %m, %r = quantum.measure %q : (!quantum.qubit<2>) -> (!qpu.measurement<2>, !quantum.qubit<2>)
+  quantum.dealloc %r : !quantum.qubit<2>
   return
 }
 

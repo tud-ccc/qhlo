@@ -1,9 +1,9 @@
 // RUN: not quantum-qasm -split-input-file %s 2>&1 | FileCheck %s --implicit-check-not=qpu.module
 
-// Reject the parent before trying to resolve the child's include.
+// Subroutines construct their bodies and propagate include failures.
 OPENQASM 3.0;
 def f() {include "must-not-be-resolved.inc";}
-// CHECK: error: OpenQASM 3 construct 'def' is not supported
+// CHECK: error: could not resolve include 'must-not-be-resolved.inc'
 
 // -----
 
@@ -23,13 +23,13 @@ include "must-not-be-resolved.inc";
 
 OPENQASM 3.0;
 return 1;
-// CHECK: error: OpenQASM 3 construct 'return' is not supported
+// CHECK: error: return requires a subroutine body
 
 // -----
 
 OPENQASM 3.0;
 switch(1) {case 1 {reset $0;}}
-// CHECK: error: OpenQASM 3 construct 'switch' is not supported
+// CHECK: error: hardware qubit operands are not supported
 
 // -----
 
@@ -47,4 +47,4 @@ extern f();
 
 OPENQASM 3.0;
 1+2;
-// CHECK: error: OpenQASM 3 construct '1' is not supported
+// CHECK: error: unsupported expression action

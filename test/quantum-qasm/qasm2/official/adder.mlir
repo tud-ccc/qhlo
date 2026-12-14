@@ -41,31 +41,31 @@
 // CHECK-NEXT:             %[[VAL_40:.*]]:3 = quantum.call @unmaj(%[[VAL_31]]#0, %[[VAL_31]]#1, %[[VAL_39]]#0) : (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>)
 // CHECK-NEXT:             %[[VAL_41:.*]]:3 = quantum.call @unmaj(%[[VAL_28]]#0, %[[VAL_28]]#1, %[[VAL_40]]#0) : (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>)
 // CHECK-NEXT:             %[[CONSTANT_0:.*]] = arith.constant dense<false> : tensor<5xi1>
-// CHECK-NEXT:             %[[VAL_42:.*]], %[[VAL_43:.*]] = quantum.measure %[[VAL_41]]#1 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_44:.*]] = qpu.to_bits %[[VAL_42]] : !quantum.measurement<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_42:.*]], %[[VAL_43:.*]] = quantum.measure %[[VAL_41]]#1 : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT:             %[[VAL_44:.*]] = qpu.to_bits %[[VAL_42]] : !qpu.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_0:.*]] = tensor.insert_slice %[[VAL_44]] into %[[CONSTANT_0]][0] [1] [1] : tensor<1xi1> into tensor<5xi1>
-// CHECK-NEXT:             %[[VAL_45:.*]], %[[VAL_46:.*]] = quantum.measure %[[VAL_40]]#1 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_47:.*]] = qpu.to_bits %[[VAL_45]] : !quantum.measurement<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_45:.*]], %[[VAL_46:.*]] = quantum.measure %[[VAL_40]]#1 : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT:             %[[VAL_47:.*]] = qpu.to_bits %[[VAL_45]] : !qpu.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_1:.*]] = tensor.insert_slice %[[VAL_47]] into %[[INSERT_SLICE_0]][1] [1] [1] : tensor<1xi1> into tensor<5xi1>
-// CHECK-NEXT:             %[[VAL_48:.*]], %[[VAL_49:.*]] = quantum.measure %[[VAL_39]]#1 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_50:.*]] = qpu.to_bits %[[VAL_48]] : !quantum.measurement<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_48:.*]], %[[VAL_49:.*]] = quantum.measure %[[VAL_39]]#1 : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT:             %[[VAL_50:.*]] = qpu.to_bits %[[VAL_48]] : !qpu.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_2:.*]] = tensor.insert_slice %[[VAL_50]] into %[[INSERT_SLICE_1]][2] [1] [1] : tensor<1xi1> into tensor<5xi1>
-// CHECK-NEXT:             %[[VAL_51:.*]], %[[VAL_52:.*]] = quantum.measure %[[VAL_38]]#1 : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_53:.*]] = qpu.to_bits %[[VAL_51]] : !quantum.measurement<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_51:.*]], %[[VAL_52:.*]] = quantum.measure %[[VAL_38]]#1 : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT:             %[[VAL_53:.*]] = qpu.to_bits %[[VAL_51]] : !qpu.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_3:.*]] = tensor.insert_slice %[[VAL_53]] into %[[INSERT_SLICE_2]][3] [1] [1] : tensor<1xi1> into tensor<5xi1>
-// CHECK-NEXT:             %[[VAL_54:.*]], %[[VAL_55:.*]] = quantum.measure %[[VAL_37]] : (!quantum.qubit<1>) -> (!quantum.measurement<1>, !quantum.qubit<1>)
-// CHECK-NEXT:             %[[VAL_56:.*]] = qpu.to_bits %[[VAL_54]] : !quantum.measurement<1> to tensor<1xi1>
+// CHECK-NEXT:             %[[VAL_54:.*]], %[[VAL_55:.*]] = quantum.measure %[[VAL_37]] : (!quantum.qubit<1>) -> (!qpu.measurement<1>, !quantum.qubit<1>)
+// CHECK-NEXT:             %[[VAL_56:.*]] = qpu.to_bits %[[VAL_54]] : !qpu.measurement<1> to tensor<1xi1>
 // CHECK-NEXT:             %[[INSERT_SLICE_4:.*]] = tensor.insert_slice %[[VAL_56]] into %[[INSERT_SLICE_3]][4] [1] [1] : tensor<1xi1> into tensor<5xi1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_43]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_46]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_49]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_52]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_41]]#0 : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_55]] : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_41]]#2 : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_40]]#2 : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_39]]#2 : !quantum.qubit<1>
-// CHECK-DAG:             quantum.deallocate %[[VAL_38]]#2 : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_43]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_46]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_49]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_52]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_41]]#0 : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_55]] : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_41]]#2 : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_40]]#2 : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_39]]#2 : !quantum.qubit<1>
+// CHECK-DAG:             quantum.dealloc %[[VAL_38]]#2 : !quantum.qubit<1>
 // CHECK-NEXT:             qpu.return %[[INSERT_SLICE_4]] : tensor<5xi1>
 // CHECK-NEXT:           }
 // CHECK-NEXT:         }

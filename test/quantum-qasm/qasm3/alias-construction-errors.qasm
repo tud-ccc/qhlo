@@ -1,10 +1,10 @@
 // RUN: not quantum-qasm -split-input-file %s 2>&1 | FileCheck %s --implicit-check-not=qpu.module
 
-// Keep alias type inference explicitly unsupported until its semantics exist.
+// Classical values do not become quantum aliases.
 OPENQASM 3.0;
-qubit q;
-let a = q;
-// CHECK: error: alias type inference is not implemented yet
+bit b;
+let a = b;
+// CHECK: error: alias requires a quantum reference
 
 // -----
 

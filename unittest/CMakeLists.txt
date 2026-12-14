@@ -15,8 +15,12 @@ add_executable(quantum-mlir-tests
   GF2AffineRelationTest.cpp
   GF2BackendTest.cpp
   QuantumOpsTest.cpp
+  QILLRReferenceTest.cpp
+  QILLRBroadcastTest.cpp
   RegisterMappingInterfaceTest.cpp
   RegisterMappingTest.cpp
+  StatePartitioningTest.cpp
+  StatePromotionTest.cpp
   main.cpp
 )
 
@@ -32,13 +36,30 @@ target_link_libraries(quantum-mlir-tests
     MLIRIR
     MLIRSupport
     QuantumIR
+    QILLRIR
+    QILLRToQuantum
     QPUIR
     QuantumAnalysis
 )
 
 doctest_discover_tests(quantum-mlir-tests)
 
+# Run the unit suite in one process during local iteration.
+add_custom_target(check-quantum-mlir-unit
+  COMMAND $<TARGET_FILE:quantum-mlir-tests>
+  DEPENDS quantum-mlir-tests
+  USES_TERMINAL
+)
+add_dependencies(check-quantum-mlir-all check-quantum-mlir-unit)
+
 if(FRONTEND_QASM)
-  target_sources(quantum-mlir-tests PRIVATE ASTTest.cpp QASMFrontendTest.cpp)
-  target_link_libraries(quantum-mlir-tests PRIVATE QuantumQASMAST QuantumQASM2Frontend QuantumQASM3Frontend)
+  target_sources(quantum-mlir-tests PRIVATE
+    ASTTest.cpp
+    QASMFrontendTest.cpp
+  )
+  target_link_libraries(quantum-mlir-tests PRIVATE
+    QuantumQASMAST
+    QuantumQASM2Frontend
+    QuantumQASM3Frontend
+  )
 endif()

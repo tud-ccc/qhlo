@@ -12,7 +12,7 @@
 // CHECK-NEXT:             %[[VAL_3:.*]] = quantum.alloc : !quantum.qubit<1>
 // CHECK-NEXT:             %[[CONSTANT_2:.*]] = arith.constant 5.000000e-01 : f64
 // CHECK-NEXT:             %[[VAL_4:.*]] = quantum.call @rotate(%[[VAL_3]], %[[CONSTANT_2]]) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-// CHECK-NEXT:             quantum.deallocate %[[VAL_4]] : !quantum.qubit<1>
+// CHECK-NEXT:             quantum.dealloc %[[VAL_4]] : !quantum.qubit<1>
 // CHECK-NEXT:             qpu.return
 // CHECK-NEXT:           }
 // CHECK-NEXT:         }

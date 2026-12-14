@@ -24,8 +24,8 @@ module {
 
     // Measure the first qubit using quantum.measure_single.
     %m, %q0_measured = "quantum.measure_single"(%q0_final) : (!quantum.qubit<1>) -> (i1, !quantum.qubit<1>)
-    "quantum.deallocate"(%q0_measured) : (!quantum.qubit<1>) -> ()
-    "quantum.deallocate"(%q1_split) : (!quantum.qubit<1>) -> ()
+    %whole = quantum.merge %q0_measured, %q1_split : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
+    quantum.dealloc %whole : !quantum.qubit<2>
 
     // Print the measurement result.
     vector.print %m : i1

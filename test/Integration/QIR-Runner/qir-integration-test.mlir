@@ -22,7 +22,7 @@ module {
     %q = "quantum.alloc"() : () -> (!quantum.qubit<1>)
     %q1 = "quantum.X" (%q) : (!quantum.qubit<1>) -> (!quantum.qubit<1>)
     %mt, %q_m = "quantum.measure" (%q1) : (!quantum.qubit<1>) -> (tensor<1xi1>, !quantum.qubit<1>)
-    "quantum.deallocate"(%q_m) : (!quantum.qubit<1>) -> ()
+    "quantum.dealloc"(%q_m) : (!quantum.qubit<1>) -> ()
     %i = "index.constant" () {value = 0 : index} : () -> (index)
     %m = "tensor.extract" (%mt, %i) : (tensor<1xi1>, index) -> (i1)
     vector.print %m : i1
@@ -43,11 +43,10 @@ module {
       //Initialise the simulator on each shot.
       "qillr.init"() : () -> ()
       %q = "qillr.alloc"() : () -> (!qillr.qreg<1>)
-      %r = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
 
       "qillr.H"(%q) : (!qillr.qreg<1>) -> ()
-      "qillr.measure"(%q, %r) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-      %m = "qpu.to_bits"(%r) : (!qillr.rreg<1>) -> tensor<1xi1>
+      %r = qillr.measure %q : (!qillr.qreg<1>) -> !qpu.measurement<1>
+      %m = "qpu.to_bits"(%r) : (!qpu.measurement<1>) -> tensor<1xi1>
 
       %oneInt = arith.constant 1 : i32
       %zeroInt = arith.constant 0 : i32
@@ -62,8 +61,6 @@ module {
 func.func @test_qasm_output_correctness() -> ()  {
     %0 = "qillr.alloc" () : () -> (!qillr.qreg<1>)
     %1 = "qillr.alloc" () : () -> (!qillr.qreg<1>)
-    %2 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-    %3 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
 
     "qillr.H" (%0) : (!qillr.qreg<1>) -> ()
     "qillr.X" (%0) : (!qillr.qreg<1>) -> ()
@@ -72,14 +69,14 @@ func.func @test_qasm_output_correctness() -> ()  {
     "qillr.Rx" (%0, %4) : (!qillr.qreg<1>, f64) -> ()
     "qillr.CNOT" (%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
     "qillr.swap" (%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.qreg<1>) -> ()
-    "qillr.measure" (%0, %2) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    %2 = qillr.measure %0 : (!qillr.qreg<1>) -> !qpu.measurement<1>
 
-    %5 = "qpu.to_bits" (%2) : (!qillr.rreg<1>) -> tensor<1xi1>
-    "qillr.measure" (%1, %3) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    %6 = "qpu.to_bits" (%3) : (!qillr.rreg<1>) -> tensor<1xi1>
+    %5 = "qpu.to_bits" (%2) : (!qpu.measurement<1>) -> tensor<1xi1>
+    %3 = qillr.measure %1 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+    %6 = "qpu.to_bits" (%3) : (!qpu.measurement<1>) -> tensor<1xi1>
 
-    "qillr.deallocate" (%0) : (!qillr.qreg<1>) -> ()
-    "qillr.deallocate" (%1) : (!qillr.qreg<1>) -> ()
+    "qillr.dealloc" (%0) : (!qillr.qreg<1>) -> ()
+    "qillr.dealloc" (%1) : (!qillr.qreg<1>) -> ()
     vector.print %6 : i1
     return
   }

@@ -39,8 +39,8 @@
 // CHECK: %[[H3:.*]] = quantum.H %[[C5]]#0
 // CHECK: %[[MERGED:.*]] = quantum.merge %[[C3]]#1, %[[C4]]#1, %[[C5]]#1, %[[H3]]
 // CHECK: %[[MEASURE:.*]], %[[AFTER:.*]] = quantum.measure %[[MERGED]]
-// CHECK: %[[BITS:.*]] = qpu.to_bits %[[MEASURE]] : !quantum.measurement<4> to tensor<4xi1>
-// CHECK: quantum.deallocate %[[AFTER]]
+// CHECK: %[[BITS:.*]] = qpu.to_bits %[[MEASURE]] : !qpu.measurement<4> to tensor<4xi1>
+// CHECK: quantum.dealloc %[[AFTER]]
 // CHECK: qpu.return %[[BITS]] : tensor<4xi1>
 // CHECK-LABEL: func.func @qasm_main() -> tensor<4xi1>
 // CHECK: qpu.execute @qft::@main

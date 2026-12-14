@@ -71,7 +71,7 @@ TEST_CASE(
                     block.getArguments());
             }
             for (mlir::Value result : control.getResults())
-                mlir::quantum::DeallocateOp::create(builder, loc, result);
+                mlir::quantum::DeallocOp::create(builder, loc, result);
             CHECK(mlir::succeeded(mlir::verify(*module)));
         }
     }
@@ -130,6 +130,6 @@ TEST_CASE("Native phase construction normalizes exponents on registers")
         CHECK(result.getType() == qubits.getType());
         qubits = result;
     }
-    mlir::quantum::DeallocateOp::create(builder, loc, qubits);
+    mlir::quantum::DeallocOp::create(builder, loc, qubits);
     CHECK(mlir::succeeded(mlir::verify(*module)));
 }

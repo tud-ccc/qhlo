@@ -5,8 +5,8 @@ func.func @qubit_multiple_uses_same_region() -> () {
     %q1 = "quantum.H" (%q) : (!quantum.qubit<1>) -> (!quantum.qubit<1>)
     // expected-error@+1 {{qubit operand #0 has already been consumed}}
     %q2 = "quantum.Z" (%q) : (!quantum.qubit<1>) -> (!quantum.qubit<1>)
-    "quantum.deallocate" (%q1) : (!quantum.qubit<1>) -> ()
-    "quantum.deallocate" (%q2) : (!quantum.qubit<1>) -> ()
+    "quantum.dealloc" (%q1) : (!quantum.qubit<1>) -> ()
+    "quantum.dealloc" (%q2) : (!quantum.qubit<1>) -> ()
     return 
 }
 
@@ -21,7 +21,7 @@ func.func @qubit_multiple_uses_else_region_positive(%b : i1) -> () {
         %qY = "quantum.Y" (%q) : (!quantum.qubit<1>) -> !quantum.qubit<1>
         scf.yield %qY : !quantum.qubit<1>
     }
-    "quantum.deallocate" (%r) : (!quantum.qubit<1>) -> ()
+    "quantum.dealloc" (%r) : (!quantum.qubit<1>) -> ()
     return
 }
 
@@ -38,7 +38,7 @@ func.func @qubit_multiple_uses_else_region(%b : i1) -> () {
         %qY = "quantum.Y" (%q) : (!quantum.qubit<1>) -> !quantum.qubit<1>
         scf.yield %qY : !quantum.qubit<1>
     }
-    "quantum.deallocate" (%r) : (!quantum.qubit<1>) -> ()
+    "quantum.dealloc" (%r) : (!quantum.qubit<1>) -> ()
     return
 }
 
@@ -57,8 +57,8 @@ func.func @qubit_multiple_uses_then_region(%b : i1) -> () {
         %qX = "quantum.X" (%q1) : (!quantum.qubit<1>) -> !quantum.qubit<1>
         scf.yield %qX, %q2 : !quantum.qubit<1>, !quantum.qubit<1>
     }
-    "quantum.deallocate" (%r1) : (!quantum.qubit<1>) -> ()
-    "quantum.deallocate" (%r2) : (!quantum.qubit<1>) -> ()
+    "quantum.dealloc" (%r1) : (!quantum.qubit<1>) -> ()
+    "quantum.dealloc" (%r2) : (!quantum.qubit<1>) -> ()
     return
 }
 

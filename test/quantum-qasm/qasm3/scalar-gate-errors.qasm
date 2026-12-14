@@ -31,15 +31,17 @@ U(q,0,0) q;
 
 OPENQASM 3.0;
 qubit[1] q;
-U(0,0,0) q;
-// CHECK: error: gate broadcasting validation is not implemented yet
+qubit[2] r;
+gate pair a,b {}
+pair q,r;
+// CHECK: error: broadcast register operands must have equal lengths
 
 // -----
 
 OPENQASM 3.0;
 qubit q;
 ctrl @ U(0,0,0) q;
-// CHECK: error: gate modifier validation is not implemented yet
+// CHECK: error: gate argument count does not match its signature
 
 // -----
 

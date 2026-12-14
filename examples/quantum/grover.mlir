@@ -31,7 +31,7 @@ module {
 
     // Measure
     %m, %q_measured = "quantum.measure"(%q_final) : (!quantum.qubit<2>) -> (tensor<2xi1>, !quantum.qubit<2>)
-    "quantum.deallocate"(%q_measured) : (!quantum.qubit<2>) -> ()
+    "quantum.dealloc"(%q_measured) : (!quantum.qubit<2>) -> ()
 
     // Extract bits
     %i0 = "index.constant" () {value = 0 : index} : () -> index

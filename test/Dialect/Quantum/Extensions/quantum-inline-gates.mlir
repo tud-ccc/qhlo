@@ -14,8 +14,8 @@ func.func @test_gate_inlining() {
   %q = "quantum.alloc"() : () -> (!quantum.qubit<1>)
   // CHECK-NEXT: %[[Q1:.+]] = quantum.X %[[Q]] : !quantum.qubit<1>
   %q1 = "quantum.call"(%q) <{callee = @test}> : (!quantum.qubit<1>) -> (!quantum.qubit<1>)
-  // CHECK-NEXT: quantum.deallocate %[[Q1]] : !quantum.qubit<1>
-  "quantum.deallocate"(%q1) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[Q1]] : !quantum.qubit<1>
+  "quantum.dealloc"(%q1) : (!quantum.qubit<1>) -> ()
   return
 }
 
@@ -37,8 +37,8 @@ module {
       %q = "quantum.alloc"() : () -> (!quantum.qubit<1>)
       // CHECK-NEXT: %[[Q1:.+]] = quantum.X %[[Q]] : !quantum.qubit<1>
       %q1 = "quantum.call"(%q) <{callee = @test_gate}> : (!quantum.qubit<1>) -> (!quantum.qubit<1>)
-      // CHECK-NEXT: quantum.deallocate %[[Q1]] : !quantum.qubit<1>
-      "quantum.deallocate"(%q1) : (!quantum.qubit<1>) -> ()
+      // CHECK-NEXT: quantum.dealloc %[[Q1]] : !quantum.qubit<1>
+      "quantum.dealloc"(%q1) : (!quantum.qubit<1>) -> ()
       "qpu.return"() : () -> ()
     }) : () -> ()
   }

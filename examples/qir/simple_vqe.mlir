@@ -40,8 +40,6 @@ module {
   func.func @quantum_kernel(%theta_memref: memref<2xf64>) -> i32 {
     %q0 = "qillr.alloc"() : () -> (!qillr.qreg<1>)
     %q1 = "qillr.alloc"() : () -> (!qillr.qreg<1>)
-    %r0 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
-    %r1 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
     %zero = arith.constant 0 : i32
     %one = arith.constant 1 : i32
 
@@ -59,12 +57,12 @@ module {
     "qillr.Rz"(%q1, %theta2) : (!qillr.qreg<1>, f64) -> ()
 
     // Measure the qubits and get the results
-    "qillr.measure"(%q0, %r0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    "qillr.measure"(%q1, %r1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+    %r0 = qillr.measure %q0 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+    %r1 = qillr.measure %q1 : (!qillr.qreg<1>) -> !qpu.measurement<1>
 
     // Read measurements (returns a tensor<1xi1>) and extract the scalar value.
-    %m_out0_tensor = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>
-    %m_out1_tensor = "qpu.to_bits"(%r1) : (!qillr.rreg<1>) -> tensor<1xi1>
+    %m_out0_tensor = "qpu.to_bits"(%r0) : (!qpu.measurement<1>) -> tensor<1xi1>
+    %m_out1_tensor = "qpu.to_bits"(%r1) : (!qpu.measurement<1>) -> tensor<1xi1>
     %c_index = arith.constant 0 : index
     %m_out0 = tensor.extract %m_out0_tensor[%c_index] : tensor<1xi1>
     %m_out1 = tensor.extract %m_out1_tensor[%c_index] : tensor<1xi1>

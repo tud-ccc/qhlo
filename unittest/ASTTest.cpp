@@ -88,7 +88,7 @@ TEST_CASE("QASM AST shares semantic bindings through non-owning pointers")
     ast::Type qubit;
     qubit.kind = ast::Type::Kind::Qubit;
     auto* type = context.addType(std::move(qubit));
-    ast::Stmt::Declaration declaration{};
+    ast::Stmt::VariableDeclaration declaration{};
     declaration.kind = ast::SymbolKind::Variable;
     declaration.name = "q";
     auto* statement = context.addStmt({std::move(declaration)});

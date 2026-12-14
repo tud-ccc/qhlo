@@ -20,8 +20,8 @@ gate g q {measure q;}
 // -----
 
 OPENQASM 3.0;
-gate g q {let a = q;}
-// CHECK: error: statement is not supported in a gate body
+gate g(t) q {let a = t;}
+// CHECK: error: alias requires a quantum reference
 
 // -----
 
