@@ -20,8 +20,7 @@ namespace mlir {
 namespace mlir {
 namespace {
 
-static bool isReference(Type type)
-{ return isa<qillr::QRegType, qillr::RRegType>(type); }
+static bool isReference(Type type) { return isa<qillr::QRegType>(type); }
 
 static bool hasClassicalSignature(FunctionType type)
 {

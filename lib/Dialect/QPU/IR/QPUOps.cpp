@@ -251,12 +251,6 @@ LogicalResult ToBitsOp::verify()
 void ToBitsOp::getEffects(
     llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &effects)
 {
-    auto source = llvm::cast<MeasurementSourceInterface>(getSrc().getType());
-    // A view's SSA identity does not establish storage disjointness. Keep this
-    // independent of QILLR so all mutable measurement-source models are safe.
-    if (source.isMutable())
-        effects.emplace_back(mlir::MemoryEffects::Read::get());
-
     auto dst = mlir::cast<mlir::OpResult>(getDst());
     if (!llvm::isa<mlir::MemRefType>(dst.getType())) return;
 

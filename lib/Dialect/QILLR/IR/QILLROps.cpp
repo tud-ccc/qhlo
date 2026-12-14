@@ -102,10 +102,7 @@ struct QILLRInlinerInterface : public DialectInlinerInterface {
 namespace {
 // Operation constraints guarantee that the type is a register reference.
 int64_t getRegisterSize(Type type)
-{
-    if (auto quantum = llvm::dyn_cast<QRegType>(type)) return quantum.getSize();
-    return llvm::cast<RRegType>(type).getSize();
-}
+{ return llvm::cast<QRegType>(type).getSize(); }
 
 // Operands overlap illegally only when the same broadcast lane uses the
 // same qubit twice. Overlapping sets alone do not prove this (e.g. a swap).
@@ -162,7 +159,7 @@ static LogicalResult verifyRegisterOperands(Operation* op)
 {
     SmallVector<ResolvedRegisterAccess> resolved;
     for (Value operand : op->getOperands()) {
-        if (!llvm::isa<QRegType, RRegType>(operand.getType())) continue;
+        if (!llvm::isa<QRegType>(operand.getType())) continue;
         auto reference = resolveRegisterReference(operand);
         if (failed(reference))
             return op->emitOpError("cannot resolve register reference");
@@ -284,7 +281,13 @@ LogicalResult CU1Op::verify() { return verifyRegisterOperands(*this); }
 LogicalResult CCXOp::verify() { return verifyRegisterOperands(*this); }
 LogicalResult CSwapOp::verify() { return verifyRegisterOperands(*this); }
 LogicalResult BarrierOp::verify() { return verifyRegisterOperands(*this); }
-LogicalResult MeasureOp::verify() { return verifyRegisterOperands(*this); }
+LogicalResult MeasureOp::verify()
+{
+    if (failed(verifyRegisterOperands(*this))) return failure();
+    if (getMeasurement().getType().getSize() != getInput().getType().getSize())
+        return emitOpError("measurement extent must match input extent");
+    return success();
+}
 LogicalResult ResetOp::verify() { return verifyRegisterOperands(*this); }
 
 void CtrlOp::build(
@@ -356,8 +359,7 @@ LogicalResult CtrlOp::verify()
 LogicalResult CtrlOp::verifyRegions()
 {
     auto walk = getBody().walk([&](Operation* op) {
-        if (llvm::isa<MeasureOp, ResetOp, AllocOp, AllocResultOp, DeallocOp>(
-                op)) {
+        if (llvm::isa<MeasureOp, ResetOp, AllocOp, DeallocOp>(op)) {
             op->emitOpError(
                 "nonunitary operation is not allowed in qillr.ctrl");
             return WalkResult::interrupt();
@@ -436,14 +438,13 @@ LogicalResult BroadcastOp::verify()
 LogicalResult BroadcastOp::verifyRegions()
 {
     auto walk = getBody().walk([&](Operation* op) {
-        if (llvm::isa<MeasureOp, ResetOp, AllocOp, AllocResultOp, DeallocOp>(
-                op)) {
+        if (llvm::isa<MeasureOp, ResetOp, AllocOp, DeallocOp>(op)) {
             op->emitOpError(
                 "nonunitary operation is not allowed in qillr.broadcast");
             return WalkResult::interrupt();
         }
         for (Value operand : op->getOperands())
-            if (llvm::isa<QRegType, RRegType>(operand.getType())
+            if (llvm::isa<QRegType>(operand.getType())
                 && !getBody().isAncestor(operand.getParentRegion())) {
                 op->emitOpError(
                     "register references must be passed through "

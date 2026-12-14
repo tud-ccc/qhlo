@@ -103,7 +103,7 @@ static bool isUnitaryGate(
         return summary->second;
     if (!active.insert(gate).second) return false;
     auto walk = gate.getBody().walk([&](Operation* op) -> WalkResult {
-        if (isa<MeasureOp, ResetOp, AllocOp, AllocResultOp, DeallocOp>(op))
+        if (isa<MeasureOp, ResetOp, AllocOp, DeallocOp>(op))
             return WalkResult::interrupt();
         if (auto call = dyn_cast<GateCallOp>(op)) {
             auto callee = SymbolTable::lookupNearestSymbolFrom<GateOp>(

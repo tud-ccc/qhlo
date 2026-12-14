@@ -169,8 +169,8 @@ def QPU_ToBitsOp : QPU_Op<"to_bits", [
     Materializes measurement bits from a source implementing
     MeasurementSourceInterface. A tensor result is an immutable snapshot.
     A memref result owns newly allocated storage initialized with those bits.
-    Reading mutable storage has a conservative unqualified memory read effect,
-    since different source references may alias.
+    Bufferization and target preparation determine classical buffer placement.
+    Materialization must preserve the outcome and earlier observable snapshots.
   }];
   let arguments = (ins QPU_MeasurementSource:$src);
   let results = (outs QPU_BitSequence:$dst);

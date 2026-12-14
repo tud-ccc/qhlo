@@ -167,8 +167,6 @@ static FailureOr<StatePartitioning> checkStateAccess(
         return failure();
     };
     auto accesses = stateOp.getStateAccesses();
-    if (stateOp->getNumResults() != 0)
-        return reject("requires no ordinary source results");
     if (accesses.empty()) return StatePartitioning{};
     if (llvm::any_of(accesses, [](StateAccess access) {
             return access.kind == StateAccessKind::LifetimeEnd;
@@ -366,6 +364,7 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
     auto partitioning = checkStateAccess(op, roots, reason);
     if (failed(partitioning)) return rewriter.notifyMatchFailure(op, reason);
     auto accesses = op.getStateAccesses();
+    SmallVector<Value> replacements;
     if (!accesses.empty()
         && accesses.front().kind == StateAccessKind::LifetimeEnd) {
         auto &root = roots.at(accesses.front().reference);
@@ -373,7 +372,8 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
             ValueRange{root.current},
             remappedOperands,
             rewriter);
-        assert(results.empty() && "lifetime end must not return state");
+        assert(results.states.empty() && "lifetime end must not return state");
+        replacements = std::move(results.replacements);
         root.current = {};
     } else {
         SmallVector<Value> incoming;
@@ -395,7 +395,10 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
             if (failed(converted)) return failure();
             results = std::move(*converted);
         } else {
-            results = op.rewriteWithStates(inputs, remappedOperands, rewriter);
+            auto rewritten =
+                op.rewriteWithStates(inputs, remappedOperands, rewriter);
+            results = std::move(rewritten.states);
+            replacements = std::move(rewritten.replacements);
         }
         assert(
             results.size() == inputs.size()
@@ -405,8 +408,11 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
              llvm::zip_equal(partitioning->roots, successors))
             roots.at(partition.root).current = successor;
     }
+    assert(
+        replacements.size() == op->getNumResults()
+        && "rewrite must replace all ordinary source results");
     finishOperation(op);
-    rewriter.eraseOp(op);
+    rewriter.replaceOp(op, replacements);
     return success();
 }
 

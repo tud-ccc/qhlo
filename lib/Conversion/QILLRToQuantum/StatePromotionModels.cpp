@@ -14,8 +14,7 @@
 namespace mlir {
 namespace qillr {
 namespace {
-static bool isReference(Type type)
-{ return isa<qillr::QRegType, qillr::RRegType>(type); }
+static bool isReference(Type type) { return isa<qillr::QRegType>(type); }
 
 static bool hasClassicalSignature(FunctionType type)
 {
@@ -121,7 +120,7 @@ struct PrimitiveModel
                    "is unsupported";
         return {};
     }
-    SmallVector<Value> rewriteWithStates(
+    state_promotion::StateAccessRewrite rewriteWithStates(
         Operation* op,
         ValueRange states,
         ValueRange remappedOperands,
@@ -138,7 +137,7 @@ struct PrimitiveModel
             states.getTypes(),
             operands,
             op->getAttrs());
-        return SmallVector<Value>(convertedOp->getResults());
+        return {SmallVector<Value>(convertedOp->getResults()), {}};
     }
 };
 
@@ -151,7 +150,7 @@ struct BarrierModel : state_promotion::StateAccessOpInterface::
     { return state_promotion::StateOverlapPolicy::Union; }
     StringRef getPromotionUnsupportedReason(Operation* op) const
     { return getScopeUnsupportedReason(op); }
-    SmallVector<Value> rewriteWithStates(
+    state_promotion::StateAccessRewrite rewriteWithStates(
         Operation* op,
         ValueRange states,
         ValueRange,
@@ -163,7 +162,7 @@ struct BarrierModel : state_promotion::StateAccessOpInterface::
             states.getTypes(),
             states,
             op->getAttrs());
-        return SmallVector<Value>(convertedOp.getResults());
+        return {SmallVector<Value>(convertedOp.getResults()), {}};
     }
 };
 
@@ -182,14 +181,8 @@ struct CallModel : state_promotion::StateAccessOpInterface::
         return accesses;
     }
     StringRef getPromotionUnsupportedReason(Operation* op) const
-    {
-        if (llvm::any_of(op->getOperandTypes(), [](Type type) {
-                return isa<RRegType>(type);
-            }))
-            return "result reference arguments are unsupported";
-        return getScopeUnsupportedReason(op);
-    }
-    SmallVector<Value> rewriteWithStates(
+    { return getScopeUnsupportedReason(op); }
+    state_promotion::StateAccessRewrite rewriteWithStates(
         Operation* op,
         ValueRange states,
         ValueRange remappedOperands,
@@ -210,7 +203,7 @@ struct CallModel : state_promotion::StateAccessOpInterface::
             states.getTypes(),
             operands,
             attrs.getAttrs());
-        return SmallVector<Value>(call.getResults());
+        return {SmallVector<Value>(call.getResults()), {}};
     }
 };
 
@@ -300,10 +293,6 @@ struct GateRegionModel : state_promotion::StateRegionOpInterface::
         auto gate = cast<GateOp>(op);
         if (!gate.getBody().hasOneBlock())
             return "requires a single-block gate body";
-        if (llvm::any_of(gate.getFunctionType().getInputs(), [](Type t) {
-                return isa<RRegType>(t);
-            }))
-            return "result reference formals are unsupported";
         return {};
     }
     state_promotion::StateRegionSetup setupStateRegion(
@@ -421,6 +410,31 @@ struct ControlRegionModel : state_promotion::StateRegionOpInterface::
     { cleanupQuantumStateRegion(converted, rewriter); }
 };
 
+struct MeasureModel : state_promotion::StateAccessOpInterface::
+                          ExternalModel<MeasureModel, MeasureOp> {
+    SmallVector<state_promotion::StateAccess>
+    getStateAccesses(Operation* op) const
+    { return getQuantumAccesses(op); }
+    StringRef getPromotionUnsupportedReason(Operation* op) const
+    { return getScopeUnsupportedReason(op); }
+    state_promotion::StateAccessRewrite rewriteWithStates(
+        Operation* op,
+        ValueRange states,
+        ValueRange,
+        ConversionPatternRewriter &rewriter) const
+    {
+        auto source = cast<MeasureOp>(op);
+        auto measured = quantum::MeasureOp::create(
+            rewriter,
+            source.getLoc(),
+            source.getMeasurement().getType(),
+            states.front().getType(),
+            states.front());
+        measured->setAttrs(source->getAttrs());
+        return {{measured.getResult()}, {measured.getMeasurement()}};
+    }
+};
+
 struct DeallocModel : state_promotion::StateAccessOpInterface::
                           ExternalModel<DeallocModel, DeallocOp> {
     SmallVector<state_promotion::StateAccess>
@@ -433,7 +447,7 @@ struct DeallocModel : state_promotion::StateAccessOpInterface::
     }
     StringRef getPromotionUnsupportedReason(Operation* op) const
     { return getScopeUnsupportedReason(op); }
-    SmallVector<Value> rewriteWithStates(
+    state_promotion::StateAccessRewrite rewriteWithStates(
         Operation* op,
         ValueRange states,
         ValueRange,
@@ -504,6 +518,7 @@ void registerStatePromotionModels(DialectRegistry &registry)
         SubviewOp::attachInterface<ReferenceModel<SubviewOp>>(*context);
         ConcatOp::attachInterface<ReferenceModel<ConcatOp>>(*context);
         DeallocOp::attachInterface<DeallocModel>(*context);
+        MeasureOp::attachInterface<MeasureModel>(*context);
         BarrierOp::attachInterface<BarrierModel>(*context);
         CNOTOp::attachInterface<PrimitiveModel<CNOTOp, quantum::CNOTOp>>(
             *context);

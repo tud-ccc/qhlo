@@ -44,7 +44,7 @@ def StateAccessOpInterface : OpInterface<"StateAccessOpInterface"> {
     contents. The driver partitions roots and invokes the rewrite exactly once.
     Transitions jointly update disjoint logical operands, or the union of
     selected pieces when requested. A lifetime end consumes one whole root.
-    Ordinary result replacements remain a later extension.
+    Ordinary SSA results are replaced separately from successor state values.
   }];
   let methods = [
     InterfaceMethod<"Describe accesses without mutation or current-state lookup.",
@@ -57,13 +57,14 @@ def StateAccessOpInterface : OpInterface<"StateAccessOpInterface"> {
     InterfaceMethod<"Return an empty string if supported, otherwise a reason. No mutation.",
       "::llvm::StringRef", "getPromotionUnsupportedReason", (ins)>,
     InterfaceMethod<[{Emit the target operation without erasing the source operation.
+      Return ordinary source-result replacements in source-result order.
       Return one successor per supplied state in the same order, or no states
       for a lifetime end. Disjoint policy supplies logical operands; Union policy
       supplies distinct partition pieces in first-encounter order. Called only
       after support checking; failure is not allowed.
       All edits must use the rewriter. Region-bearing operations use
       StateRegionOpInterface instead of this leaf emission callback.}],
-      "::llvm::SmallVector<::mlir::Value>", "rewriteWithStates",
+      "::mlir::state_promotion::StateAccessRewrite", "rewriteWithStates",
       (ins "::mlir::ValueRange":$states,
            "::mlir::ValueRange":$remappedOperands,
            "::mlir::ConversionPatternRewriter &":$rewriter), "", [{

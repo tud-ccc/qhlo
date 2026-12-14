@@ -8,6 +8,7 @@
 #define QUANTUM_OPS
 
 include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.td"
+include "quantum-mlir/Dialect/QPU/IR/QPUTypes.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.td"
@@ -1022,14 +1023,15 @@ def Quantum_MeasureOp : Memory_Op<
   ]> {
     let assemblyFormat = [{ $input attr-dict `:` functional-type(operands, results) }];
   let summary = "Measure a qubit register of size N.";
+  let hasVerifier = 1;
     let description = [{
-      %q0 = quantum.allocate : !quantum.qubit<2>
-      %m, %qm = quantum.measure (%q0) : !quantum.qubit<2> -> (!quantum.measurement<2>, !quantum.qubit<2>)
+      %q0 = quantum.alloc : !quantum.qubit<2>
+      %m, %qm = quantum.measure %q0 : (!quantum.qubit<2>) -> (!qpu.measurement<2>, !quantum.qubit<2>)
     }];
 
     let arguments = (ins Quantum_QubitType:$input);
     let results = (outs
-      Quantum_MeasurementType:$measurement,
+      QPU_MeasurementType:$measurement,
       Quantum_QubitType:$result
     );
 }

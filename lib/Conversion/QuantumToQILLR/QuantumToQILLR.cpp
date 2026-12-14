@@ -100,9 +100,6 @@ public:
         addConversion([](QubitType type) {
             return qillr::QRegType::get(type.getContext(), type.getSize());
         });
-        addConversion([](MeasurementType type) {
-            return qillr::RRegType::get(type.getContext(), type.getSize());
-        });
         // Structural SSA conversion carries roots; consumers materialize views.
         addConversion(
             [&mappings](
@@ -947,18 +944,14 @@ struct MeasureOpLowering : QuantumToQILLRPattern<MeasureOp> {
             return rewriter.notifyMatchFailure(
                 op,
                 "cannot materialize measurement reference");
-        // Each measurement has independent storage. Keep tensor updates as
-        // value operations so untouched slots and earlier snapshots remain
-        // unchanged.
-        Value result = qillr::AllocResultOp::create(
+        auto measured = qillr::MeasureOp::create(
             rewriter,
             op.getLoc(),
-            qillr::RRegType::get(
-                getContext(),
-                op.getInput().getType().getSize()));
-        qillr::MeasureOp::create(rewriter, op.getLoc(), *input, result);
+            op.getMeasurement().getType(),
+            *input);
+        measured->setAttrs(op->getAttrs());
         SmallVector<ValueRange> replacements{
-            ValueRange{result},
+            ValueRange{measured.getMeasurement()},
             adaptor.getInput()};
         rewriter.replaceOpWithMultiple(op, replacements);
         return success();

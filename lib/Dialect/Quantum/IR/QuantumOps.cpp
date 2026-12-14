@@ -192,6 +192,13 @@ void MergeOp::inferResultMappings(
         RegisterMappingValue::known(std::move(result)));
 }
 
+LogicalResult MeasureOp::verify()
+{
+    if (getMeasurement().getType().getSize() != getInput().getType().getSize())
+        return emitOpError("measurement extent must match input extent");
+    return success();
+}
+
 void MeasureOp::inferResultMappings(
     ArrayRef<RegisterMappingValue> operandMappings,
     SetRegisterMappingFn setResultMapping)

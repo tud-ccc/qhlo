@@ -18,8 +18,10 @@ def ConvertQILLRToQuantum : Pass<"convert-qillr-to-quantum", "mlir::ModuleOp"> {
         Lift direct gate calls, gate definitions with proven-disjoint borrowed
         formals, and controlled regions with separate target bindings. Preserve
         classical argument positions and return quantum states in formal order.
-        Broadcasting, result storage, and quantum control-flow state passing
-        remain unsupported.
+        Measurements produce immutable QPU outcomes and successor quantum
+        states. Classical bit materialization, initialization and updates retain
+        their standard IR semantics. Broadcasting and quantum control-flow
+        state passing remain unsupported.
     }];
     let constructor = "mlir::createConvertQILLRToQuantumPass()";
     let dependentDialects = [

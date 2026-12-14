@@ -26,6 +26,13 @@ struct StateBinding {
     Value incoming;
 };
 
+/// One atomic rewrite's successor states and ordinary source-result
+/// replacements.
+struct StateAccessRewrite {
+    SmallVector<Value> states;
+    SmallVector<Value> replacements;
+};
+
 struct StateRegionSetup {
     Operation* converted;
     SmallVector<StateBinding> bindings;

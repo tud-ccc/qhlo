@@ -27,20 +27,5 @@ MlirType mlirQRegTypeGet(MlirContext ctx, int64_t size)
         QRegType::getChecked(UnknownLoc::get(unwrap(ctx)), unwrap(ctx), size));
 }
 
-//===---------------------------------------------------------------------===//
-// RRegType
-//===---------------------------------------------------------------------===//
-
-bool mlirTypeIsARRegType(MlirType type) { return isa<RRegType>(unwrap(type)); }
-
-MlirType mlirRRegTypeGet(MlirContext ctx, int64_t size)
-{
-    return wrap(
-        RRegType::getChecked(UnknownLoc::get(unwrap(ctx)), unwrap(ctx), size));
-}
-
 int64_t mlirQRegTypeGetSize(MlirType type)
 { return cast<QRegType>(unwrap(type)).getSize(); }
-
-int64_t mlirRRegTypeGetSize(MlirType type)
-{ return cast<RRegType>(unwrap(type)).getSize(); }

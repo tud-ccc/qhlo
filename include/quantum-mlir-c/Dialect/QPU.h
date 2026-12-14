@@ -29,6 +29,20 @@ MLIR_CAPI_EXPORTED MlirAttribute mlirTargetAttrGet(
     MlirAttribute qubits,
     MlirAttribute coupling);
 
+//===---------------------------------------------------------------------===//
+// MeasurementType
+//===---------------------------------------------------------------------===//
+
+/// Returns `true` if the given type is a qpu::MeasurementType dialect type.
+MLIR_CAPI_EXPORTED bool mlirTypeIsAQPUMeasurementType(MlirType type);
+
+/// Creates a qpu::MeasurementType type.
+MLIR_CAPI_EXPORTED MlirType
+mlirQPUMeasurementTypeGet(MlirContext ctx, int64_t length);
+
+/// Returns the positive static number of measurement bits.
+MLIR_CAPI_EXPORTED int64_t mlirQPUMeasurementTypeGetSize(MlirType type);
+
 #ifdef __cplusplus
 }
 #endif

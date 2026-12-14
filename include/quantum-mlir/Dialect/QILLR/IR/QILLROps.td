@@ -19,6 +19,7 @@ include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/Interfaces/ViewLikeInterface.td"
 include "quantum-mlir/Dialect/QILLR/IR/QILLRBase.td"
 include "quantum-mlir/Dialect/QILLR/IR/QILLRTypes.td"
+include "quantum-mlir/Dialect/QPU/IR/QPUTypes.td"
 include "mlir/IR/BuiltinTypes.td"
 
 //===----------------------------------------------------------------------===//
@@ -48,17 +49,8 @@ def QILLR_AllocOp : Memory_Op<"alloc", [MemoryEffects<[MemAlloc<DefaultResource>
   let results = (outs QILLR_QRegType:$result);
 }
 
-def QILLR_AllocResultOp : Memory_Op<"ralloc", [MemoryEffects<[MemAlloc<DefaultResource>]>]> {
-  let assemblyFormat = "attr-dict `:` qualified(type($result))";
-  let summary = "Allocates a measurement result register.";
-  let description = [{ Allocates and owns the mutable result locations referenced by the result. }];
-
-  let results = (outs QILLR_RRegType:$result);
-}
-
 def QILLR_SubviewOp : QILLR_Op<"subview", [
     Pure,
-    AllTypeIDsMatch<["source", "result"]>,
     DeclareOpInterfaceMethods<ViewLikeOpInterface>]
   > {
   let summary = "Select a constant strided view of register storage";
@@ -70,10 +62,10 @@ def QILLR_SubviewOp : QILLR_Op<"subview", [
     Construction neither allocates nor transfers ownership of storage.
     Stop defaults to start and stride to one in custom assembly.
   }];
-  let arguments = (ins QILLR_RegisterRef:$source,
+  let arguments = (ins QILLR_QRegType:$source,
       I64Attr:$start, I64Attr:$stop,
       DefaultValuedAttr<I64Attr, "1">:$stride);
-  let results = (outs QILLR_RegisterRef:$result);
+  let results = (outs QILLR_QRegType:$result);
   let assemblyFormat = [{
     $source `[` $start `]` custom<SubviewRange>(ref($start), $stop, $stride)
     attr-dict `:` qualified(type($source)) `->` qualified(type($result))
@@ -86,8 +78,7 @@ def QILLR_SubviewOp : QILLR_Op<"subview", [
 }
 
 def QILLR_ConcatOp : QILLR_Op<"concat", [
-    Pure,
-    AllTypeIDsVariadicMatch<"inputs", "result">]
+    Pure]
   > {
   let summary = "Concatenate ordered register references without copying";
   let description = [{
@@ -98,8 +89,8 @@ def QILLR_ConcatOp : QILLR_Op<"concat", [
     Distinct block arguments may alias; the verifier does not prove external
     references disjoint.
   }];
-  let arguments = (ins Variadic<QILLR_RegisterRef>:$inputs);
-  let results = (outs QILLR_RegisterRef:$result);
+  let arguments = (ins Variadic<QILLR_QRegType>:$inputs);
+  let results = (outs QILLR_QRegType:$result);
   let assemblyFormat = [{
     $inputs attr-dict `:` functional-type($inputs, $result)
   }];
@@ -651,20 +642,17 @@ def QILLR_ReturnOp : QILLR_Op<"return", [
 // Measurement related gate operations.
 //===----------------------------------------------------------------------===//
 def QILLR_MeasureOp : QILLR_Op<"measure", [MemoryEffects<[MemRead, MemWrite]>]> {
-    let summary = "Measure matching ordered quantum and result selections.";
-    let description = [{ }];
-
-    let assemblyFormat = [{
-    $input `,`
-    $result
-    attr-dict `:`
-    qualified(type($input)) `,` qualified(type($result))
+  let summary = "Measure ordered quantum locations into an immutable outcome";
+  let description = [{
+    Measures every input location once, in reference order. The result is a
+    logical outcome with the same extent; it neither allocates classical
+    variable storage nor selects physical result slots. Later measurements do
+    not change this outcome. Use qpu.to_bits to materialize classical bits.
   }];
+  let assemblyFormat = [{ $input attr-dict `:` functional-type(operands, results) }];
   let hasVerifier = 1;
-  let arguments = (ins
-      QILLR_QRegType:$input,
-      QILLR_RRegType:$result
-  );
+  let arguments = (ins QILLR_QRegType:$input);
+  let results = (outs QPU_MeasurementType:$measurement);
 }
 
 def QILLR_ResetOp : QILLR_Op<"reset", [MemoryEffects<[MemRead, MemWrite]>]> {

@@ -37,6 +37,7 @@ def QILLR_Dialect : Dialect {
 
     let dependentDialects = [
         "mlir::quantum::QuantumDialect",
+        "mlir::qpu::QPUDialect",
         "mlir::tensor::TensorDialect",
         "mlir::scf::SCFDialect"
     ];

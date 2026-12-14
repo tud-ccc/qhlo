@@ -50,19 +50,6 @@ LogicalResult QubitType::verify(
 }
 
 //===----------------------------------------------------------------------===//
-// MeasurementType
-//===----------------------------------------------------------------------===//
-
-LogicalResult MeasurementType::verify(
-    ::llvm::function_ref<::mlir::InFlightDiagnostic()> emitError,
-    int64_t size)
-{
-    if (size < 1) return emitError() << "expected a positive measurement size";
-
-    return success();
-}
-
-//===----------------------------------------------------------------------===//
 // QuantumDialect
 //===----------------------------------------------------------------------===//
 

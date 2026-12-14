@@ -22,6 +22,7 @@
 #include "mlir/Transforms/DialectConversion.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRBase.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRTypes.h"
+#include "quantum-mlir/Dialect/QPU/IR/QPUTypes.h"
 
 #include "llvm/ADT/STLExtras.h"
 

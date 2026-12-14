@@ -35,7 +35,6 @@ namespace {
 std::optional<int64_t> getReferenceSize(Type type)
 {
     if (auto quantum = llvm::dyn_cast<QRegType>(type)) return quantum.getSize();
-    if (auto result = llvm::dyn_cast<RRegType>(type)) return result.getSize();
     return std::nullopt;
 }
 
@@ -154,9 +153,8 @@ FailureOr<ResolvedRegisterAccess> resolveRegisterReference(Value value)
     ResolvedRegisterAccess resolved;
     resolved.count = *extent;
     resolved.segments.push_back({value, 0, 1, uint64_t(*extent)});
-    resolved.hasUnknownProvenance = !llvm::isa<BlockArgument>(value)
-                                    && !value.getDefiningOp<AllocOp>()
-                                    && !value.getDefiningOp<AllocResultOp>();
+    resolved.hasUnknownProvenance =
+        !llvm::isa<BlockArgument>(value) && !value.getDefiningOp<AllocOp>();
     return resolved;
 }
 
@@ -195,10 +193,8 @@ ReferenceOverlap getSegmentOverlap(
                                                  : ReferenceOverlap::Disjoint;
     if (lhs.reg.getType().getTypeID() != rhs.reg.getType().getTypeID())
         return ReferenceOverlap::Disjoint;
-    bool lhsAllocation = lhs.reg.getDefiningOp<AllocOp>()
-                         || lhs.reg.getDefiningOp<AllocResultOp>();
-    bool rhsAllocation = rhs.reg.getDefiningOp<AllocOp>()
-                         || rhs.reg.getDefiningOp<AllocResultOp>();
+    bool lhsAllocation = lhs.reg.getDefiningOp<AllocOp>();
+    bool rhsAllocation = rhs.reg.getDefiningOp<AllocOp>();
     if (lhsAllocation && rhsAllocation) return ReferenceOverlap::Disjoint;
     return ReferenceOverlap::Unknown;
 }

@@ -36,6 +36,28 @@ static void populateDialectQPUSubmodule(nb::module_ m)
         nb::arg("load") = true);
 
     //===--------------------------------------------------------------------===//
+    // MeasurementType
+    //===--------------------------------------------------------------------===//
+    auto measurementType =
+        mlir_type_subclass(m, "MeasurementType", mlirTypeIsAQPUMeasurementType);
+
+    measurementType.def_classmethod(
+        "get",
+        [](nb::object cls, MlirContext context, int64_t size) {
+            CollectDiagnosticsToStringScope scope(context);
+            MlirType type = mlirQPUMeasurementTypeGet(context, size);
+            if (mlirTypeIsNull(type))
+                throw nb::value_error(scope.takeMessage().c_str());
+            return cls(type);
+        },
+        nb::arg("cls"),
+        nb::arg("context").none() = nb::none(),
+        nb::arg("size"));
+    measurementType.def_property_readonly(
+        "size",
+        mlirQPUMeasurementTypeGetSize);
+
+    //===--------------------------------------------------------------------===//
     // TargetAttr
     //===--------------------------------------------------------------------===//
     auto targetAttr =

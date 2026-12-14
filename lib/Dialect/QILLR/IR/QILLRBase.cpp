@@ -5,6 +5,7 @@
 
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRBase.h"
 
+#include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
 #include "quantum-mlir/Dialect/Quantum/IR/QuantumBase.h"
 
 #include <mlir/Dialect/SCF/IR/SCF.h>
