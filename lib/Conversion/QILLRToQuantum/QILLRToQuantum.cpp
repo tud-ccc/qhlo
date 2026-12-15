@@ -49,6 +49,11 @@ struct EraseReferenceOp : OpInterfaceConversionPattern<Interface> {
     }
 };
 
+/// Lifts QILLR references to Quantum state flow after support analysis.
+///
+/// Callable proofs and lifetime checks precede ordered construction. A second,
+/// strict conversion removes retained source identities and rejects surviving
+/// QILLR operations. Failure leaves no usable converted module.
 struct ConvertQILLRToQuantumPass
         : impl::ConvertQILLRToQuantumBase<ConvertQILLRToQuantumPass> {
     void getDependentDialects(DialectRegistry &registry) const override

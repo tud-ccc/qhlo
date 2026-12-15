@@ -59,8 +59,10 @@ bindRegionArguments(Block &source, ConversionPatternRewriter &rewriter)
     return bindings;
 }
 
-/// Calls retain source argument positions; quantum references need not form a
-/// prefix as they do for primitive operations.
+/// Lifts gate calls while preserving source argument positions.
+///
+/// Quantum references may be interleaved with classical arguments. Successor
+/// states follow quantum-formal order, matching the converted gate signature.
 struct CallModel : state_promotion::StateAccessOpInterface::
                        ExternalModel<CallModel, GateCallOp> {
     SmallVector<state_promotion::StateAccess>
@@ -93,6 +95,11 @@ struct CallModel : state_promotion::StateAccessOpInterface::
     }
 };
 
+/// Converts a gate definition to borrowed state arguments and state results.
+///
+/// Source references remain as temporary arguments during body promotion.
+/// Finalization returns the latest formal states; cleanup removes the temporary
+/// references before the converted gate becomes externally visible.
 struct GateRegionModel : state_promotion::StateRegionOpInterface::
                              ExternalModel<GateRegionModel, GateOp> {
     SmallVector<state_promotion::StateRoot>
@@ -162,6 +169,10 @@ struct GateRegionModel : state_promotion::StateRegionOpInterface::
     { cleanupQuantumStateRegions(converted, rewriter); }
 };
 
+/// Describes the enclosing states consumed by a controlled region.
+///
+/// The access includes controls and targets; the body receives independent
+/// borrowed bindings for its target arguments.
 struct ControlAccessModel : state_promotion::StateAccessOpInterface::
                                 ExternalModel<ControlAccessModel, CtrlOp> {
     SmallVector<state_promotion::StateAccess>
@@ -171,6 +182,10 @@ struct ControlAccessModel : state_promotion::StateAccessOpInterface::
     { return getScopeUnsupportedReason(op); }
 };
 
+/// Converts a controlled body with independent borrowed target bindings.
+///
+/// The body yields updated targets while Quantum control semantics forward the
+/// controls. The enclosing access receives successors for every supplied state.
 struct ControlRegionModel : state_promotion::StateRegionOpInterface::
                                 ExternalModel<ControlRegionModel, CtrlOp> {
     SmallVector<state_promotion::StateRoot>

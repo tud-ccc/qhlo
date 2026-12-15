@@ -30,10 +30,12 @@ struct StatePartitionArgument {
     SmallVector<StatePartitionPiece> pieces;
 };
 
-/// Geometry and ordered correspondence only. No target types, current states,
-/// lifetime facts, source operations, or rewriter are retained. Unselected
-/// pieces of each root remain available for reconstruction. Union arguments
-/// each name one distinct piece, in first-encounter order.
+/// Describes root boundaries and their correspondence to logical operands.
+///
+/// A partitioning contains access geometry without retaining current states,
+/// target types, lifetime facts, or a rewriter. Unselected pieces remain
+/// available for reconstructing each root after an access. Under the union
+/// policy, each argument names one distinct piece in first-encounter order.
 struct StatePartitioning {
     SmallVector<StatePartition> roots;
     SmallVector<StatePartitionArgument> arguments;
@@ -47,10 +49,14 @@ struct StatePartitioning {
     SmallVector<int64_t> getArgumentPieceExtents(unsigned argument) const;
 };
 
-/// Compute a partitioning without inspecting or mutating IR. Root identities
-/// must be unique and their extents positive; references must describe known,
-/// bounded progressions. Only accessed roots appear in encounter order.
-/// Failure publishes no partial result and reports a diagnostic-free reason.
+/// Computes access boundaries and operand wiring without inspecting IR.
+///
+/// Checks unique roots with positive extents, known bounded references, and the
+/// requested overlap policy. Only accessed roots appear, in encounter order.
+///
+/// @param[out]         reason  Unsupported-access reason on failure.
+///
+/// @return A complete partitioning, or failure without emitting diagnostics.
 FailureOr<StatePartitioning> computeStatePartitioning(
     ArrayRef<StateRoot> roots,
     ArrayRef<StateReference> references,

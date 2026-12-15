@@ -11,22 +11,33 @@
 namespace mlir {
 namespace state_promotion {
 
-/// Target construction only. StatePartitioning supplies access geometry;
-/// the driver and materializer coordinate state lookup and reconstruction. For
-/// consuming state, policies must preserve partition ownership without copying
-/// root state; classical policies may materialize snapshots.
+/// Abstract base class for constructing promoted state values.
+///
+/// The policy supplies target types and operations. StatePartitioning
+/// determines the access geometry, while StatePromotionDriver owns the current
+/// states. Splitting and merging consuming state must preserve ownership of
+/// every piece.
 class StatePromotionPolicy {
 public:
     virtual ~StatePromotionPolicy() = default;
+    /// Gets the target type for @p extent locations of @p referenceType .
     virtual Type getStateType(Type referenceType, int64_t extent) const = 0;
+    /// Materializes the initial contents of the owned @p root .
     virtual Value createInitialState(
         StateRoot root,
         ConversionPatternRewriter &rewriter) const = 0;
+    /// Splits @p input into pieces in the order specified by @p counts .
+    ///
+    /// @pre    The positive piece extents cover the complete input state.
+    /// @post   Each input location belongs to exactly one returned piece.
     virtual SmallVector<Value> split(
         Location loc,
         Value input,
         ArrayRef<int64_t> counts,
         ConversionPatternRewriter &rewriter) const = 0;
+    /// Joins @p inputs in operand order into a state of @p type .
+    ///
+    /// @pre    The inputs are disjoint and together have the requested extent.
     virtual Value merge(
         Location loc,
         Type type,
@@ -34,34 +45,49 @@ public:
         ConversionPatternRewriter &rewriter) const = 0;
 };
 
+/// Tracks the current contents and lifetime of one storage root.
+///
+/// A null current value marks an ended lifetime. Borrowed roots may be updated
+/// within a region, but only their enclosing owner may end their lifetime.
 struct RootState {
     Value current;
     int64_t extent;
     bool owned = true;
 };
 
-/// Owns current states and ordered promotion for one conversion invocation.
-/// Access partitioning is pure; materialization returns successor states for
-/// this driver to record. The
-/// protocol jointly constructs disjoint logical operands or a union of selected
-/// pieces, possibly spanning several roots, and handles whole-root lifetime
-/// ends. Source references remain alive until strict cleanup.
-/// Analyze before construction, disable pattern rollback and folding, and keep
-/// the driver and policy alive until conversion completes. Pattern invocations
-/// must follow source order; the driver checks this before mutating state.
+/// Promotes reference accesses to state SSA values in source order.
+///
+/// The driver associates storage roots with their latest states, partitions all
+/// accesses of an operation together, and records the resulting successor
+/// states. Region models establish independent borrowed environments for nested
+/// bodies. Source references retain their identity until the conversion removes
+/// them.
+///
+/// The environment is updated alongside IR construction and cannot be rolled
+/// back independently. The driver enforces source order within each block.
+///
+/// @pre    Support and disjointness checks succeed before applying patterns.
+/// @pre    Pattern rollback and folding are disabled during conversion.
+/// @pre    The driver and its policy outlive every registered pattern.
 class StatePromotionDriver {
 public:
     explicit StatePromotionDriver(const StatePromotionPolicy &policy)
             : policy(policy)
     {}
 
-    /// Check modeled operations and source lifetimes without mutation. Reports
-    /// errors for unsupported models; callers check unmodeled source
-    /// operations and prove that distinct borrowed entry roots are disjoint.
+    /// Checks modeled operations and source lifetimes within @p scope .
+    ///
+    /// The caller checks unmodeled operations and proves borrowed-root
+    /// disjointness separately. Unsupported models and lifetimes are diagnosed.
+    ///
+    /// @post   The source IR is unchanged.
+    /// @return Success if all modeled operations and lifetimes are supported.
     LogicalResult analyze(Operation* scope) const;
     bool isPromoted(Value root) const { return roots.contains(root); }
     bool isPromotedRegion(Operation* op) const
     { return promotedRegions.contains(op); }
+    /// Adds interface conversion patterns that retain a reference to this
+    /// driver.
     void populatePatterns(RewritePatternSet &patterns);
 
     LogicalResult
@@ -75,6 +101,10 @@ public:
         ConversionPatternRewriter &rewriter);
 
 private:
+    /// Converts each modeled region in an independent borrowed environment.
+    ///
+    /// The enclosing environment is restored before finalization and reference
+    /// cleanup. Region models own entry bindings and terminator reconstruction.
     FailureOr<StateAccessRewrite> convertRegion(
         StateRegionOpInterface op,
         ValueRange states,
@@ -85,7 +115,10 @@ private:
     void finishOperation(Operation* op);
     const StatePromotionPolicy &policy;
     llvm::DenseMap<Value, RootState> roots;
+    /// Cursors avoid rescanning already promoted operations in each block.
     llvm::DenseMap<Block*, Operation*> nextOperations;
+    /// Target regions may be inspected while nested construction is in
+    /// progress.
     llvm::DenseSet<Operation*> promotedRegions;
 };
 } // namespace state_promotion

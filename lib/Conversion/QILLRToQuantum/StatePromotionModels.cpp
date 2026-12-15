@@ -14,6 +14,8 @@
 namespace mlir {
 namespace qillr {
 namespace {
+/// Describes owned QILLR storage for target-specific initial-state
+/// construction.
 struct AllocModel : state_promotion::StateRootOpInterface::
                         ExternalModel<AllocModel, AllocOp> {
     state_promotion::StateRoot getStateRoot(Operation* op) const
@@ -25,6 +27,10 @@ struct AllocModel : state_promotion::StateRootOpInterface::
     { return getScopeUnsupportedReason(op); }
 };
 
+/// Resolves a QILLR view into ordered storage segments without reading state.
+///
+/// Views retain storage identity across updates. The driver looks up the latest
+/// contents when an access is promoted, rather than when a view is constructed.
 template<typename Op>
 struct ReferenceModel : state_promotion::StateReferenceOpInterface::
                             ExternalModel<ReferenceModel<Op>, Op> {
@@ -52,6 +58,11 @@ struct ReferenceModel : state_promotion::StateReferenceOpInterface::
     }
 };
 
+/// Lifts a primitive using jointly materialized, disjoint quantum operands.
+///
+/// Quantum operands form a prefix; trailing classical operands and attributes
+/// are forwarded. Matching extents are required because broadcasting is not
+/// expanded by this model.
 template<typename SourceOp, typename TargetOp>
 struct PrimitiveModel
         : state_promotion::StateAccessOpInterface::
@@ -93,6 +104,9 @@ struct PrimitiveModel
     }
 };
 
+/// Lifts a barrier over the union of its selected quantum locations.
+///
+/// Overlapping aliases contribute each state piece once, preserving linearity.
 struct BarrierModel : state_promotion::StateAccessOpInterface::
                           ExternalModel<BarrierModel, BarrierOp> {
     SmallVector<state_promotion::StateAccess>
@@ -118,6 +132,7 @@ struct BarrierModel : state_promotion::StateAccessOpInterface::
     }
 };
 
+/// Separates a measurement's successor state from its immutable SSA outcome.
 struct MeasureModel : state_promotion::StateAccessOpInterface::
                           ExternalModel<MeasureModel, MeasureOp> {
     SmallVector<state_promotion::StateAccess>

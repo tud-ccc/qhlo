@@ -5,8 +5,11 @@
 #include "quantum-mlir/Transforms/StatePromotion.h"
 
 namespace mlir::qillr {
-/// Emit Quantum state values; access geometry and state ownership remain in
-/// the generic partitioner and promotion driver.
+/// Implements StatePromotionPolicy using Quantum state operations.
+///
+/// Each source allocation creates one Quantum allocation of the same extent.
+/// Split and merge operations express access wiring without introducing new
+/// storage. Current-state lookup and ownership remain with the generic driver.
 class QuantumStatePromotionPolicy final
         : public state_promotion::StatePromotionPolicy {
 public:

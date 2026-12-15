@@ -39,8 +39,14 @@ resolveReference(Value reference, const StateEnvironment &roots)
     return failure();
 }
 
-/// Materialize a checked partitioning. State lookup and environment updates
-/// belong to the driver; the materializer retains only emission-local values.
+/// Materializes the gather and scatter wiring of one checked state access.
+///
+/// Gathering retains unselected pieces while assembling logical operands.
+/// Scattering replaces the selected pieces and reconstructs the complete roots.
+/// Current-state lookup and environment updates remain with the driver.
+///
+/// @pre    The partitioning and policy outlive this materializer.
+/// @pre    gather() is called once, followed by scatter() once.
 class StatePartitionMaterializer {
 public:
     StatePartitionMaterializer(
@@ -50,6 +56,9 @@ public:
               policy(policy)
     {}
 
+    /// Assembles logical operands from @p incoming states in root order.
+    ///
+    /// @pre    There is one incoming state per partitioned root.
     SmallVector<Value> gather(
         ConversionPatternRewriter &rewriter,
         Location loc,
@@ -78,6 +87,9 @@ public:
         return arguments;
     }
 
+    /// Reconstructs root states from @p results and the retained remainder.
+    ///
+    /// @pre    Results correspond to the operands returned by gather().
     SmallVector<Value> scatter(
         ConversionPatternRewriter &rewriter,
         Location loc,

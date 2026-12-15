@@ -9,11 +9,21 @@
 #include "llvm/ADT/DenseSet.h"
 
 namespace mlir::qillr {
-/// Proves entry-root disjointness from the closed set of private gate callers.
-/// The result is valid only for the unmodified source IR.
+/// Proves the borrowed-root contracts of QILLR gates.
+///
+/// Private gates acquire disjoint-formal proofs when all symbol uses are calls
+/// with disjoint actual arguments. Proofs propagate between gates to a fixed
+/// point. Controlled calls additionally require a proven-unitary callee.
+///
+/// @pre    The source IR remains unchanged while the analysis is used.
 class CallableBindingAnalysis {
 public:
+    /// Collects disjoint-formal proofs for gates within @p scope .
     explicit CallableBindingAnalysis(Operation* scope);
+
+    /// Diagnoses missing disjointness and controlled-callee unitarity proofs.
+    ///
+    /// @return Success if all required callable contracts are proven.
     LogicalResult check() const;
 
 private:

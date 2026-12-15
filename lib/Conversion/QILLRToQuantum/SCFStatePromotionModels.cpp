@@ -66,6 +66,10 @@ static StringRef getSCFUnsupportedReason(Operation* op)
     return {};
 }
 
+/// Summarizes an SCF operation's captured roots as whole-root transitions.
+///
+/// Capture order determines the state order used by all entries and exits.
+/// Nested region accesses supply their own summaries of enclosing state.
 template<typename Op>
 struct StructuredAccessModel
         : state_promotion::StateAccessOpInterface::
@@ -112,6 +116,17 @@ static SmallVector<state_promotion::StateBinding> bindCapturedRoots(
     return bindings;
 }
 
+/// Threads borrowed whole-root states through supported SCF regions.
+///
+/// Branches capture incoming states, while loops append state operands and
+/// block arguments. Each region is promoted independently, and finalization
+/// appends its latest states to the original terminator operands. Unchanged
+/// paths forward their incoming state, including loop exits that skip the after
+/// region.
+///
+/// The original classical signature is preserved. Region-local allocations must
+/// be released within the same region execution; captured roots remain
+/// borrowed.
 template<typename Op>
 struct StructuredRegionModel
         : state_promotion::StateRegionOpInterface::
