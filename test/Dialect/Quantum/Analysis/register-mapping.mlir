@@ -141,7 +141,7 @@ module attributes {test.case = "primitive_results"} {
     %r = "quantum.Rz"(%q, %angle) {test.id = "rotate"} : (!quantum.qubit<4>, f64) -> !quantum.qubit<4>
     %a, %b = "quantum.split"(%r) {test.id = "split"} : (!quantum.qubit<4>) -> (!quantum.qubit<1>, !quantum.qubit<3>)
     %m = "quantum.merge"(%a, %b) {test.id = "merge"} : (!quantum.qubit<1>, !quantum.qubit<3>) -> !quantum.qubit<4>
-    %bits, %out = "quantum.measure"(%m) {test.id = "measure"} : (!quantum.qubit<4>) -> (!quantum.measurement<4>, !quantum.qubit<4>)
+    %bits, %out = "quantum.measure"(%m) {test.id = "measure"} : (!quantum.qubit<4>) -> (!qpu.measurement<4>, !quantum.qubit<4>)
     return
   }
 }
@@ -185,10 +185,9 @@ module attributes {test.case = "physical_identity"} {
     %r = "quantum.reset"(%m) {test.id = "reset"} : (!quantum.qubit<4>) -> !quantum.qubit<4>
     %p, %x, %y = "quantum.barrier"(%r, %a01, %a23) {test.id = "barrier"} : (!quantum.qubit<4>, !quantum.qubit<2>, !quantum.qubit<2>) -> (!quantum.qubit<4>, !quantum.qubit<2>, !quantum.qubit<2>)
     %s0, %s1 = "quantum.SWAP"(%x, %y) {test.id = "swap"} : (!quantum.qubit<2>, !quantum.qubit<2>) -> (!quantum.qubit<2>, !quantum.qubit<2>)
-    %bits, %q = "quantum.measure"(%p) {test.id = "measure"} : (!quantum.qubit<4>) -> (!quantum.measurement<4>, !quantum.qubit<4>)
-    "quantum.deallocate"(%q) {test.id = "deallocate"} : (!quantum.qubit<4>) -> ()
-    "quantum.deallocate"(%s0) : (!quantum.qubit<2>) -> ()
-    "quantum.deallocate"(%s1) : (!quantum.qubit<2>) -> ()
+    %bits, %q = "quantum.measure"(%p) {test.id = "measure"} : (!quantum.qubit<4>) -> (!qpu.measurement<4>, !quantum.qubit<4>)
+    %whole = quantum.merge %q, %s0, %s1 : (!quantum.qubit<4>, !quantum.qubit<2>, !quantum.qubit<2>) -> !quantum.qubit<8>
+    quantum.dealloc %whole : !quantum.qubit<8>
     return
   }
 }

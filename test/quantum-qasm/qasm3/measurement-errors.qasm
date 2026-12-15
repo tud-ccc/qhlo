@@ -1,89 +1,137 @@
-// RUN: quantum-qasm %s -split-input-file -verify-diagnostics
-// RUN: not quantum-qasm %s -split-input-file 2>&1 | FileCheck %s --check-prefix=NO-IR
+// RUN: not quantum-qasm -split-input-file %s 2>&1 | FileCheck %s --implicit-check-not=qpu.module
 
-// NO-IR-NOT: qpu.module
-
-// Source index.
 OPENQASM 3.0;
-qubit[2] q;
-bit c;
-// expected-error @+1 {{expected a constant measurement index within the register}}
-measure q[2] -> c;
+qubit[2] q; bit c; measure q[2] -> c;
+// CHECK: error: index is outside the source extent
 
 // -----
 
-// Destination index.
 OPENQASM 3.0;
-qubit q;
-bit[2] c;
-// expected-error @+1 {{expected a constant measurement index within the register}}
-measure q -> c[2];
+qubit q; bit[2] c; measure q -> c[2];
+// CHECK: error: index is outside the source extent
 
 // -----
 
-// Range.
 OPENQASM 3.0;
-qubit[2] q;
-bit[2] c;
-// expected-error @+1 {{range step must not be zero}}
-measure q[0:0:1] -> c;
+qubit[2] q; bit[2] c; measure q[0:0:1] -> c;
+// CHECK: error: range step cannot be zero
 
 // -----
 
-// Size.
 OPENQASM 3.0;
-qubit[2] q;
-bit c;
-// expected-error @+1 {{measurement source and destination sizes must match}}
-measure q -> c;
+qubit[2] q; bit c; measure q -> c;
+// CHECK: error: measurement source and destination shapes must match
 
 // -----
 
-// Hardware.
 OPENQASM 3.0;
-// expected-error @+1 {{hardware qubit operands are not supported}}
+qubit q; bit[1] c; c = measure q;
+// CHECK: error: measurement source and destination shapes must match
+
+// -----
+
+OPENQASM 3.0;
+qubit[1] q; bit c; c = measure q;
+// CHECK: error: measurement source and destination shapes must match
+
+// -----
+
+OPENQASM 3.0;
+qubit[2] q; bit[3] c = measure q;
+// CHECK: error: measurement source and destination shapes must match
+
+// -----
+
+OPENQASM 3.0;
+qubit[2] q; bit[3] c; c = measure q;
+// CHECK: error: measurement source and destination shapes must match
+
+// -----
+
+OPENQASM 3.0;
+qubit q; bool c = measure q;
+// CHECK: error: measurement destination must have bit type
+
+// -----
+
+OPENQASM 3.0;
+qubit q; uint[1] c; measure q -> c;
+// CHECK: error: measurement destination must have bit type
+
+// -----
+
+OPENQASM 3.0;
+qubit q; const bit c = measure q;
+// CHECK: error: constant initializer depends on runtime values
+
+// -----
+
+OPENQASM 3.0;
+qubit q; const bit c = 0; c = measure q;
+// CHECK: error: assignment target is not writable classical storage
+
+// -----
+
+OPENQASM 3.0;
+qubit q; const bit[2] c = "00"; measure q -> c[0];
+// CHECK: error: assignment target is not writable classical storage
+
+// -----
+
+OPENQASM 3.0;
+qubit[2] q; int i; measure q[i];
+// CHECK: error: runtime quantum indexing is not supported
+
+// -----
+
+OPENQASM 3.0;
+bit c; measure c;
+// CHECK: error: measurement requires quantum operands
+
+// -----
+
+OPENQASM 3.0;
+qubit q; bit c; c += measure q;
+// CHECK: error: measurement compound assignment is not supported
+
+// -----
+
+OPENQASM 3.0;
+qubit q; bit c; c ^= measure q;
+// CHECK: error: measurement compound assignment is not supported
+
+// -----
+
+OPENQASM 3.0;
+qubit q; gate g a {} bit c; c = g() q;
+// CHECK: error: gate applications do not produce expression values
+
+// -----
+
+OPENQASM 3.0;
+qubit q; gate g a {} bit c; g() q -> c;
+// CHECK: error: gate applications do not produce expression values
+
+// -----
+
+OPENQASM 3.0;
+qubit q; float f; f = sin(1) q;
+// CHECK: error: built-in functions do not accept quantum operands
+
+// -----
+
+OPENQASM 3.0;
+qubit q; bit c; sin(1) q -> c;
+// CHECK: error: built-in functions do not accept quantum operands
+
+// -----
+
+OPENQASM 3.0;
+qubit q; bit c; measure q -> q;
+// CHECK: error: assignment target is not writable classical storage
+
+// -----
+
+OPENQASM 3.0;
 measure $0;
-
-// -----
-
-// Assignment index.
-OPENQASM 3.0;
-qubit q;
-bit[2] c;
-// expected-error @+1 {{expected a constant measurement index within the register}}
-c[2] = measure q;
-
-// -----
-
-// Compound add.
-OPENQASM 3.0;
-qubit q;
-bit c;
-// expected-error @+1 {{compound assignment operators are not supported}}
-c += measure q;
-
-// -----
-
-// Compound xor.
-OPENQASM 3.0;
-qubit q;
-bit c;
-// expected-error @+1 {{compound assignment operators are not supported}}
-c ^= measure q;
-
-// -----
-
-// Classical.
-OPENQASM 3.0;
-bit c;
-// expected-error @+1 {{assignment requires a mutable scalar variable}}
-c = 0;
-
-// -----
-
-// Quantum call.
-OPENQASM 3.0;
-qubit q;
-bit c;
-// expected-error @+1 {{quantum call assignments are not supported}}
-c = foo() q;
+// CHECK: error: hardware qubit operands are not supported

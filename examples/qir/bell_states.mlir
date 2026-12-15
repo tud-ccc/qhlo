@@ -12,8 +12,6 @@ module {
       %q1 = "qillr.alloc"() : () -> (!qillr.qreg<1>)
 
       // Allocate result registers
-      %res0 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
-      %res1 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
 
       // Prepare Bell states based on loop index
       %zero  = arith.constant 0 : index
@@ -50,12 +48,12 @@ module {
       }
 
       // Measure the qubits
-      "qillr.measure"(%q0, %res0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-      "qillr.measure"(%q1, %res1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+      %res0 = qillr.measure %q0 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+      %res1 = qillr.measure %q1 : (!qillr.qreg<1>) -> !qpu.measurement<1>
 
       // Convert measurement results to classical bits via tensor extraction
-      %m_out0_tensor = "qpu.to_bits"(%res0) : (!qillr.rreg<1>) -> tensor<1xi1>
-      %m_out1_tensor = "qpu.to_bits"(%res1) : (!qillr.rreg<1>) -> tensor<1xi1>
+      %m_out0_tensor = "qpu.to_bits"(%res0) : (!qpu.measurement<1>) -> tensor<1xi1>
+      %m_out1_tensor = "qpu.to_bits"(%res1) : (!qpu.measurement<1>) -> tensor<1xi1>
       %idx = arith.constant 0 : index
       %m_out0 = tensor.extract %m_out0_tensor[%idx] : tensor<1xi1>
       %m_out1 = tensor.extract %m_out1_tensor[%idx] : tensor<1xi1>

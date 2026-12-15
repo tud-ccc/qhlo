@@ -92,32 +92,22 @@ configure_file(
 set(LLVM_REQUIRES_RTTI ON)
 set(LLVM_REQUIRES_EH ON)
 
-add_mlir_library(QuantumQASM2Frontend
+add_library(QuantumQASM2Frontend
     QASM2Frontend.cpp
-    QASM2Visitor.cpp
+    QASM2ASTBuilder.cpp
+)
 
-    EXCLUDE_FROM_LIBMLIR
+llvm_update_compile_flags(QuantumQASM2Frontend)
 
-    LINK_LIBS
+target_link_libraries(QuantumQASM2Frontend
     PRIVATE
         QuantumQASM2Parser
-
     PUBLIC
-        QuantumQASMCommon
-        QuantumIR
-        MLIRArithDialect
-        MLIRFuncDialect
-        MLIRMathDialect
-        MLIRSCFDialect
-        MLIRTensorDialect
-        MLIRIR
-        MLIRSupport
-        LLVMSupport
+        QuantumQASMAST
+        QuantumQASMParsing
 )
 
 target_include_directories(QuantumQASM2Frontend
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    PRIVATE
-        "${QASM2_GENERATED_RESOURCE_DIR}"
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/../..>
 )

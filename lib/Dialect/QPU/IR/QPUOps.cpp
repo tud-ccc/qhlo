@@ -237,15 +237,20 @@ void BitsEqOp::getEffects(
 // ToBitsOp
 //===----------------------------------------------------------------------===//
 
+LogicalResult ToBitsOp::verify()
+{
+    auto source = llvm::cast<MeasurementSourceInterface>(getSrc().getType());
+    auto destination = llvm::cast<ShapedType>(getDst().getType());
+    if (!destination.isDynamicDim(0)
+        && destination.getDimSize(0) != source.getSize())
+        return emitOpError(
+            "destination extent must match measurement source extent");
+    return success();
+}
+
 void ToBitsOp::getEffects(
     llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &effects)
 {
-    auto source = llvm::cast<MeasurementSourceInterface>(getSrc().getType());
-    if (source.isMutable())
-        effects.emplace_back(
-            mlir::MemoryEffects::Read::get(),
-            &getSrcMutable());
-
     auto dst = mlir::cast<mlir::OpResult>(getDst());
     if (!llvm::isa<mlir::MemRefType>(dst.getType())) return;
 

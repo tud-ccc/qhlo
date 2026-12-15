@@ -51,25 +51,6 @@ static void populateDialectQILLRSubmodule(nb::module_ m)
         nb::arg("context").none() = nb::none());
 
     qregType.def_property_readonly("size", mlirQRegTypeGetSize);
-
-    //===--------------------------------------------------------------------===//
-    // RRegType
-    //===--------------------------------------------------------------------===//
-    auto rregType = mlir_type_subclass(m, "RRegType", mlirTypeIsARRegType);
-
-    rregType.def_classmethod(
-        "get",
-        [](nb::object cls, int64_t size, MlirContext context) {
-            CollectDiagnosticsToStringScope scope(context);
-            MlirType type = mlirRRegTypeGet(context, size);
-            if (mlirTypeIsNull(type))
-                throw nb::value_error(scope.takeMessage().c_str());
-            return cls(type);
-        },
-        nb::arg("cls"),
-        nb::arg("size"),
-        nb::arg("context").none() = nb::none());
-    rregType.def_property_readonly("size", mlirRRegTypeGetSize);
 }
 
 NB_MODULE(_mlirDialectsQILLR, m)

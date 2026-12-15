@@ -8,6 +8,7 @@
 #define QUANTUM_OPS
 
 include "quantum-mlir/Dialect/Quantum/IR/QuantumTypes.td"
+include "quantum-mlir/Dialect/QPU/IR/QPUTypes.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferAffineSupportInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferRegisterMappingInterface.td"
 include "quantum-mlir/Dialect/Quantum/Interfaces/InferPhasePolynomialInterface.td"
@@ -260,8 +261,8 @@ def Quantum_AllocOp : Memory_Op<
   let results = (outs Quantum_QubitType:$result);
 }
 
-def Quantum_DeallocateOp : Memory_Op<
-  "deallocate",
+def Quantum_DeallocOp : Memory_Op<
+  "dealloc",
   [
     DeclareOpInterfaceMethods<InferAffineSupportInterface>,
     MemoryEffects<[
@@ -274,18 +275,12 @@ def Quantum_DeallocateOp : Memory_Op<
     NoClone
   ]> {
     let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
-  let summary = "Deallocate a quantum register.";
-    let description = [{
-    Use this operation on all qubit registers that are not measured.
-    Deallocated qubits no longer can be used.
-
-    Example:
-    
-    ```mlir
-    %q0 = quantum.alloc : !quantum.qubit<5> 
-    %quantum.deallocate (%q0) : !quantum.qubit<5> -> ()
-    ```
-    }];
+  let summary = "Release complete quantum register allocations.";
+  let description = [{
+    The operand must cover complete original allocations, merged if necessary.
+    Releasing fragments or accessing released qubits is invalid. Producers must
+    uphold this lifetime contract; verification does not prove ownership.
+  }];
 
     let arguments = (ins
       Quantum_QubitType:$input
@@ -1028,14 +1023,15 @@ def Quantum_MeasureOp : Memory_Op<
   ]> {
     let assemblyFormat = [{ $input attr-dict `:` functional-type(operands, results) }];
   let summary = "Measure a qubit register of size N.";
+  let hasVerifier = 1;
     let description = [{
-      %q0 = quantum.allocate : !quantum.qubit<2>
-      %m, %qm = quantum.measure (%q0) : !quantum.qubit<2> -> (!quantum.measurement<2>, !quantum.qubit<2>)
+      %q0 = quantum.alloc : !quantum.qubit<2>
+      %m, %qm = quantum.measure %q0 : (!quantum.qubit<2>) -> (!qpu.measurement<2>, !quantum.qubit<2>)
     }];
 
     let arguments = (ins Quantum_QubitType:$input);
     let results = (outs
-      Quantum_MeasurementType:$measurement,
+      QPU_MeasurementType:$measurement,
       Quantum_QubitType:$result
     );
 }

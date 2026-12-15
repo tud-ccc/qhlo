@@ -1,31 +1,32 @@
-// RUN: quantum-opt %s | FileCheck %s
+// RUN: quantum-opt %s | quantum-opt | FileCheck %s
 
-// A large selection stays compact and does not materialize an index array.
-// Stop is a bound; 1000 is not selected by this progression.
+// A large strided view stays compact, including when its last element is 999.
+// CHECK-LABEL: @large(
 func.func @large(%q: !qillr.qreg<1000>) {
-  // CHECK-LABEL: @large
-  // CHECK: qillr.H %{{.*}}[1:2:1000]
-  "qillr.H"(%q) <{inputAccesses = [#qillr.range<start = 1, stop = 1000, stride = 2>]}>
-    : (!qillr.qreg<1000>) -> ()
+  // CHECK: %[[S:.*]] = qillr.subview %{{.*}}[1] [999] [2] : !qillr.qreg<1000> -> !qillr.qreg<500>
+  %s = qillr.subview %q[1] [999] [2] : !qillr.qreg<1000> -> !qillr.qreg<500>
+  // CHECK-NEXT: qillr.H %[[S]] : !qillr.qreg<500>
+  qillr.H %s : !qillr.qreg<500>
   return
 }
 
 // Bounding intervals overlap, but the selected storage locations do not.
-// Duplicate checking must reason about strides rather than interval hulls.
+// CHECK-LABEL: @interleaved(
 func.func @interleaved(%q: !qillr.qreg<8>) {
-  // CHECK-LABEL: @interleaved
-  // CHECK: qillr.H (%{{.*}}[0:2:6], %{{.*}}[1:2:7])
-  "qillr.H"(%q, %q) <{inputAccesses = [
-    #qillr.range<start = 0, stop = 6, stride = 2>,
-    #qillr.range<start = 1, stop = 7, stride = 2>
-  ]}> : (!qillr.qreg<8>, !qillr.qreg<8>) -> ()
+  %even = qillr.subview %q[0] [6] [2] : !qillr.qreg<8> -> !qillr.qreg<4>
+  %odd = qillr.subview %q[1] [7] [2] : !qillr.qreg<8> -> !qillr.qreg<4>
+  // CHECK: %[[BOTH:.*]] = qillr.concat %{{.*}}, %{{.*}} : (!qillr.qreg<4>, !qillr.qreg<4>) -> !qillr.qreg<8>
+  %both = qillr.concat %even, %odd : (!qillr.qreg<4>, !qillr.qreg<4>) -> !qillr.qreg<8>
+  // CHECK-NEXT: qillr.H %[[BOTH]] : !qillr.qreg<8>
+  qillr.H %both : !qillr.qreg<8>
   return
 }
 
-// The stride magnitude must not cause signed overflow during resolution.
+// CHECK-LABEL: @extreme_stride(
 func.func @extreme_stride(%q: !qillr.qreg<1>) {
-  // CHECK-LABEL: @extreme_stride
-  "qillr.H"(%q) <{inputAccesses = [#qillr.range<start = 0, stop = 0, stride = -9223372036854775808>]}>
-    : (!qillr.qreg<1>) -> ()
+  // CHECK: %[[S:.*]] = qillr.subview %{{.*}}[0] [0] [-9223372036854775808] : !qillr.qreg<1> -> !qillr.qreg<1>
+  %s = qillr.subview %q[0] [0] [-9223372036854775808] : !qillr.qreg<1> -> !qillr.qreg<1>
+  // CHECK-NEXT: qillr.H %[[S]] : !qillr.qreg<1>
+  qillr.H %s : !qillr.qreg<1>
   return
 }

@@ -22,9 +22,9 @@
 // CHECK-NEXT: %[[H2:.*]] = quantum.H %[[Z]]
 // CHECK-NEXT: %[[BARRIER4:.*]]:2 = quantum.barrier (%[[H2]], %[[BARRIER3]]#1)
 // CHECK-NEXT: %[[MERGED:.*]] = quantum.merge %[[BARRIER4]]#0, %[[BARRIER4]]#1
-// CHECK-NEXT: %[[MEAS:.*]], %[[MEASURED_Q:.*]] = quantum.measure %[[MERGED]] : (!quantum.qubit<2>) -> (!quantum.measurement<2>, !quantum.qubit<2>)
-// CHECK-NEXT: %[[BITS:.*]] = qpu.to_bits %[[MEAS]] : !quantum.measurement<2> to tensor<2xi1>
-// CHECK-NEXT: quantum.deallocate %[[MEASURED_Q]] : !quantum.qubit<2>
+// CHECK-NEXT: %[[MEAS:.*]], %[[MEASURED_Q:.*]] = quantum.measure %[[MERGED]] : (!quantum.qubit<2>) -> (!qpu.measurement<2>, !quantum.qubit<2>)
+// CHECK-NEXT: %[[BITS:.*]] = qpu.to_bits %[[MEAS]] : !qpu.measurement<2> to tensor<2xi1>
+// CHECK-NEXT: quantum.dealloc %[[MEASURED_Q]] : !quantum.qubit<2>
 // CHECK-NEXT: qpu.return %[[BITS]] : tensor<2xi1>
 
 // CHECK-LABEL: func.func @qasm_main() -> tensor<2xi1>

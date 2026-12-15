@@ -37,9 +37,9 @@ c[5:-2:1] = measure q[0:2:4];
 // CHECK: quantum.H{{.*}} : !quantum.qubit<3>
 // CHECK: quantum.split{{.*}} : (!quantum.qubit<3>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>)
 // CHECK-COUNT-3: quantum.CNOT
-// CHECK: quantum.measure{{.*}} : (!quantum.qubit<3>) -> (!quantum.measurement<3>, !quantum.qubit<3>)
+// CHECK: quantum.measure{{.*}} : (!quantum.qubit<3>) -> (!qpu.measurement<3>, !quantum.qubit<3>)
 // CHECK: tensor.insert_slice {{.*}}[1] [3] [2]
-// CHECK: quantum.measure{{.*}} : (!quantum.qubit<3>) -> (!quantum.measurement<3>, !quantum.qubit<3>)
+// CHECK: quantum.measure{{.*}} : (!quantum.qubit<3>) -> (!qpu.measurement<3>, !quantum.qubit<3>)
 // CHECK: tensor.extract_slice {{.*}}[0] [1] [1]
 // CHECK-NEXT: tensor.insert_slice {{.*}}[5] [1] [1]
 // CHECK-NEXT: tensor.extract_slice {{.*}}[1] [1] [1]
@@ -92,5 +92,5 @@ reset q[-2:-1];
 // CHECK: quantum.H{{.*}} : !quantum.qubit<6>
 // CHECK: quantum.reset{{.*}} : !quantum.qubit<4> -> !quantum.qubit<4>
 // CHECK: quantum.reset{{.*}} : !quantum.qubit<2> -> !quantum.qubit<2>
-// CHECK: quantum.measure{{.*}} : (!quantum.qubit<6>) -> (!quantum.measurement<6>, !quantum.qubit<6>)
+// CHECK: quantum.measure{{.*}} : (!quantum.qubit<6>) -> (!qpu.measurement<6>, !quantum.qubit<6>)
 // CHECK: quantum.H{{.*}} : !quantum.qubit<2>

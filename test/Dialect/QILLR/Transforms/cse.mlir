@@ -1,48 +1,19 @@
-// RUN: quantum-opt %s -cse -split-input-file | FileCheck %s
-// --debug -mlir-print-ir-after-all
+// RUN: quantum-opt %s --cse | FileCheck %s
 
-// CHECK-LABEL: @single_read_replaced
-func.func public @single_read_replaced() -> (tensor<1xi1>, tensor<1xi1>) {
-// CHECK: %[[q:.+]] = qillr.alloc : !qillr.qreg<1>
-%0 = "qillr.alloc"() : () -> !qillr.qreg<1>
-// CHECK: %[[r:.+]] = qillr.ralloc : !qillr.rreg<1>
-%1 = "qillr.ralloc"() : () -> !qillr.rreg<1>
-// CHECK: qillr.measure %[[q]], %[[r]] : !qillr.qreg<1>, !qillr.rreg<1>
-"qillr.measure"(%0, %1) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-// CHECK: %[[m1:.+]] = qpu.to_bits %[[r]] : !qillr.rreg<1> to tensor<1xi1>
-%3 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK-NOT: qpu.to_bits %[[r]] : !qillr.rreg<1> to tensor<1xi1>
-%5 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK: qillr.reset %[[q]] : !qillr.qreg<1>
-"qillr.reset"(%0) <{index = []}> : (!qillr.qreg<1>) -> ()
-// CHECK: return %[[m1]], %[[m1]] : tensor<1xi1>, tensor<1xi1>
-return %3, %5 : tensor<1xi1>, tensor<1xi1>
+// Identical tensor reads can be shared across later measurements. Distinct
+// measurements are effects and must remain distinct, even on the same input.
+// CHECK-LABEL: func.func @snapshots(
+func.func @snapshots(%q: !qillr.qreg<1>) -> (tensor<1xi1>, tensor<1xi1>, tensor<1xi1>) {
+  // CHECK: %[[FIRST:.*]] = qillr.measure %{{.*}} : (!qillr.qreg<1>) -> !qpu.measurement<1>
+  %first = qillr.measure %q : (!qillr.qreg<1>) -> !qpu.measurement<1>
+  // CHECK: %[[A:.*]] = qpu.to_bits %[[FIRST]] : !qpu.measurement<1> to tensor<1xi1>
+  %a = qpu.to_bits %first : !qpu.measurement<1> to tensor<1xi1>
+  // CHECK: %[[SECOND:.*]] = qillr.measure %{{.*}} : (!qillr.qreg<1>) -> !qpu.measurement<1>
+  %second = qillr.measure %q : (!qillr.qreg<1>) -> !qpu.measurement<1>
+  %again = qpu.to_bits %first : !qpu.measurement<1> to tensor<1xi1>
+  // CHECK-NOT: qpu.to_bits %[[FIRST]]
+  // CHECK: %[[B:.*]] = qpu.to_bits %[[SECOND]] : !qpu.measurement<1> to tensor<1xi1>
+  %b = qpu.to_bits %second : !qpu.measurement<1> to tensor<1xi1>
+  // CHECK-NEXT: return %[[A]], %[[A]], %[[B]] : tensor<1xi1>, tensor<1xi1>, tensor<1xi1>
+  return %a, %again, %b : tensor<1xi1>, tensor<1xi1>, tensor<1xi1>
 }
-
-
-// -----
-
-// CHECK-LABEL: @multiple_measure_read_replaced
-func.func public @multiple_measure_read_replaced() -> (tensor<1xi1>, tensor<1xi1>, tensor<1xi1>) {
-// CHECK: %[[q:.+]] = qillr.alloc : !qillr.qreg<1>
-%0 = "qillr.alloc"() : () -> !qillr.qreg<1>
-// CHECK: %[[r:.+]] = qillr.ralloc : !qillr.rreg<1>
-%1 = "qillr.ralloc"() : () -> !qillr.rreg<1>
-// CHECK: qillr.measure %[[q]], %[[r]] : !qillr.qreg<1>, !qillr.rreg<1>
-"qillr.measure"(%0, %1) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-// CHECK: %[[m1:.+]] = qpu.to_bits %[[r]] : !qillr.rreg<1> to tensor<1xi1>
-%3 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK-NOT: qpu.to_bits %[[r]]
-%5 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK: qillr.reset %[[q]] : !qillr.qreg<1>
-"qillr.reset"(%0) <{index = []}> : (!qillr.qreg<1>) -> ()
-// CHECK: qillr.measure %[[q]], %[[r]] : !qillr.qreg<1>, !qillr.rreg<1>
-"qillr.measure"(%0, %1) <{inputIndex = [], operandSegmentSizes = array<i32: 1, 1>, resultIndex = []}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-// CHECK: %[[m2:.+]] = qpu.to_bits %[[r]] : !qillr.rreg<1> to tensor<1xi1>
-%7 = "qpu.to_bits"(%1) : (!qillr.rreg<1>) -> tensor<1xi1>
-// CHECK: return %[[m1]], %[[m1]], %[[m2]]
-return %3, %5, %7 : tensor<1xi1>, tensor<1xi1>, tensor<1xi1>
-}
-
-
-// -----

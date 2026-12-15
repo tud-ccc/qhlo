@@ -12,8 +12,8 @@ module {
     // Measure both qubits to observe correlation.
     %m0, %q0_meas = "quantum.measure_single"(%q0_epr) : (!quantum.qubit<1>) -> (i1, !quantum.qubit<1>)
     %m1, %q1_meas = "quantum.measure_single"(%q1_epr) : (!quantum.qubit<1>) -> (i1, !quantum.qubit<1>)
-    "quantum.deallocate"(%q0_meas) : (!quantum.qubit<1>) -> ()
-    "quantum.deallocate"(%q1_meas) : (!quantum.qubit<1>) -> ()
+    %whole = quantum.merge %q0_meas, %q1_meas : (!quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<2>
+    quantum.dealloc %whole : !quantum.qubit<2>
     vector.print %m0 : i1
     vector.print %m1 : i1
 

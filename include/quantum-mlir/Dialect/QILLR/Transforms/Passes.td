@@ -18,18 +18,4 @@ def DecomposeUGates : Pass<"qillr-decompose-ugates", "ModuleOp"> {
   let constructor = "mlir::qillr::createDecomposeUGatesPass()";
 }
 
-def ReplaceRepeatedMeasurementReads : Pass<"replace-repeated-reads", "ModuleOp"> {
-  let summary = "Replace repeated measurement reads with a single one";
-
-  let description = [{
-  }];
-
-  let constructor = "mlir::qillr::createReplaceRepeatedMeasurementReadsPass()";
-}
-
-def ExpandRegisterAccesses : Pass<"qillr-expand-accesses", "ModuleOp"> {
-  let summary = "Expand constant grouped accesses into indexed operations";
-  let constructor = "mlir::qillr::createExpandRegisterAccessesPass()";
-}
-
 #endif // QILLR_PASSES

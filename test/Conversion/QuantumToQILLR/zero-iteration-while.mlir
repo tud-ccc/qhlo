@@ -5,12 +5,12 @@
 // CHECK-LABEL: func.func @zero_iterations(
 // CHECK-NEXT: %[[Q:.*]] = qillr.alloc : !qillr.qreg<1>
 // CHECK-NEXT: %[[INITIAL:.*]] = arith.constant 7 : i64
-// CHECK-NEXT: qillr.H %[[Q]][0] : !qillr.qreg<1>
+// CHECK-NEXT: qillr.H %[[Q]] : !qillr.qreg<1>
 // CHECK-NEXT: %[[ONE:.*]] = arith.constant 1 : i64
 // CHECK-NEXT: %[[COUNT:.*]] = arith.addi %[[INITIAL]], %[[ONE]] : i64
 // CHECK: %[[ANGLE:.*]] = arith.sitofp %[[COUNT]] : i64 to f64
-// CHECK-NEXT: qillr.Rx(%[[ANGLE]]) %[[Q]][0] : !qillr.qreg<1>
-// CHECK-NEXT: qillr.deallocate %[[Q]][0] : !qillr.qreg<1>
+// CHECK-NEXT: qillr.Rx(%[[ANGLE]]) %[[Q]] : !qillr.qreg<1>
+// CHECK-NEXT: qillr.dealloc %[[Q]] : !qillr.qreg<1>
 // CHECK-NEXT: return
 func.func @zero_iterations() {
   %q = quantum.alloc : !quantum.qubit<1>
@@ -30,6 +30,6 @@ func.func @zero_iterations() {
   }
   %angle = arith.sitofp %loop#1 : i64 to f64
   %rotated = quantum.Rx(%angle) %loop#0 : !quantum.qubit<1>
-  quantum.deallocate %rotated : !quantum.qubit<1>
+  quantum.dealloc %rotated : !quantum.qubit<1>
   return
 }

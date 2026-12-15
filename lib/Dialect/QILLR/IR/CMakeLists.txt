@@ -10,6 +10,7 @@ add_mlir_dialect_library(QILLRIR
         QILLRIncGen
 
     LINK_LIBS PUBLIC
+        QPUIR
         QPUInterfaces
         MLIRCallInterfaces
         MLIRFunctionInterfaces
@@ -18,6 +19,7 @@ add_mlir_dialect_library(QILLRIR
         MLIRIR
         QuantumIR
         MLIRParser
+        MLIRViewLikeInterface
         MLIRSideEffectInterfaces
         MLIRControlFlowInterfaces
 )

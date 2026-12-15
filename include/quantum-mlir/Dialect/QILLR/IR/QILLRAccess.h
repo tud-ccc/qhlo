@@ -6,31 +6,16 @@
 #ifndef QUANTUM_MLIR_DIALECT_QILLR_IR_QILLRACCESS_H
 #define QUANTUM_MLIR_DIALECT_QILLR_IR_QILLRACCESS_H
 
-#include "mlir/IR/Attributes.h"
-#include "mlir/IR/ValueRange.h"
+#include "mlir/IR/Value.h"
 #include "mlir/Support/LogicalResult.h"
 
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
-#include <optional>
 #include <utility>
 
 namespace mlir {
-class Operation;
 namespace qillr {
-
-/// One logical operand is the concatenation of its physical register operands.
-/// A missing access list selects whole registers; unit entries allow whole
-/// registers to be mixed with scalar and range selections in an explicit list.
-struct RegisterOperandGroup {
-    ValueRange registers;
-    ArrayAttr accesses;
-    std::optional<int64_t> legacyIndex;
-    llvm::StringRef accessName;
-    llvm::StringRef indexName;
-};
 
 struct RegisterAccessSegment {
     Value reg;
@@ -42,28 +27,40 @@ struct RegisterAccessSegment {
 struct ResolvedRegisterAccess {
     llvm::SmallVector<RegisterAccessSegment> segments;
     uint64_t count = 0;
-    bool scalar = false;
+    /// Opaque producers are retained as symbolic roots, not allocation proofs.
+    bool hasUnknownProvenance = false;
 
     /// Resolve a logical position without enumerating the selected elements.
+    /// A size-one reference also supplies any requested broadcast lane.
     std::pair<Value, int64_t> getElement(uint64_t position) const;
 };
 
-llvm::SmallVector<RegisterOperandGroup> getRegisterOperandGroups(Operation* op);
+/// A query never treats distinct external references as proven disjoint.
+enum class ReferenceOverlap { Disjoint, Overlapping, Unknown };
 
-/// Resolve and verify constant accesses, emitting operation diagnostics on
-/// invalid descriptors. This is intended for verifiers and pass preconditions,
-/// not pattern match failures.
-FailureOr<ResolvedRegisterAccess>
-resolveRegisterAccess(Operation* op, const RegisterOperandGroup &group);
+/// Resolve references without mutation, diagnostics, or element enumeration.
+/// Allocations and block arguments are roots; other producers are opaque roots
+/// with hasUnknownProvenance set. No interprocedural binding is attempted.
+/// Requires structurally valid operations; failure denotes invalid register
+/// types, view descriptors, bounds, or overflowing extents.
+FailureOr<ResolvedRegisterAccess> resolveRegisterReference(Value reference);
 
-FailureOr<llvm::SmallVector<ResolvedRegisterAccess>>
-resolveRegisterAccesses(Operation* op);
+/// Select logical positions from a successfully resolved reference. Size must
+/// be positive.
+/// This has the same nonmutating, diagnostic-free failure contract.
+FailureOr<ResolvedRegisterAccess> selectRegisterReference(
+    const ResolvedRegisterAccess &reference,
+    int64_t offset,
+    int64_t size,
+    int64_t stride = 1);
 
-LogicalResult verifyRegisterAccesses(Operation* op);
-
-/// Expand register-wide, strided, and concatenated operations into indexed
-/// operations for consumers that require individual storage locations.
-LogicalResult expandRegisterAccesses(Operation* root);
+/// Inputs must be successfully resolved references. Overlap takes precedence
+/// over unknown provenance when any pair provably shares a location.
+ReferenceOverlap getRegisterOverlap(
+    const ResolvedRegisterAccess &lhs,
+    const ResolvedRegisterAccess &rhs);
+ReferenceOverlap
+getRegisterSelfOverlap(const ResolvedRegisterAccess &reference);
 
 } // namespace qillr
 } // namespace mlir

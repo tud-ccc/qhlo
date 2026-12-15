@@ -1,31 +1,24 @@
 // RUN: quantum-opt %s --convert-quantum-to-qillr | FileCheck %s
-// RUN: quantum-opt %s --convert-quantum-to-qillr --qillr-expand-accesses | FileCheck %s --check-prefix=EXPAND
 
 // CHECK-LABEL: func.func @strided_gates(
 // CHECK: %[[A:.*]] = qillr.alloc : !qillr.qreg<8>
 // CHECK: %[[B:.*]] = qillr.alloc : !qillr.qreg<3>
-// CHECK: qillr.CNOT %[[A]][1:2:5], %[[B]] : !qillr.qreg<8>, !qillr.qreg<3>
-// CHECK: qillr.U1({{.*}}) %[[A]][1:2:5]
-// CHECK: qillr.U2({{.*}}) %[[A]][1:2:5]
-// CHECK: qillr.U3({{.*}}) %[[A]][1:2:5]
-// CHECK: qillr.reset %[[A]][1:2:5]
-// CHECK: qillr.barrier (%[[A]][1:2:5], %[[B]])
-// CHECK: %[[R:.*]] = qillr.ralloc : !qillr.rreg<3>
-// CHECK: qillr.measure %[[A]][1:2:5], %[[R]] : !qillr.qreg<8>, !qillr.rreg<3>
-// CHECK: qillr.deallocate %[[A]][1:2:5]
-// CHECK: qillr.deallocate %[[B]] : !qillr.qreg<3>
-// EXPAND-LABEL: func.func @strided_gates(
-// EXPAND: %[[A:.*]] = qillr.alloc : !qillr.qreg<8>
-// EXPAND: %[[B:.*]] = qillr.alloc : !qillr.qreg<3>
-// EXPAND: qillr.CNOT %[[A]][1], %[[B]][0]
-// EXPAND-NEXT: qillr.CNOT %[[A]][3], %[[B]][1]
-// EXPAND-NEXT: qillr.CNOT %[[A]][5], %[[B]][2]
-// EXPAND: qillr.deallocate %[[A]][1]
-// EXPAND-NEXT: qillr.deallocate %[[A]][3]
-// EXPAND-NEXT: qillr.deallocate %[[A]][5]
-// EXPAND-NEXT: qillr.deallocate %[[B]][0]
-// EXPAND-NEXT: qillr.deallocate %[[B]][1]
-// EXPAND-NEXT: qillr.deallocate %[[B]][2]
+// CHECK: %[[REF1:.*]] = qillr.subview %[[A]][1] [5] [2] : !qillr.qreg<8> -> !qillr.qreg<3>
+// CHECK: qillr.CNOT %[[REF1]], %[[B]] : !qillr.qreg<3>, !qillr.qreg<3>
+// CHECK: %[[REF2:.*]] = qillr.subview %[[A]][1] [5] [2] : !qillr.qreg<8> -> !qillr.qreg<3>
+// CHECK: qillr.U1({{.*}}) %[[REF2]]
+// CHECK: %[[REF3:.*]] = qillr.subview %[[A]][1] [5] [2] : !qillr.qreg<8> -> !qillr.qreg<3>
+// CHECK: qillr.U2({{.*}}) %[[REF3]]
+// CHECK: %[[REF4:.*]] = qillr.subview %[[A]][1] [5] [2] : !qillr.qreg<8> -> !qillr.qreg<3>
+// CHECK: qillr.U3({{.*}}) %[[REF4]]
+// CHECK: %[[REF5:.*]] = qillr.subview %[[A]][1] [5] [2] : !qillr.qreg<8> -> !qillr.qreg<3>
+// CHECK: qillr.reset %[[REF5]]
+// CHECK: %[[REF6:.*]] = qillr.subview %[[A]][1] [5] [2] : !qillr.qreg<8> -> !qillr.qreg<3>
+// CHECK: qillr.barrier %[[REF6]], %[[B]]
+// CHECK: %[[REF7:.*]] = qillr.subview %[[A]][1] [5] [2] : !qillr.qreg<8> -> !qillr.qreg<3>
+// CHECK: %[[R:.*]] = qillr.measure %[[REF7]] : (!qillr.qreg<3>) -> !qpu.measurement<3>
+// CHECK: qillr.dealloc %[[A]] : !qillr.qreg<8>
+// CHECK: qillr.dealloc %[[B]] : !qillr.qreg<3>
 func.func @strided_gates(%angle: f64) -> tensor<3xi1> {
   %a = "quantum.alloc"() : () -> !quantum.qubit<8>
   %b = "quantum.alloc"() : () -> !quantum.qubit<3>
@@ -37,26 +30,30 @@ func.func @strided_gates(%angle: f64) -> tensor<3xi1> {
   %u3 = "quantum.U3"(%u2, %angle, %angle, %angle) : (!quantum.qubit<3>, f64, f64, f64) -> !quantum.qubit<3>
   %reset = "quantum.reset"(%u3) : (!quantum.qubit<3>) -> !quantum.qubit<3>
   %x, %y = "quantum.barrier"(%reset, %target) : (!quantum.qubit<3>, !quantum.qubit<3>) -> (!quantum.qubit<3>, !quantum.qubit<3>)
-  %bits, %q = "quantum.measure"(%x) : (!quantum.qubit<3>) -> (!quantum.measurement<3>, !quantum.qubit<3>)
-  %tensor = "qpu.to_bits"(%bits) : (!quantum.measurement<3>) -> tensor<3xi1>
-  "quantum.deallocate"(%q) : (!quantum.qubit<3>) -> ()
-  "quantum.deallocate"(%y) : (!quantum.qubit<3>) -> ()
+  %bits, %q = "quantum.measure"(%x) : (!quantum.qubit<3>) -> (!qpu.measurement<3>, !quantum.qubit<3>)
+  %tensor = "qpu.to_bits"(%bits) : (!qpu.measurement<3>) -> tensor<3xi1>
+  %whole = quantum.merge %q, %a0, %a2, %a4, %a6, %a7 : (!quantum.qubit<3>, !quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>) -> !quantum.qubit<8>
+  quantum.dealloc %whole : !quantum.qubit<8>
+  "quantum.dealloc"(%y) : (!quantum.qubit<3>) -> ()
   return %tensor : tensor<3xi1>
 }
 
 // CHECK-LABEL: func.func @mixed_split(
 // CHECK: %[[A:.*]] = qillr.alloc : !qillr.qreg<4>
 // CHECK: %[[B:.*]] = qillr.alloc : !qillr.qreg<2>
-// CHECK: qillr.H (%[[A]][2:1:3], %[[B]], %[[A]][0:1:1])
-// CHECK: qillr.swap (%[[A]][2:1:3], %[[B]][0]), (%[[B]][1], %[[A]][0:1:1])
-// CHECK: qillr.deallocate (%[[A]][2:1:3], %[[B]][0])
-// CHECK: qillr.deallocate (%[[B]][1], %[[A]][0:1:1])
-// EXPAND-LABEL: func.func @mixed_split(
-// EXPAND: %[[A:.*]] = qillr.alloc : !qillr.qreg<4>
-// EXPAND: %[[B:.*]] = qillr.alloc : !qillr.qreg<2>
-// EXPAND: qillr.swap %[[A]][2], %[[B]][1]
-// EXPAND-NEXT: qillr.swap %[[A]][3], %[[A]][0]
-// EXPAND-NEXT: qillr.swap %[[B]][0], %[[A]][1]
+// CHECK: %[[REF8:.*]] = qillr.subview %[[A]][2] [3] : !qillr.qreg<4> -> !qillr.qreg<2>
+// CHECK: %[[REF9:.*]] = qillr.subview %[[A]][0] [1] : !qillr.qreg<4> -> !qillr.qreg<2>
+// CHECK: %[[JOIN10:.*]] = qillr.concat %[[REF8]], %[[B]], %[[REF9]] : (!qillr.qreg<2>, !qillr.qreg<2>, !qillr.qreg<2>) -> !qillr.qreg<6>
+// CHECK: qillr.H %[[JOIN10]]
+// CHECK: %[[REF11:.*]] = qillr.subview %[[A]][2] [3] : !qillr.qreg<4> -> !qillr.qreg<2>
+// CHECK: %[[REF12:.*]] = qillr.subview %[[B]][0] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK: %[[JOIN15:.*]] = qillr.concat %[[REF11]], %[[REF12]] : (!qillr.qreg<2>, !qillr.qreg<1>) -> !qillr.qreg<3>
+// CHECK: %[[REF13:.*]] = qillr.subview %[[B]][1] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK: %[[REF14:.*]] = qillr.subview %[[A]][0] [1] : !qillr.qreg<4> -> !qillr.qreg<2>
+// CHECK: %[[JOIN16:.*]] = qillr.concat %[[REF13]], %[[REF14]] : (!qillr.qreg<1>, !qillr.qreg<2>) -> !qillr.qreg<3>
+// CHECK: qillr.swap %[[JOIN15]], %[[JOIN16]]
+// CHECK: qillr.dealloc %[[A]] : !qillr.qreg<4>
+// CHECK: qillr.dealloc %[[B]] : !qillr.qreg<2>
 func.func @mixed_split() {
   %a = "quantum.alloc"() : () -> !quantum.qubit<4>
   %b = "quantum.alloc"() : () -> !quantum.qubit<2>
@@ -65,19 +62,15 @@ func.func @mixed_split() {
   %h = "quantum.H"(%m) : (!quantum.qubit<6>) -> !quantum.qubit<6>
   %x, %y = "quantum.split"(%h) : (!quantum.qubit<6>) -> (!quantum.qubit<3>, !quantum.qubit<3>)
   %s0, %s1 = "quantum.SWAP"(%x, %y) : (!quantum.qubit<3>, !quantum.qubit<3>) -> (!quantum.qubit<3>, !quantum.qubit<3>)
-  "quantum.deallocate"(%s0) : (!quantum.qubit<3>) -> ()
-  "quantum.deallocate"(%s1) : (!quantum.qubit<3>) -> ()
+  %whole = quantum.merge %s0, %s1 : (!quantum.qubit<3>, !quantum.qubit<3>) -> !quantum.qubit<6>
+  quantum.dealloc %whole : !quantum.qubit<6>
   return
 }
 
 // CHECK-LABEL: func.func @descending(
 // CHECK: %[[A:.*]] = qillr.alloc : !qillr.qreg<4>
-// CHECK: qillr.H %[[A]][3:-1:1]
-// EXPAND-LABEL: func.func @descending(
-// EXPAND: %[[A:.*]] = qillr.alloc : !qillr.qreg<4>
-// EXPAND: qillr.H %[[A]][3]
-// EXPAND-NEXT: qillr.H %[[A]][2]
-// EXPAND-NEXT: qillr.H %[[A]][1]
+// CHECK: %[[REF17:.*]] = qillr.subview %[[A]][3] [1] [-1] : !qillr.qreg<4> -> !qillr.qreg<3>
+// CHECK: qillr.H %[[REF17]]
 func.func @descending() {
   %a = "quantum.alloc"() : () -> !quantum.qubit<4>
   %a0, %a1, %a2, %a3 = "quantum.split"(%a) : (!quantum.qubit<4>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>)
@@ -88,11 +81,14 @@ func.func @descending() {
 
 // CHECK-LABEL: func.func @three_roles(
 // CHECK: %[[A:.*]] = qillr.alloc : !qillr.qreg<3>
-// CHECK: qillr.cswap %[[A]][0], %[[A]][1], %[[A]][2]
-// CHECK: qillr.CCX %[[A]][0], %[[A]][1], %[[A]][2]
-// EXPAND-LABEL: func.func @three_roles(
-// EXPAND: qillr.cswap
-// EXPAND: qillr.CCX
+// CHECK: %[[REF18:.*]] = qillr.subview %[[A]][0] : !qillr.qreg<3> -> !qillr.qreg<1>
+// CHECK: %[[REF19:.*]] = qillr.subview %[[A]][1] : !qillr.qreg<3> -> !qillr.qreg<1>
+// CHECK: %[[REF20:.*]] = qillr.subview %[[A]][2] : !qillr.qreg<3> -> !qillr.qreg<1>
+// CHECK: qillr.cswap %[[REF18]], %[[REF19]], %[[REF20]]
+// CHECK: %[[REF21:.*]] = qillr.subview %[[A]][0] : !qillr.qreg<3> -> !qillr.qreg<1>
+// CHECK: %[[REF22:.*]] = qillr.subview %[[A]][1] : !qillr.qreg<3> -> !qillr.qreg<1>
+// CHECK: %[[REF23:.*]] = qillr.subview %[[A]][2] : !qillr.qreg<3> -> !qillr.qreg<1>
+// CHECK: qillr.CCX %[[REF21]], %[[REF22]], %[[REF23]]
 func.func @three_roles() {
   %a = "quantum.alloc"() : () -> !quantum.qubit<3>
   %a0, %a1, %a2 = "quantum.split"(%a) : (!quantum.qubit<3>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<1>)

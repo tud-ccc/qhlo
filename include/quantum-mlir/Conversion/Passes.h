@@ -6,6 +6,7 @@
 #pragma once
 
 #include "quantum-mlir/Conversion/QILLRToLLVM/QILLRToLLVM.h"
+#include "quantum-mlir/Conversion/QILLRToQuantum/QILLRToQuantum.h"
 #include "quantum-mlir/Conversion/QuantumToQILLR/QuantumToQILLR.h"
 
 namespace mlir::quantum {

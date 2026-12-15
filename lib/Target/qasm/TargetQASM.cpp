@@ -459,7 +459,7 @@ using NoCodeGenOps = TypeList<
     IgnoredEntry<qpu::CircuitOp>,
     IgnoredEntry<qpu::ReturnOp>,
     IgnoredEntry<qpu::ToBitsOp>,
-    IgnoredEntry<DeallocateOp>,
+    IgnoredEntry<DeallocOp>,
     IgnoredEntry<scf::YieldOp>,
     IgnoredEntry<scf::ParallelOp>,
     IgnoredEntry<scf::ReduceOp>,

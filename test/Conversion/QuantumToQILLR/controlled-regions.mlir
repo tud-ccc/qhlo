@@ -1,23 +1,54 @@
 // RUN: quantum-opt %s --convert-quantum-to-qillr | FileCheck %s
 // RUN: quantum-opt %s --convert-quantum-to-qillr | quantum-opt | FileCheck %s
 
-// Controls select scalar qubits; concatenated targets bind one logical argument.
 // CHECK-LABEL: func.func @selected_targets(
 // CHECK-SAME: %[[ANGLE:[^:]+]]: f64)
 // CHECK: %[[C:.*]] = qillr.alloc : !qillr.qreg<2>
 // CHECK: %[[A:.*]] = qillr.alloc : !qillr.qreg<4>
 // CHECK: %[[B:.*]] = qillr.alloc : !qillr.qreg<2>
-// CHECK: qillr.ctrl (%[[C]], %[[C]]) targets(%[[A]], %[[B]])
-// CHECK-SAME: controlAccesses = [0 : index, 1 : index]
-// CHECK-SAME: targetAccesses = [#qillr.range<start = 2, stop = 3, stride = 1>, unit]
-// CHECK-SAME: targetSegments = array<i32: 2>
-// CHECK-SAME: : (!qillr.qreg<2>, !qillr.qreg<2>, !qillr.qreg<4>, !qillr.qreg<2>) -> () {
+// CHECK: %[[C0:.*]] = qillr.subview %[[C]][0] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK: %[[C1:.*]] = qillr.subview %[[C]][1] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK: %[[TAIL:.*]] = qillr.subview %[[A]][2] [3] : !qillr.qreg<4> -> !qillr.qreg<2>
+// CHECK: %[[TARGETS:.*]] = qillr.concat %[[TAIL]], %[[B]] : (!qillr.qreg<2>, !qillr.qreg<2>) -> !qillr.qreg<4>
+// CHECK: qillr.ctrl (%[[C0]], %[[C1]]) targets(%[[TARGETS]]) : (!qillr.qreg<1>, !qillr.qreg<1>, !qillr.qreg<4>) -> () {
 // CHECK-NEXT: ^bb0(%[[TARGET:[^:]+]]: !qillr.qreg<4>):
 // CHECK-NEXT: qillr.Rz(%[[ANGLE]]) %[[TARGET]] : !qillr.qreg<4>
-// CHECK-NEXT: qillr.yield
 // CHECK-NEXT: }
-// CHECK-NEXT: qillr.X %[[C]] : !qillr.qreg<2>
-// CHECK-NEXT: qillr.H (%[[A]][2:1:3], %[[B]]) : !qillr.qreg<4>, !qillr.qreg<2>
+// CHECK: qillr.X %[[C]] : !qillr.qreg<2>
+// CHECK: %[[TAIL2:.*]] = qillr.subview %[[A]][2] [3] : !qillr.qreg<4> -> !qillr.qreg<2>
+// CHECK: %[[AFTER:.*]] = qillr.concat %[[TAIL2]], %[[B]] : (!qillr.qreg<2>, !qillr.qreg<2>) -> !qillr.qreg<4>
+// CHECK: qillr.H %[[AFTER]] : !qillr.qreg<4>
+// CHECK-LABEL: func.func @nested(
+// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>, %[[Q:[^:]+]]: !qillr.qreg<2>)
+// CHECK: qillr.ctrl (%[[C]]) targets(%[[Q]])
+// CHECK: ^bb0(%[[OUTER:[^:]+]]: !qillr.qreg<2>):
+// CHECK: %[[LO:.*]] = qillr.subview %[[OUTER]][0] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK: %[[HI:.*]] = qillr.subview %[[OUTER]][1] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK: qillr.ctrl (%[[LO]]) targets(%[[HI]]) : (!qillr.qreg<1>, !qillr.qreg<1>) -> () {
+// CHECK: ^bb0(%[[INNER:[^:]+]]: !qillr.qreg<1>):
+// CHECK-NEXT: qillr.X %[[INNER]] : !qillr.qreg<1>
+// CHECK-LABEL: func.func @no_targets(
+// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>)
+// CHECK: qillr.ctrl (%[[C]]) targets()
+// CHECK-NEXT: }
+// CHECK-LABEL: func.func @multiple_targets(
+// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>, %[[A:[^:]+]]: !qillr.qreg<1>, %[[B:[^:]+]]: !qillr.qreg<2>)
+// CHECK: qillr.ctrl (%[[C]]) targets(%[[A]], %[[B]])
+// CHECK: ^bb0(%[[X:[^:]+]]: !qillr.qreg<1>, %[[Y:[^:]+]]: !qillr.qreg<2>):
+// CHECK-NEXT: qillr.call @flip(%[[X]]) : (!qillr.qreg<1>) -> ()
+// CHECK-NEXT: %[[Y0:.*]] = qillr.subview %[[Y]][0] : !qillr.qreg<2> -> !qillr.qreg<1>
+// CHECK-NEXT: qillr.CNOT %[[X]], %[[Y0]] : !qillr.qreg<1>, !qillr.qreg<1>
+// CHECK-LABEL: qillr.gate @controlled_flip(
+// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>, %[[Q:[^:]+]]: !qillr.qreg<1>)
+// CHECK-NEXT: qillr.ctrl (%[[C]]) targets(%[[Q]])
+// CHECK: ^bb0(%[[T:[^:]+]]: !qillr.qreg<1>):
+// CHECK-NEXT: qillr.X %[[T]] : !qillr.qreg<1>
+// CHECK-NEXT: }
+
+
+
+
+// Controls select scalar qubits; concatenated targets bind one logical argument.
 func.func @selected_targets(%angle: f64) {
   %c = quantum.alloc : !quantum.qubit<2>
   %c0, %c1 = quantum.split %c : (!quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
@@ -37,20 +68,6 @@ func.func @selected_targets(%angle: f64) {
 }
 
 // Nested control remains coherent and threads target storage through both bodies.
-// CHECK-LABEL: func.func @nested(
-// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>, %[[Q:[^:]+]]: !qillr.qreg<2>)
-// CHECK: qillr.ctrl (%[[C]]) targets(%[[Q]]) {controlAccesses = [0 : index], targetSegments = array<i32: 1>}
-// CHECK: ^bb0(%[[OUTER:[^:]+]]: !qillr.qreg<2>):
-// CHECK: qillr.ctrl (%[[OUTER]]) targets(%[[OUTER]])
-// CHECK-SAME: controlAccesses = [0 : index]
-// CHECK-SAME: targetAccesses = [1 : index]
-// CHECK-SAME: targetSegments = array<i32: 1>
-// CHECK: ^bb0(%[[INNER:[^:]+]]: !qillr.qreg<1>):
-// CHECK-NEXT: qillr.X %[[INNER]][0] : !qillr.qreg<1>
-// CHECK-NEXT: qillr.yield
-// CHECK-NEXT: }
-// CHECK-NEXT: qillr.yield
-// CHECK-NEXT: }
 func.func @nested(%c: !quantum.qubit<1>, %q: !quantum.qubit<2>) {
   %r:2 = quantum.ctrl (%c, %q) : (!quantum.qubit<1>, !quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<2>) {
   ^bb0(%outer: !quantum.qubit<2>):
@@ -66,11 +83,6 @@ func.func @nested(%c: !quantum.qubit<1>, %q: !quantum.qubit<2>) {
   return
 }
 
-// CHECK-LABEL: func.func @no_targets(
-// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>)
-// CHECK: qillr.ctrl (%[[C]]) targets() {controlAccesses = [0 : index], targetSegments = array<i32>}
-// CHECK-NEXT: qillr.yield
-// CHECK-NEXT: }
 func.func @no_targets(%c: !quantum.qubit<1>) {
   %r = quantum.ctrl (%c) : (!quantum.qubit<1>) -> !quantum.qubit<1> {
     quantum.yield
@@ -85,15 +97,6 @@ func.func @no_targets(%c: !quantum.qubit<1>) {
   quantum.return %x : !quantum.qubit<1>
 }) : () -> ()
 
-// CHECK-LABEL: func.func @multiple_targets(
-// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>, %[[A:[^:]+]]: !qillr.qreg<1>, %[[B:[^:]+]]: !qillr.qreg<2>)
-// CHECK: qillr.ctrl (%[[C]]) targets(%[[A]], %[[B]])
-// CHECK-SAME: targetSegments = array<i32: 1, 1>
-// CHECK: ^bb0(%[[X:[^:]+]]: !qillr.qreg<1>, %[[Y:[^:]+]]: !qillr.qreg<2>):
-// CHECK-NEXT: qillr.call @flip(%[[X]]) : (!qillr.qreg<1>) -> ()
-// CHECK-NEXT: qillr.CNOT %[[X]][0], %[[Y]][0] : !qillr.qreg<1>, !qillr.qreg<2>
-// CHECK-NEXT: qillr.yield
-// CHECK-NEXT: }
 func.func @multiple_targets(%c: !quantum.qubit<1>, %a: !quantum.qubit<1>, %b: !quantum.qubit<2>) {
   %r:3 = quantum.ctrl (%c, %a, %b) : (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<2>) -> (!quantum.qubit<1>, !quantum.qubit<1>, !quantum.qubit<2>) {
   ^bb0(%x: !quantum.qubit<1>, %y: !quantum.qubit<2>):
@@ -107,14 +110,6 @@ func.func @multiple_targets(%c: !quantum.qubit<1>, %a: !quantum.qubit<1>, %b: !q
 }
 
 // Controlled regions also lower inside preserved gate definitions.
-// CHECK-LABEL: qillr.gate @controlled_flip(
-// CHECK-SAME: %[[C:[^:]+]]: !qillr.qreg<1>, %[[Q:[^:]+]]: !qillr.qreg<1>)
-// CHECK-NEXT: qillr.ctrl (%[[C]]) targets(%[[Q]]) {controlAccesses = [0 : index], targetAccesses = [0 : index], targetSegments = array<i32: 1>}
-// CHECK: ^bb0(%[[T:[^:]+]]: !qillr.qreg<1>):
-// CHECK-NEXT: qillr.X %[[T]][0] : !qillr.qreg<1>
-// CHECK-NEXT: qillr.yield
-// CHECK-NEXT: }
-// CHECK-NEXT: qillr.return
 "quantum.gate"() <{sym_name = "controlled_flip", function_type = (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>) }> ({
 ^bb0(%c: !quantum.qubit<1>, %q: !quantum.qubit<1>):
   %r:2 = quantum.ctrl (%c, %q) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>) {

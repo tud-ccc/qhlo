@@ -6,16 +6,18 @@
 #ifndef QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3FRONTEND_H
 #define QUANTUM_MLIR_FRONTEND_QASM_QASM3_QASM3FRONTEND_H
 
+#include "qasm/ast/AST.h"
+
 #include <llvm/ADT/StringRef.h>
-#include <mlir/IR/BuiltinOps.h>
-#include <mlir/IR/OwningOpRef.h>
 
 namespace quantum::frontend::qasm3 {
 
-mlir::OwningOpRef<mlir::ModuleOp> parseQASM3(
+/// Parse and visit a context-owned source unit; return null on failure.
+/// Statement construction awaits the AST visitor implementations.
+ast::CompilationUnit* parseQASM3(
     llvm::StringRef source,
     llvm::StringRef filename,
-    mlir::MLIRContext &context);
+    ast::ASTContext &context);
 
 } // namespace quantum::frontend::qasm3
 

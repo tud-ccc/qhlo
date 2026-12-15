@@ -1,7 +1,7 @@
 ################################################################################
 # qasm3_frontend
 #
-# The QASM 2.0 to quantum-mlir frontend project.
+# The QASM 3.x to quantum-mlir frontend project.
 ################################################################################
 
 set(QASM3_GENERATED_DIR
@@ -62,30 +62,55 @@ target_link_libraries(QuantumQASM3Parser
 )
 
 ################################################################################
+# Embedded stdgates.inc
+################################################################################
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/stdgates.inc"
+)
+
+file(READ
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/stdgates.inc"
+    STDGATES_SOURCE
+)
+
+set(QASM3_GENERATED_RESOURCE_DIR
+    "${CMAKE_CURRENT_BINARY_DIR}/resources"
+)
+
+file(MAKE_DIRECTORY
+    "${QASM3_GENERATED_RESOURCE_DIR}"
+)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/StdGates.h.in"
+    "${QASM3_GENERATED_RESOURCE_DIR}/StdGates.h"
+    @ONLY
+)
+
+################################################################################
 # The QASM 3.x frontend
 ################################################################################
 
 set(LLVM_REQUIRES_RTTI ON)
 set(LLVM_REQUIRES_EH ON)
 
-add_mlir_library(QuantumQASM3Frontend
+add_library(QuantumQASM3Frontend
     QASM3Frontend.cpp
-    QASM3TranslationUnit.cpp
-    QASM3Visitor.cpp
+    QASM3ASTBuilder.cpp
+)
 
-    EXCLUDE_FROM_LIBMLIR
+llvm_update_compile_flags(QuantumQASM3Frontend)
 
-    LINK_LIBS
+target_link_libraries(QuantumQASM3Frontend
     PRIVATE
         QuantumQASM3Parser
-
     PUBLIC
-        QuantumQASMCommon
-        MLIRIR
-        MLIRSupport
+        QuantumQASMAST
+        QuantumQASMParsing
 )
 
 target_include_directories(QuantumQASM3Frontend
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/../..>
 )

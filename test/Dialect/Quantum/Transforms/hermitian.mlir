@@ -45,8 +45,8 @@ func.func @interleaved_gates_do_cancel() -> !quantum.qubit<1> {
   %q4 = "quantum.X" (%q2) : (!quantum.qubit<1>) -> (!quantum.qubit<1>)
   // CHECK-NOT: quantum.H
   %q5 = "quantum.H" (%q3) : (!quantum.qubit<1>) -> (!quantum.qubit<1>)
-  // CHECK: quantum.deallocate %[[Q4]] : !quantum.qubit<1>
-  "quantum.deallocate" (%q4) : (!quantum.qubit<1>) -> ()
+  // CHECK: quantum.dealloc %[[Q4]] : !quantum.qubit<1>
+  "quantum.dealloc" (%q4) : (!quantum.qubit<1>) -> ()
   // CHECK-NOT: quantum.H
   // CHECK: return %[[Q1]] : !quantum.qubit<1>
   return %q5 : !quantum.qubit<1>

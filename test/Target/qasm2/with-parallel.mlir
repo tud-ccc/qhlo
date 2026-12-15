@@ -79,9 +79,8 @@ module {
       // CHECK: creg [[C:c[0-9]+]][32];
       // CHECK-NEXT: measure [[Q]][31] -> [[C]][31];
       // CHECK-NEXT: if([[C]]==0) x [[Q]][31];
-      %1 = "qillr.ralloc"() : () -> !qillr.rreg<32>
-      "qillr.measure"(%0, %1) <{inputIndex = [31], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [31]}> : (!qillr.qreg<32>, !qillr.rreg<32>) -> ()
-      %2 = "qpu.to_bits"(%1) : (!qillr.rreg<32>) -> tensor<32xi1>
+      %1 = qillr.measure %0 : (!qillr.qreg<32>) -> !qpu.measurement<32>
+      %2 = "qpu.to_bits"(%1) : (!qpu.measurement<32>) -> tensor<32xi1>
       %3 = arith.cmpi eq, %2, %cst_0 : tensor<32xi1>
       %4 = scf.parallel (%arg0) = (%c0) to (%c32) step (%c1) init (%true) -> i1 {
         %extracted = tensor.extract %3[%arg0] : tensor<32xi1>
@@ -94,7 +93,7 @@ module {
       scf.if %4 {
         "qillr.X"(%0) <{index = [31]}> : (!qillr.qreg<32>) -> ()
       }
-      "qillr.deallocate"(%0) <{index = [31]}> : (!qillr.qreg<32>) -> ()
+      "qillr.dealloc"(%0) <{index = [31]}> : (!qillr.qreg<32>) -> ()
       "qpu.return"(%2) : (tensor<32xi1>) -> ()
     }) : () -> ()
   }

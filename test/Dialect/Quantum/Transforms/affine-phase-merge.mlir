@@ -141,10 +141,10 @@ module {
       %y5 = "quantum.Rz"(%y4, %theta4) : (!quantum.qubit<1>, f64) -> (!quantum.qubit<1>)
       // CHECK: %[[X6:.+]], %[[Y6:.+]] = quantum.CNOT %[[X5]], %[[Y4]] : !quantum.qubit<1>
       %x6, %y6 = "quantum.CNOT" (%x5, %y5) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-      // CHECK: quantum.deallocate %[[X6]]
-      "quantum.deallocate"(%x6) : (!quantum.qubit<1>) -> ()
-      // CHECK: quantum.deallocate %[[Y6]]
-      "quantum.deallocate"(%y6) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[X6]]
+      "quantum.dealloc"(%x6) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[Y6]]
+      "quantum.dealloc"(%y6) : (!quantum.qubit<1>) -> ()
       "qpu.return"() : () -> ()
     }) : () -> ()
   }
@@ -205,12 +205,12 @@ module {
       // CHECK: %[[Y9:.+]] = quantum.H %[[Y7]] : !quantum.qubit<1>
       %y9 = "quantum.H"(%y8) : (!quantum.qubit<1>) -> !quantum.qubit<1>
 
-      // CHECK: quantum.deallocate %[[X9]]
-      "quantum.deallocate"(%x9) : (!quantum.qubit<1>) -> ()
-      // CHECK: quantum.deallocate %[[Y9]]
-      "quantum.deallocate"(%y9) : (!quantum.qubit<1>) -> ()
-      // CHECK: quantum.deallocate %[[Z6]]
-      "quantum.deallocate"(%z6) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[X9]]
+      "quantum.dealloc"(%x9) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[Y9]]
+      "quantum.dealloc"(%y9) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[Z6]]
+      "quantum.dealloc"(%z6) : (!quantum.qubit<1>) -> ()
       "qpu.return"() : () -> ()
     }) : () -> ()
   }
@@ -250,10 +250,10 @@ module {
       // CHECK: %[[Y6:.+]], %[[X6:.+]] = quantum.CNOT %[[Y4]], %[[X4]] : !quantum.qubit<1>
       %y6, %x6 = "quantum.CNOT"(%y4, %x5) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
 
-      // CHECK: quantum.deallocate %[[X6]]
-      "quantum.deallocate"(%x6) : (!quantum.qubit<1>) -> ()
-      // CHECK: quantum.deallocate %[[Y6]]
-      "quantum.deallocate"(%y6) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[X6]]
+      "quantum.dealloc"(%x6) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[Y6]]
+      "quantum.dealloc"(%y6) : (!quantum.qubit<1>) -> ()
 
       "qpu.return" () : () -> ()
     }) : () -> ()
@@ -286,8 +286,8 @@ module {
       %x5 = "quantum.Rz"(%x4, %theta3) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       // CHECK-NOT: quantum.Rz
       %x6 = "quantum.Rz"(%x5, %theta4) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-      // CHECK: quantum.deallocate %[[X4]]
-      "quantum.deallocate"(%x6) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[X4]]
+      "quantum.dealloc"(%x6) : (!quantum.qubit<1>) -> ()
 
       "qpu.return" () : () -> ()
     }) : () -> ()
@@ -322,10 +322,10 @@ module {
       %y6 = "quantum.Rz"(%y5, %theta2) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       // CHECK: %[[X6:.+]], %[[Y6:.+]] = quantum.CNOT %[[X5]], %[[Y5]] : !quantum.qubit<1>
       %x7, %y7 = "quantum.CNOT"(%x5, %y6) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-      // CHECK: quantum.deallocate %[[X6]]
-      "quantum.deallocate"(%x7) : (!quantum.qubit<1>) -> ()
-      // CHECK: quantum.deallocate %[[Y6]]
-      "quantum.deallocate"(%y7) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[X6]]
+      "quantum.dealloc"(%x7) : (!quantum.qubit<1>) -> ()
+      // CHECK: quantum.dealloc %[[Y6]]
+      "quantum.dealloc"(%y7) : (!quantum.qubit<1>) -> ()
 
       "qpu.return" () : () -> ()
     }) : () -> ()

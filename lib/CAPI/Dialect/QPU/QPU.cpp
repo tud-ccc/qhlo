@@ -9,6 +9,7 @@
 #include "mlir/CAPI/Registration.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUAttributes.h"
 #include "quantum-mlir/Dialect/QPU/IR/QPUBase.h"
+#include "quantum-mlir/Dialect/QPU/IR/QPUTypes.h"
 
 #include <mlir-c/BuiltinAttributes.h>
 #include <mlir/IR/BuiltinAttributes.h>
@@ -35,3 +36,22 @@ mlirTargetAttrGet(MlirContext ctx, MlirAttribute qubits, MlirAttribute coupling)
     IntegerAttr intAttr = cast<IntegerAttr>(unwrap(qubits));
     return wrap(TargetAttr::get(unwrap(ctx), intAttr, arrAttr));
 }
+
+//===---------------------------------------------------------------------===//
+// MeasurementType
+//===---------------------------------------------------------------------===//
+
+bool mlirTypeIsAQPUMeasurementType(MlirType type)
+{ return isa<MeasurementType>(unwrap(type)); }
+
+MlirType mlirQPUMeasurementTypeGet(MlirContext ctx, int64_t length)
+{
+    return wrap(
+        MeasurementType::getChecked(
+            UnknownLoc::get(unwrap(ctx)),
+            unwrap(ctx),
+            length));
+}
+
+int64_t mlirQPUMeasurementTypeGetSize(MlirType type)
+{ return cast<MeasurementType>(unwrap(type)).getSize(); }

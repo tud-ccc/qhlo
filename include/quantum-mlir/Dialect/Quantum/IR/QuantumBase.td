@@ -35,7 +35,8 @@ def Quantum_Dialect : Dialect {
     }];
 
     let dependentDialects = [
-        "arith::ArithDialect"
+        "arith::ArithDialect",
+        "qpu::QPUDialect"
     ];
 }
 

@@ -100,7 +100,7 @@ MergeOp::inferAffineSupport(
 }
 
 llvm::FailureOr<llvm::SmallVector<AffineSupportTuple>>
-DeallocateOp::inferAffineSupport(
+DeallocOp::inferAffineSupport(
     const gf2::SymbolEnvironment &,
     llvm::ArrayRef<AffineSupportTuple>,
     llvm::ArrayRef<AffineSupportTuple>)

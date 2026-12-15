@@ -1,6 +1,8 @@
+set(LLVM_OPTIONAL_SOURCES TargetQASM.cpp)
+# Restore the original backend implementation in design prompt 10.
 add_mlir_translation_library(QILLRToOpenQASM
     TargetQASMRegistration.cpp
-    TargetQASM.cpp
+    DeferredTargetQASM.cpp
 
     DEPENDS
     QILLRIR

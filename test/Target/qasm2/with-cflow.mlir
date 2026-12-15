@@ -8,11 +8,10 @@ module {
 // CHECK: qreg [[q:q.+]][1];
 %q = "qillr.alloc"() : () -> !qillr.qreg<1>
 // CHECK: creg [[c:c.+]][1];
-%r = "qillr.ralloc"() : () -> !qillr.rreg<1>
  // CHECK-NEXT: measure [[q]][0] -> [[c]][0];
-"qillr.measure"(%q, %r) <{inputIndex = [0], operandSegmentSizes = array<i32: 1, 1>, resultIndex = [0]}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
+%r = qillr.measure %q : (!qillr.qreg<1>) -> !qpu.measurement<1>
 // CHECK-NOT: qpu.to_bits
-%mt = "qpu.to_bits"(%r) : (!qillr.rreg<1>) -> tensor<1xi1>
+%mt = "qpu.to_bits"(%r) : (!qpu.measurement<1>) -> tensor<1xi1>
 %cst = arith.constant dense<true> : tensor<1xi1>
 %cmp = arith.cmpi eq, %mt, %cst : tensor<1xi1>
 %c0 = arith.constant 0 : index
@@ -22,8 +21,8 @@ scf.if %b {
   // CHECK: x [[q]][0];
   "qillr.X"(%q) <{index = [0]}> : (!qillr.qreg<1>) -> ()
 }
-// CHECK-NOT: qillr.deallocate
-"qillr.deallocate"(%q) <{index = [0]}> : (!qillr.qreg<1>) -> ()
+// CHECK-NOT: qillr.dealloc
+"qillr.dealloc"(%q) <{index = [0]}> : (!qillr.qreg<1>) -> ()
   "qpu.return"(%mt) : (tensor<1xi1>) -> ()
     }) : () -> ()
   }

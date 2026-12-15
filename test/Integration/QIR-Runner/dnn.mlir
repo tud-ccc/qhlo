@@ -542,14 +542,12 @@ module {
     "qillr.Ry" (%1, %296) : (!qillr.qreg<1>, f64) -> ()
     %297 = arith.constant 1.100000 : f64
     "qillr.Rz" (%1, %297) : (!qillr.qreg<1>, f64) -> ()
-    %298 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-    "qillr.measure" (%1, %298) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    %m1_bits = "qpu.to_bits" (%298) : (!qillr.rreg<1>) -> tensor<1xi1>
+    %298 = qillr.measure %1 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+    %m1_bits = "qpu.to_bits" (%298) : (!qpu.measurement<1>) -> tensor<1xi1>
     %m1_idx = arith.constant 0 : index
     %m1 = tensor.extract %m1_bits[%m1_idx] : tensor<1xi1>
-    %300 = "qillr.ralloc" () : () -> (!qillr.rreg<1>)
-    "qillr.measure" (%5, %300) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    %m2_bits = "qpu.to_bits" (%300) : (!qillr.rreg<1>) -> tensor<1xi1>
+    %300 = qillr.measure %5 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+    %m2_bits = "qpu.to_bits" (%300) : (!qpu.measurement<1>) -> tensor<1xi1>
     %m2_idx = arith.constant 0 : index
     %m2 = tensor.extract %m2_bits[%m2_idx] : tensor<1xi1>
 

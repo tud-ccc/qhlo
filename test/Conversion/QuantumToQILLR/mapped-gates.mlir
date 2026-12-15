@@ -25,7 +25,8 @@
 
 // CHECK-LABEL: qillr.gate @merge(
 // CHECK-SAME: %[[A:.*]]: !qillr.qreg<2>, %[[B:.*]]: !qillr.qreg<2>) {
-// CHECK: qillr.X (%[[B]], %[[A]]) : !qillr.qreg<2>, !qillr.qreg<2>
+// CHECK: %[[JOINED:.*]] = qillr.concat %[[B]], %[[A]] : (!qillr.qreg<2>, !qillr.qreg<2>) -> !qillr.qreg<4>
+// CHECK: qillr.X %[[JOINED]] : !qillr.qreg<4>
 // CHECK-NEXT: qillr.return
 "quantum.gate"() <{sym_name = "merge", function_type = (!quantum.qubit<2>, !quantum.qubit<2>) -> !quantum.qubit<4>}> ({
 ^bb0(%a: !quantum.qubit<2>, %b: !quantum.qubit<2>):
@@ -39,9 +40,11 @@
 // CHECK: %[[A:.*]] = qillr.alloc : !qillr.qreg<2>
 // CHECK: %[[B:.*]] = qillr.alloc : !qillr.qreg<2>
 // CHECK: qillr.call @outer(%[[ANGLE]], %[[A]]) : (f64, !qillr.qreg<2>) -> ()
-// CHECK: qillr.H %[[A]][1:-1:0]
+// CHECK: %[[REF1:.*]] = qillr.subview %[[A]][1] [0] [-1] : !qillr.qreg<2> -> !qillr.qreg<2>
+// CHECK: qillr.H %[[REF1]]
 // CHECK: qillr.call @merge(%[[A]], %[[B]]) : (!qillr.qreg<2>, !qillr.qreg<2>) -> ()
-// CHECK: qillr.H (%[[B]], %[[A]])
+// CHECK: %[[JOIN2:.*]] = qillr.concat %[[B]], %[[A]] : (!qillr.qreg<2>, !qillr.qreg<2>) -> !qillr.qreg<4>
+// CHECK: qillr.H %[[JOIN2]]
 func.func @main(%angle: f64) {
   %a = "quantum.alloc"() : () -> !quantum.qubit<2>
   %b = "quantum.alloc"() : () -> !quantum.qubit<2>
@@ -76,11 +79,11 @@ func.func @main(%angle: f64) {
 // CHECK-SAME: %[[COND:.*]]: i1) {
 // CHECK: %[[Q:.*]] = qillr.alloc : !qillr.qreg<2>
 // CHECK: qillr.call @conditional(%[[COND]], %[[Q]]) : (i1, !qillr.qreg<2>) -> ()
-// CHECK: qillr.deallocate %[[Q]] : !qillr.qreg<2>
+// CHECK: qillr.dealloc %[[Q]] : !qillr.qreg<2>
 func.func @conditional_caller(%condition: i1) {
   %q = "quantum.alloc"() : () -> !quantum.qubit<2>
   %r = "quantum.call"(%condition, %q) <{callee = @conditional}> : (i1, !quantum.qubit<2>) -> !quantum.qubit<2>
-  "quantum.deallocate"(%r) : (!quantum.qubit<2>) -> ()
+  "quantum.dealloc"(%r) : (!quantum.qubit<2>) -> ()
   return
 }
 
@@ -94,7 +97,7 @@ func.func @identity_function(%q: !quantum.qubit<2>) -> !quantum.qubit<2> {
 // CHECK-LABEL: func.func @function_caller(
 // CHECK: %[[Q:.*]] = qillr.alloc : !qillr.qreg<2>
 // CHECK: %[[R:.*]] = call @identity_function(%[[Q]]) : (!qillr.qreg<2>) -> !qillr.qreg<2>
-// CHECK: qillr.H %[[R]] : !qillr.qreg<2>
+// CHECK: qillr.H %[[Q]] : !qillr.qreg<2>
 func.func @function_caller() {
   %q = "quantum.alloc"() : () -> !quantum.qubit<2>
   %r = func.call @identity_function(%q) : (!quantum.qubit<2>) -> !quantum.qubit<2>

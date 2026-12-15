@@ -18,13 +18,11 @@ module {
     "qillr.H"(%q0) : (!qillr.qreg<1>) -> ()
 
     // 2. Measure q0 and q1 to obtain classical bits m0 and m1.
-    %r0 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
-    "qillr.measure"(%q0, %r0) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    %m0_tensor = "qpu.to_bits"(%r0) : (!qillr.rreg<1>) -> tensor<1xi1>
+    %r0 = qillr.measure %q0 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+    %m0_tensor = "qpu.to_bits"(%r0) : (!qpu.measurement<1>) -> tensor<1xi1>
 
-    %r1 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
-    "qillr.measure"(%q1, %r1) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    %m1_tensor = "qpu.to_bits"(%r1) : (!qillr.rreg<1>) -> tensor<1xi1>
+    %r1 = qillr.measure %q1 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+    %m1_tensor = "qpu.to_bits"(%r1) : (!qpu.measurement<1>) -> tensor<1xi1>
 
     // Create an index constant for extraction
     %c0 = arith.constant 0 : index
@@ -43,9 +41,8 @@ module {
     }
 
     // Measure the corrected qubit (q2_final) to verify teleportation.
-    %r2 = "qillr.ralloc"() : () -> (!qillr.rreg<1>)
-    "qillr.measure"(%q2, %r2) <{operandSegmentSizes = array<i32: 1, 1>}> : (!qillr.qreg<1>, !qillr.rreg<1>) -> ()
-    %final_tensor = "qpu.to_bits"(%r2) : (!qillr.rreg<1>) -> tensor<1xi1>
+    %r2 = qillr.measure %q2 : (!qillr.qreg<1>) -> !qpu.measurement<1>
+    %final_tensor = "qpu.to_bits"(%r2) : (!qpu.measurement<1>) -> tensor<1xi1>
     %final = tensor.extract %final_tensor[%c0] : tensor<1xi1>
 
     // Return two classical bits for demonstration:

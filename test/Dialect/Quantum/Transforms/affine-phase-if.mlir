@@ -108,8 +108,8 @@ module {
 // CHECK-NEXT: scf.yield %[[SA]], %[[SB]]
 // CHECK-NEXT: }
 // CHECK-NEXT: %[[CONTROL:.*]], %[[PARITY:.*]] = quantum.CNOT %[[OUT]]#0, %[[OUT]]#1
-// CHECK-NEXT: quantum.deallocate %[[CONTROL]]
-// CHECK-NEXT: quantum.deallocate %[[PARITY]]
+// CHECK-NEXT: quantum.dealloc %[[CONTROL]]
+// CHECK-NEXT: quantum.dealloc %[[PARITY]]
 // CHECK-NEXT: qpu.return
 module {
   qpu.module @test {
@@ -126,8 +126,8 @@ module {
       }
 
       %control, %parity = "quantum.CNOT"(%out#0, %out#1) : (!quantum.qubit<1>, !quantum.qubit<1>) -> (!quantum.qubit<1>, !quantum.qubit<1>)
-      "quantum.deallocate"(%control) : (!quantum.qubit<1>) -> ()
-      "quantum.deallocate"(%parity) : (!quantum.qubit<1>) -> ()
+      "quantum.dealloc"(%control) : (!quantum.qubit<1>) -> ()
+      "quantum.dealloc"(%parity) : (!quantum.qubit<1>) -> ()
       "qpu.return"() : () -> ()
     }) : () -> ()
   }
@@ -231,10 +231,10 @@ qpu.module @test [#qpu.target<qubits = 3, coupling = []>] {
   }
   // CHECK-NOT: quantum.Rz
   %a3 = "quantum.Rz"(%out#0, %beta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
-  // CHECK: quantum.deallocate %[[IF]]#0
-  "quantum.deallocate"(%a3) : (!quantum.qubit<1>) -> ()
-  // CHECK-NEXT: quantum.deallocate %[[IF]]#1
-  "quantum.deallocate"(%out#1) : (!quantum.qubit<1>) -> ()
+  // CHECK: quantum.dealloc %[[IF]]#0
+  "quantum.dealloc"(%a3) : (!quantum.qubit<1>) -> ()
+  // CHECK-NEXT: quantum.dealloc %[[IF]]#1
+  "quantum.dealloc"(%out#1) : (!quantum.qubit<1>) -> ()
   "qpu.return"() : () -> ()
 }) : () -> ()
 }
@@ -301,7 +301,7 @@ module {
       %first = "quantum.Rz"(%q, %theta) : (!quantum.qubit<1>, f64) -> !quantum.qubit<1>
       %out = scf.if %cond -> (!quantum.qubit<1>) {
         %ancilla = "quantum.alloc"() : () -> !quantum.qubit<1>
-        "quantum.deallocate"(%ancilla) : (!quantum.qubit<1>) -> ()
+        "quantum.dealloc"(%ancilla) : (!quantum.qubit<1>) -> ()
         scf.yield %first : !quantum.qubit<1>
       } else {
         scf.yield %first : !quantum.qubit<1>

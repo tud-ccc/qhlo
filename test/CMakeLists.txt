@@ -33,7 +33,8 @@ configure_lit_site_cfg(
 
 # Discover suites through the build tree so lit loads the configured site file.
 foreach(TEST_DIR IN ITEMS Conversion Dialect quantum-opt python Target
-        quantum-qasm Integration/QIR-Runner Integration/OpenQASM2)
+        quantum-qasm Integration/QIR-Runner Integration/StatePromotion
+        Integration/frontend/qasm2 Integration/frontend/qasm3)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${TEST_DIR}")
 endforeach()
 
@@ -46,7 +47,8 @@ set(COMPILER_TEST_DEPENDS
 )
 
 if(MLIR_ENABLE_BINDINGS_PYTHON)
-    list(APPEND COMPILER_TEST_DEPENDS QuantumPythonModules)
+    list(APPEND COMPILER_TEST_DEPENDS
+        QuantumPythonModules QILLRPythonModules QPUPythonModules)
 endif()
 
 add_lit_testsuite(check-quantum-mlir-compiler
@@ -73,6 +75,12 @@ set(FRONTEND_TEST_DIRS)
 set(INTEGRATION_TEST_DIRS)
 set(FRONTEND_TEST_DEPENDS)
 set(INTEGRATION_TEST_DEPENDS)
+if(MLIR_ENABLE_BINDINGS_PYTHON)
+    list(APPEND INTEGRATION_TEST_DIRS
+        ${CMAKE_CURRENT_BINARY_DIR}/Integration/StatePromotion)
+    list(APPEND INTEGRATION_TEST_DEPENDS
+        quantum-opt QuantumPythonModules QILLRPythonModules QPUPythonModules)
+endif()
 if(BACKEND_QIR)
     list(APPEND INTEGRATION_TEST_DIRS
         ${CMAKE_CURRENT_BINARY_DIR}/Integration/QIR-Runner)

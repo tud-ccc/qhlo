@@ -1,5 +1,7 @@
+set(LLVM_OPTIONAL_SOURCES QILLRToLLVM.cpp)
+# Restore the original backend implementation in design prompt 10.
 add_mlir_conversion_library(QILLRToLLVM
-        QILLRToLLVM.cpp
+        DeferredQILLRToLLVM.cpp
 
     DEPENDS
         ConversionIncGen

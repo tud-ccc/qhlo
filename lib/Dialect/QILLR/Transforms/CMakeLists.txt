@@ -1,7 +1,5 @@
 add_mlir_dialect_library(QILLRTransforms
-        ExpandRegisterAccesses.cpp
         DecomposeUGates.cpp
-        ReplaceRepeatedMeasurementReads.cpp
 
     ENABLE_AGGREGATION
 

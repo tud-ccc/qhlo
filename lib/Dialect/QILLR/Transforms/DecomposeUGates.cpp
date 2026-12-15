@@ -42,33 +42,13 @@ struct DecomposeU3Pattern : public OpConversionPattern<qillr::U3Op> {
         ConversionPatternRewriter &rewriter) const override
     {
         Location loc = op.getLoc();
-        auto qubit = adaptor.getInput();
+        Value qubit = adaptor.getInput();
 
         // U3(theta, phi, lambda) = Rz(phi) -> Ry(theta) -> Rz(lambda)
-        auto rz1 = qillr::RzOp::create(
-            rewriter,
-            loc,
-            qubit,
-            adaptor.getPhi(),
-            op.getIndex());
-        auto ry = qillr::RyOp::create(
-            rewriter,
-            loc,
-            qubit,
-            adaptor.getTheta(),
-            op.getIndex());
-        auto rz2 = qillr::RzOp::create(
-            rewriter,
-            loc,
-            qubit,
-            adaptor.getLambda(),
-            op.getIndex());
+        qillr::RzOp::create(rewriter, loc, qubit, adaptor.getPhi());
+        qillr::RyOp::create(rewriter, loc, qubit, adaptor.getTheta());
+        qillr::RzOp::create(rewriter, loc, qubit, adaptor.getLambda());
 
-        if (auto accesses = op.getInputAccessesAttr()) {
-            rz1.setInputAccessesAttr(accesses);
-            ry.setInputAccessesAttr(accesses);
-            rz2.setInputAccessesAttr(accesses);
-        }
         rewriter.eraseOp(op);
 
         return success();
@@ -83,7 +63,7 @@ void DecomposeUGatesPass::runOnOperation()
     RewritePatternSet patterns(context);
     ConversionTarget target(*context);
 
-    target.addLegalOp<qillr::RzOp>();
+    target.addLegalOp<qillr::RzOp, qillr::SubviewOp, qillr::ConcatOp>();
     target.addLegalOp<qillr::RyOp>();
     target.addIllegalOp<qillr::U3Op>();
 
