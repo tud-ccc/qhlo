@@ -76,21 +76,19 @@ def StateAccessOpInterface : OpInterface<"StateAccessOpInterface"> {
 def StateRegionOpInterface : OpInterface<"StateRegionOpInterface"> {
   let cppNamespace = "::mlir::state_promotion";
   let description = [{
-    Describes straight-line region entry roots and coordinated state transfer.
-    Setup moves the source body and binds borrowed source references to incoming
-    target arguments. The driver converts non-terminator operations in order;
-    finalization owns source terminator replacement using the latest borrowed
-    states. After retiring region-local
-    bindings, the driver invokes cleanup to remove temporary source identities
-    and restore the target region's signature before the rewrite succeeds.
-    This does not describe CFG or loop semantics. Operations accessing outer
-    roots also implement StateAccessOpInterface; callable definitions have only
-    this region interface.
+    Describes supported structured region entries and coordinated state transfer.
+    Setup moves source regions and binds borrowed references to incoming state
+    captures or arguments. The driver converts each region's non-terminators in
+    an independent environment. Finalization owns terminators and ordinary
+    result replacement; cleanup restores local target validity. This interface
+    does not describe arbitrary CFG semantics.
   }];
   let methods = [
     InterfaceMethod<"Describe borrowed source entry roots without mutation.",
       "::llvm::SmallVector<::mlir::state_promotion::StateRoot>",
-      "getEntryStateRoots", (ins)>,
+      "getEntryStateRoots", (ins "::mlir::Region &":$region)>,
+    InterfaceMethod<"Whether allocations must have balanced region-local lifetimes.",
+      "bool", "requiresBalancedLocalLifetimes", (ins), "", [{ return false; }]>,
     InterfaceMethod<"Return an empty string if supported, otherwise a reason. No mutation.",
       "::llvm::StringRef", "getPromotionUnsupportedReason", (ins)>,
     InterfaceMethod<"Move the body and establish target arguments and reference bindings.",
@@ -98,12 +96,13 @@ def StateRegionOpInterface : OpInterface<"StateRegionOpInterface"> {
       (ins "::mlir::ValueRange":$states,
            "::mlir::ValueRange":$remappedOperands,
            "::mlir::ConversionPatternRewriter &":$rewriter)>,
-    InterfaceMethod<[{Replace the source terminator with a target return/yield.
-      Return the enclosing operation's successor states, including forwarded
-      controls. Callable definitions return no enclosing SSA values.}],
-      "::llvm::SmallVector<::mlir::Value>", "finalizeStateRegion",
+    InterfaceMethod<[{Replace source terminators with the latest outgoing states.
+      Return successor states and ordinary result replacements separately.
+      Controls are forwarded; callable definitions have no enclosing results.
+      Finalization must preserve the blocks used to describe region exits.}],
+      "::mlir::state_promotion::StateAccessRewrite", "finalizeStateRegion",
       (ins "::mlir::Operation *":$converted,
-           "::mlir::ValueRange":$outgoing,
+           "::llvm::ArrayRef<::mlir::state_promotion::StateRegionExit>":$exits,
            "::mlir::ConversionPatternRewriter &":$rewriter)>,
     InterfaceMethod<[{Erase remaining source identity producers and temporary
       arguments through rewriter APIs. Called after nested conversion and

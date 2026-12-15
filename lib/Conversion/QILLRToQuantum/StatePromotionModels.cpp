@@ -2,6 +2,7 @@
 #include "quantum-mlir/Conversion/QILLRToQuantum/StatePromotionModels.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/DialectRegistry.h"
 #include "quantum-mlir/Conversion/QILLRToQuantum/QILLRToQuantum.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRAccess.h"
@@ -26,6 +27,8 @@ static bool hasClassicalSignature(FunctionType type)
 static bool isSupportedScope(Operation* op)
 {
     Operation* parent = op->getParentOp();
+    if (isa<scf::IfOp, scf::ForOp, scf::WhileOp, scf::IndexSwitchOp>(parent))
+        return op->getParentRegion()->hasOneBlock();
     if (auto function = dyn_cast<func::FuncOp>(parent))
         return function.getBody().hasOneBlock()
                && hasClassicalSignature(function.getFunctionType());
@@ -255,39 +258,11 @@ bindRegionArguments(Block &source, ConversionPatternRewriter &rewriter)
     return bindings;
 }
 
-/// All state consumers have been converted. Reverse block order erases the
-/// remaining SSA reference DAG from users to definitions, including owned
-/// roots. Nested region rewrites have already cleaned their own bodies.
-static void cleanupQuantumStateRegion(
-    Operation* converted,
-    ConversionPatternRewriter &rewriter)
-{
-    Block &body = converted->getRegion(0).front();
-    for (Operation &op : llvm::make_early_inc_range(llvm::reverse(body))) {
-        if (!isa<AllocOp, SubviewOp, ConcatOp>(op)) continue;
-        assert(
-            op.use_empty() && "source reference still has unconverted users");
-        rewriter.eraseOp(&op);
-    }
-    TypeConverter::SignatureConversion signature(body.getNumArguments());
-    for (BlockArgument argument : body.getArguments()) {
-        if (isa<QRegType>(argument.getType())) {
-            assert(
-                argument.use_empty() && "borrowed reference still has users");
-            continue;
-        }
-        signature.addInputs(
-            argument.getArgNumber(),
-            ArrayRef<Type>{argument.getType()});
-    }
-    rewriter.applySignatureConversion(&body, signature);
-}
-
 struct GateRegionModel : state_promotion::StateRegionOpInterface::
                              ExternalModel<GateRegionModel, GateOp> {
     SmallVector<state_promotion::StateRoot>
-    getEntryStateRoots(Operation* op) const
-    { return getQuantumEntryRoots(cast<GateOp>(op).getBody().front()); }
+    getEntryStateRoots(Operation*, Region &region) const
+    { return getQuantumEntryRoots(region.front()); }
     StringRef getPromotionUnsupportedReason(Operation* op) const
     {
         auto gate = cast<GateOp>(op);
@@ -328,14 +303,17 @@ struct GateRegionModel : state_promotion::StateRegionOpInterface::
             converted.getBody().end());
         auto bindings =
             bindRegionArguments(converted.getBody().front(), rewriter);
-        return {converted.getOperation(), std::move(bindings)};
+        return {
+            converted.getOperation(),
+            {{&converted.getBody(), std::move(bindings)}}};
     }
-    SmallVector<Value> finalizeStateRegion(
+    state_promotion::StateAccessRewrite finalizeStateRegion(
         Operation*,
         Operation* converted,
-        ValueRange outgoing,
+        ArrayRef<state_promotion::StateRegionExit> exits,
         ConversionPatternRewriter &rewriter) const
     {
+        ValueRange outgoing = exits.front().states;
         Operation* terminator = converted->getRegion(0).front().getTerminator();
         rewriter.setInsertionPoint(terminator);
         quantum::ReturnOp::create(rewriter, terminator->getLoc(), outgoing);
@@ -346,7 +324,7 @@ struct GateRegionModel : state_promotion::StateRegionOpInterface::
         Operation*,
         Operation* converted,
         ConversionPatternRewriter &rewriter) const
-    { cleanupQuantumStateRegion(converted, rewriter); }
+    { cleanupQuantumStateRegions(converted, rewriter); }
 };
 
 struct ControlAccessModel : state_promotion::StateAccessOpInterface::
@@ -361,8 +339,8 @@ struct ControlAccessModel : state_promotion::StateAccessOpInterface::
 struct ControlRegionModel : state_promotion::StateRegionOpInterface::
                                 ExternalModel<ControlRegionModel, CtrlOp> {
     SmallVector<state_promotion::StateRoot>
-    getEntryStateRoots(Operation* op) const
-    { return getQuantumEntryRoots(cast<CtrlOp>(op).getBody().front()); }
+    getEntryStateRoots(Operation*, Region &region) const
+    { return getQuantumEntryRoots(region.front()); }
     StringRef getPromotionUnsupportedReason(Operation* op) const
     { return getScopeUnsupportedReason(op); }
     state_promotion::StateRegionSetup setupStateRegion(
@@ -389,25 +367,28 @@ struct ControlRegionModel : state_promotion::StateRegionOpInterface::
             converted.getBody().end());
         auto bindings =
             bindRegionArguments(converted.getBody().front(), rewriter);
-        return {converted.getOperation(), std::move(bindings)};
+        return {
+            converted.getOperation(),
+            {{&converted.getBody(), std::move(bindings)}}};
     }
-    SmallVector<Value> finalizeStateRegion(
+    state_promotion::StateAccessRewrite finalizeStateRegion(
         Operation*,
         Operation* converted,
-        ValueRange outgoing,
+        ArrayRef<state_promotion::StateRegionExit> exits,
         ConversionPatternRewriter &rewriter) const
     {
+        ValueRange outgoing = exits.front().states;
         Operation* terminator = converted->getRegion(0).front().getTerminator();
         rewriter.setInsertionPoint(terminator);
         quantum::YieldOp::create(rewriter, terminator->getLoc(), outgoing);
         rewriter.eraseOp(terminator);
-        return SmallVector<Value>(converted->getResults());
+        return {SmallVector<Value>(converted->getResults()), {}};
     }
     void cleanupStateRegion(
         Operation*,
         Operation* converted,
         ConversionPatternRewriter &rewriter) const
-    { cleanupQuantumStateRegion(converted, rewriter); }
+    { cleanupQuantumStateRegions(converted, rewriter); }
 };
 
 struct MeasureModel : state_promotion::StateAccessOpInterface::
@@ -462,6 +443,39 @@ struct DeallocModel : state_promotion::StateAccessOpInterface::
 };
 } // namespace
 
+/// All state consumers have been converted. Reverse block order erases the
+/// remaining SSA reference DAG from users to definitions, including owned
+/// roots. Nested region rewrites have already cleaned their own bodies.
+void cleanupQuantumStateRegions(
+    Operation* converted,
+    ConversionPatternRewriter &rewriter)
+{
+    for (Region &region : converted->getRegions()) {
+        if (region.empty()) continue;
+        Block &body = region.front();
+        for (Operation &op : llvm::make_early_inc_range(llvm::reverse(body))) {
+            if (!isa<AllocOp, SubviewOp, ConcatOp>(op)) continue;
+            assert(
+                op.use_empty()
+                && "source reference still has unconverted users");
+            rewriter.eraseOp(&op);
+        }
+        TypeConverter::SignatureConversion signature(body.getNumArguments());
+        for (BlockArgument argument : body.getArguments()) {
+            if (isa<QRegType>(argument.getType())) {
+                assert(
+                    argument.use_empty()
+                    && "borrowed reference still has users");
+                continue;
+            }
+            signature.addInputs(
+                argument.getArgNumber(),
+                ArrayRef<Type>{argument.getType()});
+        }
+        rewriter.applySignatureConversion(&body, signature);
+    }
+}
+
 Type QuantumStatePromotionPolicy::getStateType(
     Type referenceType,
     int64_t extent) const
@@ -509,6 +523,7 @@ Value QuantumStatePromotionPolicy::merge(
 
 void registerStatePromotionModels(DialectRegistry &registry)
 {
+    registerSCFStatePromotionModels(registry);
     registry.addExtension(+[](MLIRContext* context, QILLRDialect*) {
         AllocOp::attachInterface<AllocModel>(*context);
         GateOp::attachInterface<GateRegionModel>(*context);

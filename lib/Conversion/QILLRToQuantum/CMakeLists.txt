@@ -2,6 +2,7 @@ add_mlir_conversion_library(QILLRToQuantum
     CallableBindingAnalysis.cpp
     QILLRToQuantum.cpp
     StatePromotionModels.cpp
+    SCFStatePromotionModels.cpp
 
     DEPENDS
         ConversionIncGen
@@ -13,5 +14,6 @@ add_mlir_conversion_library(QILLRToQuantum
         QuantumIR
         QPUIR
         MLIRFuncDialect
+        MLIRSCFDialect
         MLIRTransformUtils
 )

@@ -7,6 +7,12 @@
 namespace mlir {
 namespace qillr {
 
+/// Conversion-owned structured models and shared source-identity cleanup.
+void registerSCFStatePromotionModels(DialectRegistry &registry);
+void cleanupQuantumStateRegions(
+    Operation* converted,
+    ConversionPatternRewriter &rewriter);
+
 class QuantumStatePromotionPolicy final
         : public state_promotion::StatePromotionPolicy {
 public:

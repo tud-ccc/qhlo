@@ -2,6 +2,7 @@
 #include "quantum-mlir/Conversion/QILLRToQuantum/QILLRToQuantum.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "quantum-mlir/Conversion/QILLRToQuantum/CallableBindingAnalysis.h"
 #include "quantum-mlir/Conversion/QILLRToQuantum/StatePromotionModels.h"
@@ -101,7 +102,9 @@ struct ConvertQILLRToQuantumPass
                     state_promotion::StateAccessOpInterface,
                     state_promotion::StateRegionOpInterface,
                     qillr::ReturnOp,
-                    qillr::YieldOp>(op))
+                    qillr::YieldOp,
+                    scf::YieldOp,
+                    scf::ConditionOp>(op))
                 return WalkResult::advance();
             if (isa_and_nonnull<qillr::QILLRDialect>(op->getDialect())
                 || !hasLegalTypes(op)) {
@@ -134,6 +137,12 @@ struct ConvertQILLRToQuantumPass
         // body is still being built. Region models restore its local invariants
         // before the enclosing promotion pattern returns.
         target.addLegalOp<quantum::GateOp, quantum::CtrlOp>();
+        target.addDynamicallyLegalOp<
+            scf::IfOp,
+            scf::ForOp,
+            scf::WhileOp,
+            scf::IndexSwitchOp>(
+            [&](Operation* op) { return driver.isPromotedRegion(op); });
         RewritePatternSet patterns(context);
         driver.populatePatterns(patterns);
         ConversionConfig config;

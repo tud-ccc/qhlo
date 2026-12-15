@@ -6,6 +6,7 @@
 #include "quantum-mlir/Transforms/StatePromotionInterfaces.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 
 namespace mlir {
 namespace state_promotion {
@@ -59,6 +60,8 @@ public:
     /// operations and prove that distinct borrowed entry roots are disjoint.
     LogicalResult analyze(Operation* scope) const;
     bool isPromoted(Value root) const { return roots.contains(root); }
+    bool isPromotedRegion(Operation* op) const
+    { return promotedRegions.contains(op); }
     void populatePatterns(RewritePatternSet &patterns);
 
     LogicalResult
@@ -72,7 +75,7 @@ public:
         ConversionPatternRewriter &rewriter);
 
 private:
-    FailureOr<SmallVector<Value>> convertRegion(
+    FailureOr<StateAccessRewrite> convertRegion(
         StateRegionOpInterface op,
         ValueRange states,
         ValueRange remappedOperands,
@@ -83,6 +86,7 @@ private:
     const StatePromotionPolicy &policy;
     llvm::DenseMap<Value, RootState> roots;
     llvm::DenseMap<Block*, Operation*> nextOperations;
+    llvm::DenseSet<Operation*> promotedRegions;
 };
 } // namespace state_promotion
 } // namespace mlir

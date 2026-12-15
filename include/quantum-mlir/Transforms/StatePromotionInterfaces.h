@@ -33,9 +33,21 @@ struct StateAccessRewrite {
     SmallVector<Value> replacements;
 };
 
+/// One region's explicit incoming environment. Captured roots retain their
+/// source identity while incoming states may be captures or region arguments.
+struct StateRegionBinding {
+    Region* region;
+    SmallVector<StateBinding> bindings;
+};
+
 struct StateRegionSetup {
     Operation* converted;
-    SmallVector<StateBinding> bindings;
+    SmallVector<StateRegionBinding> regions;
+};
+
+struct StateRegionExit {
+    Region* region;
+    SmallVector<Value> states;
 };
 
 struct StateSegment {

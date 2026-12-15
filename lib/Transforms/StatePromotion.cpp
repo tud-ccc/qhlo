@@ -189,8 +189,7 @@ static FailureOr<StatePartitioning> checkStateAccess(
             return reject("requires known reference provenance");
         for (auto segment : reference->segments) {
             auto root = roots.find(segment.root);
-            if (root == roots.end() || !root->second.current
-                || segment.root.getParentBlock() != stateOp->getBlock())
+            if (root == roots.end() || !root->second.current)
                 return reject("requires a live local allocation");
             if (seen.insert(segment.root).second)
                 rootExtents.push_back({segment.root, root->second.extent});
@@ -209,53 +208,121 @@ static FailureOr<StatePartitioning> checkStateAccess(
 }
 } // namespace
 
+namespace {
+using StateEnvironment = llvm::DenseMap<Value, RootState>;
+
+/// Follow only modeled aliases. A source reference in a terminator or an
+/// explicit structured loop binding transfers storage across a region boundary.
+static bool escapesLocalRegion(Value reference)
+{
+    SmallVector<Value> pending{reference};
+    llvm::SmallDenseSet<Value, 8> visited;
+    while (!pending.empty()) {
+        Value value = pending.pop_back_val();
+        if (!visited.insert(value).second) continue;
+        for (Operation* user : value.getUsers()) {
+            if (user->hasTrait<OpTrait::IsTerminator>()) return true;
+            if (auto region = dyn_cast<StateRegionOpInterface>(user))
+                if (region.requiresBalancedLocalLifetimes()) return true;
+            if (isa<StateReferenceOpInterface>(user))
+                llvm::append_range(pending, user->getResults());
+        }
+    }
+    return false;
+}
+
+static LogicalResult analyzeStateBlock(
+    Block &block,
+    StateEnvironment environment,
+    bool balancedLifetimes);
+
+static LogicalResult
+analyzeStateOperation(Operation* op, StateEnvironment &environment)
+{
+    StringRef unsupported;
+    if (auto root = dyn_cast<StateRootOpInterface>(op)) {
+        unsupported = root.getPromotionUnsupportedReason();
+        if (unsupported.empty()) {
+            auto description = root.getStateRoot();
+            environment.try_emplace(
+                description.reference,
+                RootState{description.reference, description.extent});
+        }
+    } else if (auto reference = dyn_cast<StateReferenceOpInterface>(op)) {
+        unsupported = reference.getPromotionUnsupportedReason();
+    } else if (auto access = dyn_cast<StateAccessOpInterface>(op)) {
+        unsupported = access.getPromotionUnsupportedReason();
+        if (unsupported.empty()) {
+            std::string reason;
+            if (failed(checkStateAccess(access, environment, reason)))
+                return op->emitError(reason);
+            auto accesses = access.getStateAccesses();
+            if (!accesses.empty()
+                && accesses.front().kind == StateAccessKind::LifetimeEnd)
+                environment.at(accesses.front().reference).current = {};
+        }
+    }
+    auto regionModel = dyn_cast<StateRegionOpInterface>(op);
+    if (unsupported.empty() && regionModel)
+        unsupported = regionModel.getPromotionUnsupportedReason();
+    if (!unsupported.empty()) return op->emitError(unsupported);
+
+    for (Region &region : op->getRegions()) {
+        StateEnvironment entry;
+        if (regionModel && !region.empty())
+            for (auto root : regionModel.getEntryStateRoots(region))
+                entry.try_emplace(
+                    root.reference,
+                    RootState{root.reference, root.extent, false});
+        for (Block &block : region)
+            if (failed(analyzeStateBlock(
+                    block,
+                    entry,
+                    regionModel
+                        && regionModel.requiresBalancedLocalLifetimes())))
+                return failure();
+    }
+    return success();
+}
+
+static LogicalResult analyzeStateBlock(
+    Block &block,
+    StateEnvironment environment,
+    bool balancedLifetimes)
+{
+    for (Operation &op : block)
+        if (failed(analyzeStateOperation(&op, environment))) return failure();
+    if (balancedLifetimes) {
+        // Diagnose in source order, independently of DenseMap iteration order.
+        for (Operation &op : block) {
+            auto root = dyn_cast<StateRootOpInterface>(op);
+            if (root && environment.at(root.getStateRoot().reference).current)
+                return op.emitError(
+                    "requires a balanced region-local allocation lifetime");
+        }
+    }
+    return success();
+}
+} // namespace
+
 LogicalResult StatePromotionDriver::analyze(Operation* scope) const
 {
-    // Reference values stand in for live contents during this read-only check.
-    // They never escape into emitted target IR or the construction environment.
-    llvm::DenseMap<Value, RootState> liveRoots;
-    auto result = scope->walk<
-        WalkOrder::PreOrder>([&](Operation* op) -> WalkResult {
-        StringRef unsupported;
-        if (auto root = dyn_cast<StateRootOpInterface>(op)) {
-            unsupported = root.getPromotionUnsupportedReason();
-            if (unsupported.empty()) {
-                auto description = root.getStateRoot();
-                liveRoots.try_emplace(
-                    description.reference,
-                    RootState{description.reference, description.extent});
-            }
-        } else if (auto reference = dyn_cast<StateReferenceOpInterface>(op)) {
-            unsupported = reference.getPromotionUnsupportedReason();
-        } else if (auto stateOp = dyn_cast<StateAccessOpInterface>(op)) {
-            unsupported = stateOp.getPromotionUnsupportedReason();
-            if (unsupported.empty()) {
-                std::string reason;
-                if (failed(checkStateAccess(stateOp, liveRoots, reason))) {
-                    op->emitError(reason);
-                    return WalkResult::interrupt();
-                }
-                auto accesses = stateOp.getStateAccesses();
-                if (!accesses.empty()
-                    && accesses.front().kind == StateAccessKind::LifetimeEnd)
-                    liveRoots.at(accesses.front().reference).current = {};
-            }
-        }
-        if (unsupported.empty()) {
-            if (auto region = dyn_cast<StateRegionOpInterface>(op)) {
-                unsupported = region.getPromotionUnsupportedReason();
-                if (unsupported.empty())
-                    for (auto entry : region.getEntryStateRoots())
-                        liveRoots.try_emplace(
-                            entry.reference,
-                            RootState{entry.reference, entry.extent, false});
-            }
-        }
-        if (unsupported.empty()) return WalkResult::advance();
-        op->emitError(unsupported);
+    // Check escapes before signatures so the diagnostic identifies the owned
+    // allocation, even when its escape makes an enclosing signature
+    // unsupported.
+    auto escapes = scope->walk([&](StateRootOpInterface root) -> WalkResult {
+        auto region =
+            dyn_cast_or_null<StateRegionOpInterface>(root->getParentOp());
+        if (!region || !region.requiresBalancedLocalLifetimes())
+            return WalkResult::advance();
+        if (!escapesLocalRegion(root.getStateRoot().reference))
+            return WalkResult::advance();
+        root->emitError("cannot let a region-local allocation escape");
         return WalkResult::interrupt();
     });
-    return failure(result.wasInterrupted());
+    if (escapes.wasInterrupted()) return failure();
+    StateEnvironment environment;
+    return analyzeStateOperation(scope, environment);
 }
 
 LogicalResult StatePromotionDriver::checkOrder(
@@ -311,7 +378,7 @@ LogicalResult StatePromotionDriver::promoteRoot(
     return success();
 }
 
-FailureOr<SmallVector<Value>> StatePromotionDriver::convertRegion(
+FailureOr<StateAccessRewrite> StatePromotionDriver::convertRegion(
     StateRegionOpInterface op,
     ValueRange states,
     ValueRange remappedOperands,
@@ -319,24 +386,36 @@ FailureOr<SmallVector<Value>> StatePromotionDriver::convertRegion(
 {
     OpBuilder::InsertionGuard insertion(rewriter);
     auto setup = op.setupStateRegion(states, remappedOperands, rewriter);
-    for (auto binding : setup.bindings)
-        roots.try_emplace(
-            binding.root.reference,
-            RootState{binding.incoming, binding.root.extent, false});
-    Block &body = setup.converted->getRegion(0).front();
-    // The region model replaces the terminator after collecting current states.
-    for (Operation &nested :
-         llvm::make_early_inc_range(body.without_terminator()))
-        if (failed(rewriter.legalize(&nested))) return failure();
-    SmallVector<Value> outgoing;
-    for (auto binding : setup.bindings)
-        outgoing.push_back(roots.at(binding.root.reference).current);
-    auto results = op.finalizeStateRegion(setup.converted, outgoing, rewriter);
-    // Cleanup can erase identity producers and replace the block. Retire their
-    // environment entries before invalidating any stored Values or block keys.
-    roots.remove_if(
-        [&](auto &entry) { return entry.first.getParentBlock() == &body; });
-    nextOperations.erase(&body);
+    // Nested legalization may inspect the enclosing target while it is under
+    // construction. Source and target SCF operations share their operation
+    // name.
+    promotedRegions.insert(setup.converted);
+    StateEnvironment outer = std::move(roots);
+    SmallVector<StateRegionExit> exits;
+    for (auto &entry : setup.regions) {
+        roots.clear();
+        for (auto binding : entry.bindings)
+            roots.try_emplace(
+                binding.root.reference,
+                RootState{binding.incoming, binding.root.extent, false});
+        Block &body = entry.region->front();
+        // Finalization owns terminators, including scf.condition and scf.yield.
+        for (Operation &nested :
+             llvm::make_early_inc_range(body.without_terminator())) {
+            if (failed(rewriter.legalize(&nested))) {
+                roots = std::move(outer);
+                return failure();
+            }
+        }
+        StateRegionExit exit{entry.region, {}};
+        for (auto binding : entry.bindings)
+            exit.states.push_back(roots.at(binding.root.reference).current);
+        exits.push_back(std::move(exit));
+        roots.clear();
+        nextOperations.erase(&body);
+    }
+    roots = std::move(outer);
+    auto results = op.finalizeStateRegion(setup.converted, exits, rewriter);
     op.cleanupStateRegion(setup.converted, rewriter);
     return results;
 }
@@ -393,7 +472,8 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
             auto converted =
                 convertRegion(region, inputs, remappedOperands, rewriter);
             if (failed(converted)) return failure();
-            results = std::move(*converted);
+            results = std::move(converted->states);
+            replacements = std::move(converted->replacements);
         } else {
             auto rewritten =
                 op.rewriteWithStates(inputs, remappedOperands, rewriter);
