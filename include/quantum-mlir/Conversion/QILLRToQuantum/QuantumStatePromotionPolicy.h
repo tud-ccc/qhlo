@@ -1,18 +1,12 @@
-//===- StatePromotionModels.h - QILLR promotion models -----------*- C++
+//===- QuantumStatePromotionPolicy.h - Quantum construction ------*- C++
 //-*-===//
 #pragma once
 
 #include "quantum-mlir/Transforms/StatePromotion.h"
 
-namespace mlir {
-namespace qillr {
-
-/// Conversion-owned structured models and shared source-identity cleanup.
-void registerSCFStatePromotionModels(DialectRegistry &registry);
-void cleanupQuantumStateRegions(
-    Operation* converted,
-    ConversionPatternRewriter &rewriter);
-
+namespace mlir::qillr {
+/// Emit Quantum state values; access geometry and state ownership remain in
+/// the generic partitioner and promotion driver.
 class QuantumStatePromotionPolicy final
         : public state_promotion::StatePromotionPolicy {
 public:
@@ -31,5 +25,4 @@ public:
         ValueRange inputs,
         ConversionPatternRewriter &rewriter) const override;
 };
-} // namespace qillr
-} // namespace mlir
+} // namespace mlir::qillr

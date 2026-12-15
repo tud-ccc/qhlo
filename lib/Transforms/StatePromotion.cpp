@@ -12,9 +12,10 @@
 namespace mlir {
 namespace state_promotion {
 namespace {
+using StateEnvironment = llvm::DenseMap<Value, RootState>;
 
 static FailureOr<StateReference>
-resolveReference(Value reference, const llvm::DenseMap<Value, RootState> &roots)
+resolveReference(Value reference, const StateEnvironment &roots)
 {
     if (auto binding = roots.find(reference); binding != roots.end())
         return StateReference{
@@ -106,67 +107,61 @@ private:
     SmallVector<SmallVector<Value>> pieces;
 };
 
-struct RootPromotion : ConversionPattern {
+struct RootPromotion : OpInterfaceConversionPattern<StateRootOpInterface> {
     RootPromotion(MLIRContext* context, StatePromotionDriver &driver)
-            : ConversionPattern(MatchAnyOpTypeTag(), 1, context),
+            : OpInterfaceConversionPattern(context),
               driver(driver)
     {}
     LogicalResult matchAndRewrite(
-        Operation* op,
+        StateRootOpInterface model,
         ArrayRef<Value>,
         ConversionPatternRewriter &rewriter) const override
-    {
-        auto model = dyn_cast<StateRootOpInterface>(op);
-        if (!model) return failure();
-        return driver.promoteRoot(model, rewriter);
-    }
+    { return driver.promoteRoot(model, rewriter); }
     StatePromotionDriver &driver;
 };
 
-struct StateRegionPromotion : ConversionPattern {
+struct StateRegionPromotion
+        : OpInterfaceConversionPattern<StateRegionOpInterface> {
     StateRegionPromotion(MLIRContext* context, StatePromotionDriver &driver)
-            : ConversionPattern(MatchAnyOpTypeTag(), 1, context),
+            : OpInterfaceConversionPattern(context),
               driver(driver)
     {}
     LogicalResult matchAndRewrite(
-        Operation* op,
+        StateRegionOpInterface region,
         ArrayRef<Value>,
         ConversionPatternRewriter &rewriter) const override
     {
-        auto region = dyn_cast<StateRegionOpInterface>(op);
-        if (!region || isa<StateAccessOpInterface>(op)) return failure();
+        if (isa<StateAccessOpInterface>(region.getOperation()))
+            return failure();
         return driver.promoteRegion(region, rewriter);
     }
     StatePromotionDriver &driver;
 };
 
-struct StateAccessPromotion : ConversionPattern {
+struct StateAccessPromotion
+        : OpInterfaceConversionPattern<StateAccessOpInterface> {
     StateAccessPromotion(MLIRContext* context, StatePromotionDriver &driver)
-            : ConversionPattern(MatchAnyOpTypeTag(), 1, context),
+            : OpInterfaceConversionPattern(context),
               driver(driver)
     { setHasBoundedRewriteRecursion(); }
     LogicalResult matchAndRewrite(
-        Operation* op,
+        StateAccessOpInterface model,
         ArrayRef<Value> operands,
         ConversionPatternRewriter &rewriter) const override
-    {
-        auto model = dyn_cast<StateAccessOpInterface>(op);
-        if (!model) return failure();
-        return driver.promoteStateAccess(model, operands, rewriter);
-    }
+    { return driver.promoteStateAccess(model, operands, rewriter); }
     StatePromotionDriver &driver;
 };
 
 static FailureOr<StatePartitioning> checkStateAccess(
-    StateAccessOpInterface stateOp,
-    const llvm::DenseMap<Value, RootState> &roots,
+    ArrayRef<StateAccess> accesses,
+    StateOverlapPolicy overlapPolicy,
+    const StateEnvironment &roots,
     std::string &reason)
 {
     auto reject = [&](StringRef message) -> FailureOr<StatePartitioning> {
         reason = message.str();
         return failure();
     };
-    auto accesses = stateOp.getStateAccesses();
     if (accesses.empty()) return StatePartitioning{};
     if (llvm::any_of(accesses, [](StateAccess access) {
             return access.kind == StateAccessKind::LifetimeEnd;
@@ -203,13 +198,9 @@ static FailureOr<StatePartitioning> checkStateAccess(
     return computeStatePartitioning(
         rootExtents,
         references,
-        stateOp.getStateOverlapPolicy(),
+        overlapPolicy,
         reason);
 }
-} // namespace
-
-namespace {
-using StateEnvironment = llvm::DenseMap<Value, RootState>;
 
 /// Follow only modeled aliases. A source reference in a terminator or an
 /// explicit structured loop binding transfers storage across a region boundary.
@@ -253,10 +244,14 @@ analyzeStateOperation(Operation* op, StateEnvironment &environment)
     } else if (auto access = dyn_cast<StateAccessOpInterface>(op)) {
         unsupported = access.getPromotionUnsupportedReason();
         if (unsupported.empty()) {
-            std::string reason;
-            if (failed(checkStateAccess(access, environment, reason)))
-                return op->emitError(reason);
             auto accesses = access.getStateAccesses();
+            std::string reason;
+            if (failed(checkStateAccess(
+                    accesses,
+                    access.getStateOverlapPolicy(),
+                    environment,
+                    reason)))
+                return op->emitError(reason);
             if (!accesses.empty()
                 && accesses.front().kind == StateAccessKind::LifetimeEnd)
                 environment.at(accesses.front().reference).current = {};
@@ -439,10 +434,11 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
     if (auto reason = op.getPromotionUnsupportedReason(); !reason.empty())
         return rewriter.notifyMatchFailure(op, reason);
     if (failed(checkOrder(op, rewriter))) return failure();
-    std::string reason;
-    auto partitioning = checkStateAccess(op, roots, reason);
-    if (failed(partitioning)) return rewriter.notifyMatchFailure(op, reason);
     auto accesses = op.getStateAccesses();
+    std::string reason;
+    auto partitioning =
+        checkStateAccess(accesses, op.getStateOverlapPolicy(), roots, reason);
+    if (failed(partitioning)) return rewriter.notifyMatchFailure(op, reason);
     SmallVector<Value> replacements;
     if (!accesses.empty()
         && accesses.front().kind == StateAccessKind::LifetimeEnd) {
@@ -459,7 +455,7 @@ LogicalResult StatePromotionDriver::promoteStateAccess(
         for (const auto &partition : partitioning->roots)
             incoming.push_back(roots.at(partition.root).current);
         auto referenceTypes = llvm::map_to_vector(
-            op.getStateAccesses(),
+            accesses,
             [](StateAccess access) { return access.reference.getType(); });
         StatePartitionMaterializer materializer(*partitioning, policy);
         auto inputs = materializer.gather(

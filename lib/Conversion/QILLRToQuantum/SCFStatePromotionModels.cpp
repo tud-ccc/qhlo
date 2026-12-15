@@ -1,7 +1,9 @@
 //===- SCFStatePromotionModels.cpp - Structured state promotion -----------===//
+#include "StatePromotionModels.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/DialectRegistry.h"
-#include "quantum-mlir/Conversion/QILLRToQuantum/StatePromotionModels.h"
+#include "mlir/Transforms/DialectConversion.h"
+#include "quantum-mlir/Conversion/QILLRToQuantum/StatePromotionUtils.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRAccess.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 
@@ -16,15 +18,10 @@ static SmallVector<state_promotion::StateRoot> getCapturedRoots(Operation* op)
 {
     llvm::SetVector<Value> captured;
     for (Region &region : op->getRegions()) {
-        region.walk([&](Operation* nested) {
-            // Nested structured operations describe the same captures as their
-            // descendants; inspect their leaves only to avoid repeated scans.
-            if (isa<scf::IfOp, scf::ForOp, scf::WhileOp, scf::IndexSwitchOp>(
-                    nested))
-                return;
+        region.walk<WalkOrder::PreOrder>([&](Operation* nested) -> WalkResult {
             auto access =
                 dyn_cast<state_promotion::StateAccessOpInterface>(nested);
-            if (!access) return;
+            if (!access) return WalkResult::advance();
             for (auto description : access.getStateAccesses()) {
                 auto reference =
                     resolveRegisterReference(description.reference);
@@ -35,6 +32,11 @@ static SmallVector<state_promotion::StateRoot> getCapturedRoots(Operation* op)
                     if (!op->isAncestor(owner)) captured.insert(segment.reg);
                 }
             }
+            // Region accesses summarize their borrowed roots. Their descendants
+            // use independent bindings and must not be counted again here.
+            return isa<state_promotion::StateRegionOpInterface>(nested)
+                       ? WalkResult::skip()
+                       : WalkResult::advance();
         });
     }
     SmallVector<state_promotion::StateRoot> roots;

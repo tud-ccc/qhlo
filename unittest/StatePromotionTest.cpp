@@ -1,6 +1,6 @@
+#include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "quantum-mlir/Conversion/QILLRToQuantum/QILLRToQuantum.h"
-#include "quantum-mlir/Conversion/QILLRToQuantum/StatePromotionModels.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 #include "quantum-mlir/Transforms/StatePromotionInterfaces.h"
 

@@ -81,7 +81,10 @@ def StateRegionOpInterface : OpInterface<"StateRegionOpInterface"> {
     captures or arguments. The driver converts each region's non-terminators in
     an independent environment. Finalization owns terminators and ordinary
     result replacement; cleanup restores local target validity. This interface
-    does not describe arbitrary CFG semantics.
+    does not describe arbitrary CFG semantics. A region operation that also
+    implements StateAccessOpInterface must summarize every enclosing state it
+    touches, including nested accesses. Region-local bindings are independent
+    roots, so capture discovery can use that summary without visiting the body.
   }];
   let methods = [
     InterfaceMethod<"Describe borrowed source entry roots without mutation.",

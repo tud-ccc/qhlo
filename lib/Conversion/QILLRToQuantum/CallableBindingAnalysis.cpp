@@ -2,6 +2,7 @@
 #include "quantum-mlir/Conversion/QILLRToQuantum/CallableBindingAnalysis.h"
 
 #include "mlir/IR/SymbolTable.h"
+#include "quantum-mlir/Conversion/QILLRToQuantum/StatePromotionUtils.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLRAccess.h"
 #include "quantum-mlir/Dialect/QILLR/IR/QILLROps.h"
 
@@ -9,14 +10,6 @@
 #include "llvm/ADT/STLExtras.h"
 
 namespace mlir::qillr {
-static SmallVector<Value> quantumOperands(Operation* op)
-{
-    SmallVector<Value> references;
-    for (Value value : op->getOperands())
-        if (isa<QRegType>(value.getType())) references.push_back(value);
-    return references;
-}
-
 bool CallableBindingAnalysis::distinctRoots(Value lhs, Value rhs) const
 {
     if (lhs == rhs) return false;
@@ -27,7 +20,7 @@ bool CallableBindingAnalysis::distinctRoots(Value lhs, Value rhs) const
     if (!a || !b || a.getOwner() != b.getOwner()) return false;
     Operation* parent = a.getOwner()->getParentOp();
     if (isa<GateOp>(parent)) return proven.contains(parent);
-    if (isa<CtrlOp>(parent)) return areDisjoint(quantumOperands(parent));
+    if (isa<CtrlOp>(parent)) return areDisjoint(getQuantumOperands(parent));
     return false;
 }
 
@@ -82,7 +75,7 @@ CallableBindingAnalysis::CallableBindingAnalysis(Operation* scope)
                                   call->getAttrOfType<FlatSymbolRefAttr>(
                                       "callee"))
                                   == gate
-                           && areDisjoint(quantumOperands(call));
+                           && areDisjoint(getQuantumOperands(call));
                 });
             if (valid) {
                 proven.insert(gate);
