@@ -1,0 +1,30 @@
+name: Feature request
+description: Propose a QHLO capability or improvement.
+type: Feature
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem and use case
+      description: Describe the program or workflow that needs this capability. Link related issues.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Include example source or IR where useful, expected semantics and affected dialects or tools.
+    validations:
+      required: true
+  - type: textarea
+    id: completion
+    attributes:
+      label: Acceptance criteria
+      description: Describe observable behavior and validation needed to consider this complete.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and dependencies
+      description: Optional alternatives, compatibility concerns, dependencies and work you can contribute. Disclose any AI assistance and what you verified.

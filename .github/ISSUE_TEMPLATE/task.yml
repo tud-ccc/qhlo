@@ -1,0 +1,23 @@
+name: Engineering task
+description: Track refactoring, tests, documentation, build or infrastructure work.
+type: Task
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: Goal and scope
+      description: State the concrete problem, affected components and boundaries. Link a parent issue if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: completion
+    attributes:
+      label: Acceptance criteria
+      description: Describe the deliverables and how they will be validated.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and context
+      description: Link prerequisites and related work. Disclose any AI assistance and what you verified.

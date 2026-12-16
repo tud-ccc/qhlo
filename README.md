@@ -523,3 +523,8 @@ instead of a single shared `build/` directory.
 ## License
 
 Distributed under the BSD 3-Clause Clear License. See [`LICENSE.txt`](LICENSE.txt) for details.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting issues, labels, triage and
+change validation.
