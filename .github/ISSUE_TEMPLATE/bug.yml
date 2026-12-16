@@ -1,0 +1,42 @@
+name: Bug report
+description: Report a QHLO crash, incorrect result, diagnostic or regression.
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. You do not need to identify the cause or propose a fix.
+        See [the reporting guide](https://github.com/tud-ccc/qhlo/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include the QHLO commit, LLVM/MLIR revision, OS/architecture, build options and assertions setting. For runtime issues include QIR Runner or other consumer versions.
+    validations:
+      required: true
+  - type: textarea
+    id: reproducer
+    attributes:
+      label: Reproducer
+      description: Include self-contained MLIR, OpenQASM or Python input, referenced include files, and exact commands or pass pipeline. Reduce the input where practical. For build failures include the configure/build commands and relevant log.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Explain the expected result and the relevant language or dialect semantics. For measurement results include shots, seed and comparison tolerance where applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include diagnostics, incorrect IR or output, assertion text and stack trace where available.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Optional component, related issues, last known working revision, investigation or workaround. For generated testcases describe the generator and what you reproduced yourself; disclose any AI assistance and what you verified.
